@@ -235,7 +235,12 @@ to get the exact source. Before handing out a build:
    `xcodebuild -exportArchive -archivePath gen/apple/build/cantor-app_iOS.xcarchive
    -exportOptionsPlist upload-options.plist -exportPath out -allowProvisioningUpdates`,
    where the options plist has `method = app-store-connect`,
-   `destination = upload`, `teamID = 33ZQ6Q226L`.
+   `destination = upload`, `teamID = 33ZQ6Q226L`. If Xcode says "Failed to
+   Use Accounts", the signed-in Apple Account has lapsed: add
+   `-authenticationKeyPath AuthKey_<key_id>.p8 -authenticationKeyID <key_id>
+   -authenticationKeyIssuerID <issuer_id>` with the API key from
+   `~/.appstoreconnect/choirbird-asc.json` (write the `.p8` to a private
+   temporary folder and delete it afterwards). Used for 1.0.1 (216).
 4. External testers are allowed now that the repository is public (AGPL 6):
    About links the exact tag of the build. Texts for App Store Connect are
    in `docs/store/testflight.md`.
