@@ -1657,6 +1657,12 @@
     margin: 0;
     font-size: 1.25rem;
   }
+  /* Phones: the name gets its own row and the actions wrap below it. */
+  @media (max-width: 40rem) {
+    .setname {
+      flex-basis: 100%;
+    }
+  }
   .num {
     display: inline-block;
     min-width: 1.8em;

@@ -80,6 +80,18 @@ Mozart's Lacrymosa is included so you can try it straight away.
 
 ChoirBird is free software (GNU AGPL-3.0). The source is linked in About ChoirBird › Licence.
 
+## What to Test (build 1.0.1)
+
+Svenska:
+• Nytt: byt namn på en repertoarlista. Öppna listan och tryck "Byt namn".
+• Nytt: när du tar bort en lista frågar ChoirBird om noterna som inte finns i någon annan lista ska tas bort också. Du ser vilka det gäller och väljer "Bara listan" eller "Listan och noterna". Noter som finns i en annan lista tas aldrig bort. Stämmer listan över noter?
+• Berätta vad som var svårt, gick fel eller saknas (skärmbild i TestFlight).
+
+English:
+• New: rename a setlist. Open the list and tap "Rename".
+• New: when you delete a setlist, ChoirBird asks whether to also delete the scores that are in no other setlist. You see which ones and choose "Only the setlist" or "Setlist and scores". Scores that are in another setlist are never deleted. Is the list of scores right?
+• Tell us what was hard, went wrong or is missing (screenshot in TestFlight).
+
 ## What to Test (build 1.0.0)
 
 Svenska:

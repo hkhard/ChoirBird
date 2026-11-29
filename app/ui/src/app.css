@@ -514,6 +514,7 @@ select {
 /* Library: import bar, badges, remove */
 .libbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 12px;
   margin: 0 0 16px;

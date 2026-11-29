@@ -1360,6 +1360,17 @@ const H = Number(process.env.H || 1133)
     await page.waitForSelector('h2.setname >> text=Höstkonsert')
     const names = await page.evaluate(() => window.__store.setlists.map((s) => s.name))
     if (!names.includes('Höstkonsert') || names.includes('Gamla')) throw new Error('names ' + names)
+    // On a phone (found on the Galaxy S10, 411 px) every setlist action is on screen.
+    const vp = page.viewportSize()
+    await page.setViewportSize({ width: 393, height: 852 })
+    await page.waitForTimeout(200)
+    const off = await page.evaluate(() =>
+      [...document.querySelectorAll('.libbar button')]
+        .filter((b) => b.getBoundingClientRect().right > innerWidth + 0.5)
+        .map((b) => b.textContent.trim()),
+    )
+    await page.setViewportSize(vp)
+    if (off.length) throw new Error('off screen on a phone: ' + off.join(', '))
     // Delete: the question lists only Tillfällig (Lacrymosa is in other lists, the demo is bundled).
     await page.click('.libbar button:has-text("Delete")')
     await page.waitForSelector('.dlg .details')
