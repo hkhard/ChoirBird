@@ -3,9 +3,13 @@
 // return null; these render inside the page on every platform.
 
 export interface DialogReq {
-  kind: 'prompt' | 'confirm'
+  kind: 'prompt' | 'confirm' | 'choice'
   message: string
   value: string
+  /** 'choice': extra lines shown as a list (e.g. score titles). */
+  details?: string[]
+  /** 'choice': button labels, the last one is the primary action. */
+  options?: { label: string; danger?: boolean }[]
   resolve: (v: string | null) => void
 }
 
@@ -42,6 +46,13 @@ export function ask(message: string, value = ''): Promise<string | null> {
 export function confirmBox(message: string): Promise<boolean> {
   return new Promise((resolve) => {
     dialog.current = { kind: 'confirm', message, value: '', resolve: (v) => resolve(v !== null) }
+  })
+}
+
+/** Several answers: resolves to the chosen option's index, or null (Cancel). */
+export function choose(message: string, options: { label: string; danger?: boolean }[], details: string[] = []): Promise<number | null> {
+  return new Promise((resolve) => {
+    dialog.current = { kind: 'choice', message, value: '', details, options, resolve: (v) => resolve(v === null ? null : Number(v)) }
   })
 }
 

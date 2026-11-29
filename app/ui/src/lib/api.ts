@@ -177,7 +177,10 @@ export const api = {
   search: (query: string) => invoke<string[]>('search_scores', { query }),
   createSetlist: (name: string) => invoke<string>('save_setlist', { name, setlist: null }),
   saveSetlist: (setlist: Setlist) => invoke<string>('save_setlist', { setlist, name: null }),
-  deleteSetlist: (id: string) => invoke<void>('delete_setlist', { id }),
+  deleteSetlist: (id: string, deleteScores = false) => invoke<void>('delete_setlist', { id, deleteScores }),
+  renameSetlist: (id: string, name: string) => invoke<void>('rename_setlist', { id, name }),
+  /** SET-01: the user's scores in this list that no other list has. */
+  setlistOwnScores: (id: string) => invoke<{ file: string; title: string }[]>('setlist_own_scores', { id }),
   scoreSettings: (id: string) => invoke<ScoreSettings>('score_settings', { id }),
   saveScoreSettings: (id: string, settings: ScoreSettings) =>
     invoke<void>('save_score_settings', { id, settings }),

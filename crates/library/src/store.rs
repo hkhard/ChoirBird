@@ -790,6 +790,45 @@ impl Store {
             None => self.data.setlists.push(sl),
         }
     }
+    /// SET-01: rename a setlist (trimmed). A blank name or an unknown id
+    /// changes nothing and returns false.
+    pub fn rename_setlist(&mut self, id: &str, name: &str) -> bool {
+        let name = name.trim();
+        match self.setlist_mut(id) {
+            Some(sl) if !name.is_empty() => {
+                sl.name = name.to_string();
+                true
+            }
+            _ => false,
+        }
+    }
+    /// SET-01: the scores of setlist `id` that no other setlist uses, in
+    /// list order, each once. Deleting the setlist may offer to delete these.
+    pub fn scores_only_in_setlist(&self, id: &str) -> Vec<String> {
+        let Some(this) = self.setlist(id) else {
+            return Vec::new();
+        };
+        let elsewhere: std::collections::HashSet<&str> = self
+            .data
+            .setlists
+            .iter()
+            .filter(|s| s.id != id)
+            .flat_map(|s| s.items.iter())
+            .filter_map(|it| match it {
+                SetItem::Score { score, .. } => Some(score.as_str()),
+                SetItem::Placeholder { .. } => None,
+            })
+            .collect();
+        let mut out: Vec<String> = Vec::new();
+        for it in &this.items {
+            if let SetItem::Score { score, .. } = it {
+                if !elsewhere.contains(score.as_str()) && !out.contains(score) {
+                    out.push(score.clone());
+                }
+            }
+        }
+        out
+    }
     pub fn delete_setlist(&mut self, id: &str) -> bool {
         let n = self.data.setlists.len();
         self.data.setlists.retain(|s| s.id != id);

@@ -97,6 +97,12 @@ exports.setup = async function setup(page, dir) {
         if (keep) store.gone = [...(store.gone ?? []), file]
       }
       for (const f of store.gone ?? []) window.__removeScore(f)
+      // A score added by a test; kept across reloads.
+      window.__addScore = (s) => {
+        if (!scores.some((x) => x.file === s.file)) scores.push(s)
+        if (!(store.added ?? []).some((x) => x.file === s.file)) store.added = [...(store.added ?? []), s]
+      }
+      for (const s of store.added ?? []) if (!(store.gone ?? []).includes(s.file)) window.__addScore(s)
       const defSettings = () => ({ my_part: null, strips: [], tempo_percent: 100, view: 'pdf', choir: 'auto', presets: [], transpose: 0, hidden_parts: [] })
       let pos = 0
       let playing = false
@@ -221,8 +227,27 @@ exports.setup = async function setup(page, dir) {
           store.setlists.push({ id, name, items: [] })
           return id
         },
-        delete_setlist: ({ id }) => {
+        delete_setlist: ({ id, deleteScores }) => {
+          const own = deleteScores ? handlers.setlist_own_scores({ id }).map((s) => s.file) : []
           store.setlists = store.setlists.filter((s) => s.id !== id)
+          for (const f of own) window.__removeScore(f, true)
+          store.deletedScores = [...(store.deletedScores ?? []), ...own]
+        },
+        rename_setlist: ({ id, name }) => {
+          const sl = store.setlists.find((s) => s.id === id)
+          if (!sl || !name.trim()) throw 'the setlist needs a name'
+          sl.name = name.trim()
+        },
+        setlist_own_scores: ({ id }) => {
+          const ids = (s) => s.items.filter((i) => i.kind === 'score').map((i) => i.score)
+          const sl = store.setlists.find((s) => s.id === id)
+          if (!sl) return []
+          const elsewhere = new Set(store.setlists.filter((s) => s.id !== id).flatMap(ids))
+          return [...new Set(ids(sl))]
+            .filter((f) => f.startsWith('1:') && !elsewhere.has(f))
+            .map((f) => scores.find((s) => s.file === f))
+            .filter(Boolean)
+            .map((s) => ({ file: s.file, title: store.metadata[s.file]?.title || s.title }))
         },
         score_settings: ({ id }) => store.settings[id] ?? defSettings(),
         save_score_settings: ({ id, settings }) => {

@@ -410,10 +410,77 @@ fn save_setlist(
     Ok(id)
 }
 
+/// SET-01: delete a setlist; with `delete_scores`, also delete the user's
+/// scores that no other setlist has ([`setlist_own_scores`]).
 #[tauri::command]
-fn delete_setlist(id: String, paths: State<'_, Paths>) -> Result<(), String> {
-    let mut st = store(&paths);
-    st.delete_setlist(&id);
+fn delete_setlist(
+    id: String,
+    delete_scores: Option<bool>,
+    paths: State<'_, Paths>,
+) -> Result<(), String> {
+    delete_setlist_in(&paths, &id, delete_scores.unwrap_or(false))
+}
+
+fn delete_setlist_in(paths: &Paths, id: &str, delete_scores: bool) -> Result<(), String> {
+    let own: Vec<String> = if delete_scores {
+        setlist_own_scores_in(paths, id)
+            .into_iter()
+            .map(|s| s.file)
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let mut st = store(paths);
+    st.delete_setlist(id);
+    save_store(&st)?;
+    for f in own {
+        delete_score_in(paths, &f)?;
+    }
+    Ok(())
+}
+
+#[derive(Serialize)]
+struct OwnScore {
+    file: String,
+    title: String,
+}
+
+/// SET-01: the user's scores in setlist `id` that no other setlist has (the
+/// ones deleting the list may also delete). Bundled and missing scores are
+/// left out.
+#[tauri::command]
+fn setlist_own_scores(id: String, paths: State<'_, Paths>) -> Vec<OwnScore> {
+    setlist_own_scores_in(&paths, &id)
+}
+
+fn setlist_own_scores_in(paths: &Paths, id: &str) -> Vec<OwnScore> {
+    let st = store(paths);
+    st.scores_only_in_setlist(id)
+        .into_iter()
+        .filter(|f| f.starts_with("1:"))
+        .filter_map(|f| {
+            let e = paths.entry(&f).ok()?;
+            let title = st
+                .metadata(&f)
+                .map(|m| m.title.clone())
+                .filter(|t| !t.is_empty())
+                .unwrap_or(e.title);
+            Some(OwnScore { file: f, title })
+        })
+        .collect()
+}
+
+/// SET-01: rename a setlist.
+#[tauri::command]
+fn rename_setlist(id: String, name: String, paths: State<'_, Paths>) -> Result<(), String> {
+    rename_setlist_in(&paths, &id, &name)
+}
+
+fn rename_setlist_in(paths: &Paths, id: &str, name: &str) -> Result<(), String> {
+    let mut st = store(paths);
+    if !st.rename_setlist(id, name) {
+        return Err("the setlist needs a name".into());
+    }
     save_store(&st)
 }
 
@@ -2397,10 +2464,14 @@ fn combine_in(paths: &Paths, score: String, pdf: String, dismiss: bool) -> Resul
 
 #[tauri::command]
 fn delete_score(file: String, paths: State<'_, Paths>) -> Result<(), String> {
+    delete_score_in(&paths, &file)
+}
+
+fn delete_score_in(paths: &Paths, file: &str) -> Result<(), String> {
     if !file.starts_with("1:") {
         return Err("bundled scores cannot be removed".into());
     }
-    let e = paths.entry(&file)?;
+    let e = paths.entry(file)?;
     for f in [
         e.score_file,
         e.pdf_file,
@@ -2417,11 +2488,11 @@ fn delete_score(file: String, paths: State<'_, Paths>) -> Result<(), String> {
             .join(cantor_library::import::ORIGINALS_DIR)
             .join(format!("{}.4sc", e.stem)),
     );
-    let _ = std::fs::remove_file(annotations_path(&paths, &file));
-    let _ = std::fs::remove_dir_all(practice_dir(&paths, &file));
+    let _ = std::fs::remove_file(annotations_path(paths, file));
+    let _ = std::fs::remove_dir_all(practice_dir(paths, file));
     // Setlists keep a placeholder with the title (SET-01).
-    let mut st = store(&paths);
-    st.remove_score(&file, &e.title);
+    let mut st = store(paths);
+    st.remove_score(file, &e.title);
     save_store(&st)
 }
 
@@ -3027,6 +3098,8 @@ pub fn run() {
             search_scores,
             save_setlist,
             delete_setlist,
+            rename_setlist,
+            setlist_own_scores,
             score_settings,
             save_score_settings,
             pitch_pipe,
@@ -3338,5 +3411,85 @@ fn guarded<R: tauri::Runtime>(
     move |invoke| {
         let resolver = invoke.resolver.clone();
         guard::catch(|| h(invoke), true, move |m| resolver.reject(m))
+    }
+}
+
+#[cfg(test)]
+mod set_01_app {
+    use super::*;
+
+    fn paths() -> Paths {
+        let d = std::env::temp_dir().join(format!("cantor-set01-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("bundled")).unwrap();
+        Paths {
+            scores: d.join("bundled"),
+            user: d,
+            soundfont: PathBuf::new(),
+        }
+    }
+
+    fn add(st: &mut cantor_library::store::Store, list: &str, score: &str) {
+        st.setlist_mut(list)
+            .unwrap()
+            .items
+            .push(cantor_library::store::SetItem::Score {
+                score: score.into(),
+                start_page: None,
+                note: String::new(),
+            });
+    }
+
+    #[test]
+    fn set_01_rename_and_delete_a_setlist_with_only_its_own_scores() {
+        let p = paths();
+        for f in ["Only.pdf", "Shared.pdf"] {
+            std::fs::write(p.user.join(f), b"%PDF-1.4").unwrap();
+        }
+        std::fs::write(p.scores.join("Demo.pdf"), b"%PDF-1.4").unwrap();
+        let mut st = store(&p);
+        let a = st.create_setlist("A");
+        let b = st.create_setlist("B");
+        for s in ["1:Only", "1:Shared", "0:Demo"] {
+            add(&mut st, &a, s);
+        }
+        add(&mut st, &b, "1:Shared");
+        st.save().unwrap();
+
+        rename_setlist_in(&p, &a, "Vårkonsert").unwrap();
+        assert_eq!(store(&p).setlist(&a).unwrap().name, "Vårkonsert");
+        assert!(rename_setlist_in(&p, &a, "  ").is_err());
+
+        // Offered: only the user's scores no other list has (never bundled).
+        let own = setlist_own_scores_in(&p, &a);
+        assert_eq!(
+            own.iter().map(|s| s.file.as_str()).collect::<Vec<_>>(),
+            ["1:Only"]
+        );
+        assert_eq!(own[0].title, "Only");
+
+        // Delete the list together with its own scores.
+        delete_setlist_in(&p, &a, true).unwrap();
+        let st = store(&p);
+        assert!(st.setlist(&a).is_none());
+        assert!(
+            !p.user.join("Only.pdf").exists(),
+            "its own score is deleted"
+        );
+        assert!(
+            p.user.join("Shared.pdf").exists(),
+            "a score in list B stays"
+        );
+        assert!(p.scores.join("Demo.pdf").exists(), "bundled scores stay");
+        assert_eq!(st.setlist(&b).unwrap().items.len(), 1);
+
+        // Without delete_scores, files stay.
+        let mut st = store(&p);
+        let d = st.create_setlist("D");
+        add(&mut st, &d, "1:Shared");
+        st.save().unwrap();
+        delete_setlist_in(&p, &d, false).unwrap();
+        assert!(p.user.join("Shared.pdf").exists());
+        assert!(store(&p).setlist(&d).is_none());
     }
 }

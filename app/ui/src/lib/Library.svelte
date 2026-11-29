@@ -19,7 +19,7 @@
   import MetaEditor from './MetaEditor.svelte'
   import About from './About.svelte'
   import { t, pickerAccept } from './i18n.svelte'
-  import { ask, confirmBox, primeKeyboard } from './prompts.svelte'
+  import { ask, choose, confirmBox, primeKeyboard } from './prompts.svelte'
   import { sortable } from './reorder'
   import Instructions from './Instructions.svelte'
 
@@ -689,9 +689,29 @@
   }
 
   async function deleteList(sl: Setlist) {
-    if (!(await confirmBox(t('set.deleteConfirm', { name: sl.name })))) return
-    await api.deleteSetlist(sl.id)
+    // SET-01: also offer to delete the scores no other list has.
+    const own = await api.setlistOwnScores(sl.id)
+    let withScores = false
+    if (own.length) {
+      const c = await choose(
+        t('set.deleteAsk', { name: sl.name, n: own.length }),
+        [{ label: t('set.deleteListOnly') }, { label: t('set.deleteWithScores', { n: own.length }), danger: true }],
+        own.map((s) => s.title),
+      )
+      if (c === null) return
+      withScores = c === 1
+    } else if (!(await confirmBox(t('set.deleteConfirm', { name: sl.name })))) return
+    await api.deleteSetlist(sl.id, withScores)
     tab = ''
+    if (drill === sl.id) drill = null
+    if (withScores) await onrefresh()
+    await reload()
+  }
+
+  async function renameList(sl: Setlist) {
+    const name = (await ask(t('set.rename'), sl.name))?.trim()
+    if (!name || name === sl.name) return
+    await api.renameSetlist(sl.id, name)
     await reload()
   }
 
@@ -833,6 +853,7 @@
     {/if}
     <button class="chip" onclick={() => share('setlist', cur.id)}>{t('share.title')}: ChoirBird</button>
     <button class="chip" onclick={() => share('4ss', cur.id)}>forScore</button>
+    <button class="chip" onclick={() => renameList(cur)}>{t('set.renameBtn')}</button>
     <button class="chip" onclick={() => deleteList(cur)}>{t('common.delete')}</button>
   </div>
   {#if received}

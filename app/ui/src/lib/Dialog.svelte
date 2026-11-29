@@ -21,8 +21,8 @@
   })
 
   function key(e: KeyboardEvent) {
-    if (e.key === 'Enter') settle(dialog.current?.kind === 'prompt' ? value : '')
     if (e.key === 'Escape') settle(null)
+    else if (e.key === 'Enter' && dialog.current?.kind !== 'choice') settle(dialog.current?.kind === 'prompt' ? value : '')
   }
 </script>
 
@@ -33,12 +33,26 @@
     {#if dialog.current.kind === 'prompt'}
       <input bind:this={input} bind:value aria-label={dialog.current.message} />
     {/if}
-    <div class="actions">
-      <button onclick={() => settle(null)}>{t('common.cancel')}</button>
-      <button class="primary" onclick={() => settle(dialog.current?.kind === 'prompt' ? value : '')}
-        >{dialog.current.kind === 'prompt' ? t('common.save') : 'OK'}</button
-      >
-    </div>
+    {#if dialog.current.details?.length}
+      <ul class="details">
+        {#each dialog.current.details as d, i (i)}<li>{d}</li>{/each}
+      </ul>
+    {/if}
+    {#if dialog.current.kind === 'choice'}
+      <div class="actions choice">
+        <button onclick={() => settle(null)}>{t('common.cancel')}</button>
+        {#each dialog.current.options ?? [] as o, i (i)}
+          <button class:primary={!o.danger} class:danger={o.danger} onclick={() => settle(String(i))}>{o.label}</button>
+        {/each}
+      </div>
+    {:else}
+      <div class="actions">
+        <button onclick={() => settle(null)}>{t('common.cancel')}</button>
+        <button class="primary" onclick={() => settle(dialog.current?.kind === 'prompt' ? value : '')}
+          >{dialog.current.kind === 'prompt' ? t('common.save') : 'OK'}</button
+        >
+      </div>
+    {/if}
   </div>
 {/if}
 
@@ -77,5 +91,19 @@
     display: flex;
     justify-content: flex-end;
     gap: 8px;
+  }
+  .actions.choice {
+    flex-wrap: wrap;
+  }
+  .actions button.danger {
+    color: var(--accent);
+    font-weight: 600;
+  }
+  .details {
+    margin: 0;
+    padding-left: 1.25rem;
+    max-height: 10rem;
+    overflow-y: auto;
+    font-size: 0.9375rem;
   }
 </style>

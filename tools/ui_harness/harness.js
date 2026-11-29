@@ -1338,6 +1338,54 @@ const H = Number(process.env.H || 1133)
     await page.click('.top button[aria-label="Library"]')
   })
 
+  await step('set_01 rename a setlist; delete it and only the scores no other setlist has', async () => {
+    await page.click('[role=tab] >> text=All scores')
+    // Two throwaway lists: "Gamla" has a score only it uses (Tillfällig)
+    // plus Lacrymosa, which Vårkonsert also has; "Tom" has only Lacrymosa.
+    await page.evaluate(() => {
+      window.__addScore({ file: '1:Temp', title: 'Tillfällig', playable: false, pdf: true, user: true })
+      const it = (score) => ({ kind: 'score', score, start_page: null, note: '' })
+      window.__store.setlists.push({ id: 'old', name: 'Gamla', items: [it('1:Temp'), it('1:Lacrymosa'), it('0:Demo')] })
+      window.__store.setlists.push({ id: 'tom', name: 'Tom', items: [it('1:Lacrymosa')] })
+    })
+    await page.reload()
+    await page.waitForSelector('[role=tab] >> text=Gamla')
+    // Rename.
+    await page.click('[role=tab] >> text=Gamla')
+    await page.click('.libbar button:has-text("Rename")')
+    await page.waitForSelector('.dlg input')
+    if ((await page.inputValue('.dlg input')) !== 'Gamla') throw new Error('rename starts from the old name')
+    await page.fill('.dlg input', '  Höstkonsert  ')
+    await page.click('.dlg button.primary')
+    await page.waitForSelector('h2.setname >> text=Höstkonsert')
+    const names = await page.evaluate(() => window.__store.setlists.map((s) => s.name))
+    if (!names.includes('Höstkonsert') || names.includes('Gamla')) throw new Error('names ' + names)
+    // Delete: the question lists only Tillfällig (Lacrymosa is in other lists, the demo is bundled).
+    await page.click('.libbar button:has-text("Delete")')
+    await page.waitForSelector('.dlg .details')
+    const listed = await page.locator('.dlg .details li').allInnerTexts()
+    if (JSON.stringify(listed) !== '["Tillfällig"]') throw new Error('offered ' + JSON.stringify(listed))
+    // Cancel keeps everything.
+    await page.click('.dlg button:has-text("Cancel")')
+    if (!(await page.evaluate(() => window.__store.setlists.some((s) => s.id === 'old')))) throw new Error('cancel deleted')
+    await page.click('.libbar button:has-text("Delete")')
+    await page.click('.dlg button:has-text("Setlist and scores (1)")')
+    await page.waitForFunction(() => !window.__store.setlists.some((s) => s.id === 'old'))
+    const gone = await page.evaluate(() => window.__store.deletedScores)
+    if (JSON.stringify(gone) !== '["1:Temp"]') throw new Error('deleted ' + JSON.stringify(gone))
+    await page.click('[role=tab] >> text=All scores')
+    if (await page.locator('ul.scores > li', { hasText: 'Tillfällig' }).count()) throw new Error('score still shown')
+    if (!(await page.locator('ul.scores > li', { hasText: 'Lacrymosa' }).count())) throw new Error('shared score deleted')
+    // A list whose scores are all elsewhere gets the plain question and keeps them.
+    await page.click('[role=tab] >> text=Tom')
+    await page.click('.libbar button:has-text("Delete")')
+    await page.waitForSelector('.dlg')
+    if (await page.locator('.dlg .details').count()) throw new Error('nothing to offer, yet a list')
+    await page.click('.dlg button.primary')
+    await page.waitForFunction(() => !window.__store.setlists.some((s) => s.id === 'tom'))
+    if ((await page.evaluate(() => window.__store.deletedScores)).length !== 1) throw new Error('plain delete removed scores')
+  })
+
   await step('set_04 a received set opens with its instructions and offers practise my part', async () => {
     await page.evaluate(() => {
       window.__store.setlists.push({ id: 'rx', name: 'Mottagen', instructions: 'Welcome! Learn **m. 5** first.', items: [{ kind: 'score', score: '1:Lacrymosa', start_page: null, note: '' }] })

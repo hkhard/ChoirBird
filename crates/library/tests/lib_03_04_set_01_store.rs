@@ -485,3 +485,47 @@ fn lib_01_first_run_hint_is_remembered_in_the_store() {
     s.save().unwrap();
     assert!(!Store::open(&d).hint_seen("reader"));
 }
+
+fn item(score: &str) -> SetItem {
+    SetItem::Score {
+        score: score.into(),
+        start_page: None,
+        note: String::new(),
+    }
+}
+
+#[test]
+fn set_01_rename_setlist_keeps_its_items_and_persists() {
+    let d = tmp("rename");
+    let mut s = Store::open(&d);
+    let id = s.create_setlist("Vår");
+    s.setlist_mut(&id).unwrap().items.push(item("1:A"));
+    assert!(s.rename_setlist(&id, "  Vårkonsert 2027 "));
+    assert!(!s.rename_setlist(&id, "   "), "a blank name is refused");
+    assert!(!s.rename_setlist("nope", "X"));
+    s.save().unwrap();
+    let sl = Store::open(&d).setlist(&id).unwrap().clone();
+    assert_eq!(sl.name, "Vårkonsert 2027");
+    assert_eq!(sl.items, vec![item("1:A")]);
+}
+
+#[test]
+fn set_01_scores_only_in_this_setlist_are_offered_for_deletion() {
+    let d = tmp("only");
+    let mut s = Store::open(&d);
+    let a = s.create_setlist("A");
+    let b = s.create_setlist("B");
+    {
+        let sl = s.setlist_mut(&a).unwrap();
+        sl.items.push(item("1:Only"));
+        sl.items.push(item("1:Shared"));
+        sl.items.push(item("1:Only")); // twice in the same list: listed once
+        sl.items.push(SetItem::Placeholder {
+            title: "Paus".into(),
+        });
+    }
+    s.setlist_mut(&b).unwrap().items.push(item("1:Shared"));
+    assert_eq!(s.scores_only_in_setlist(&a), vec!["1:Only".to_string()]);
+    assert!(s.scores_only_in_setlist(&b).is_empty());
+    assert!(s.scores_only_in_setlist("nope").is_empty());
+}
