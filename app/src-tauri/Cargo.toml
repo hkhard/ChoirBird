@@ -15,6 +15,10 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
+[dev-dependencies]
+# Mock runtime for IPC tests (the UI's JSON through the real command layer).
+tauri = { version = "2", features = ["test"] }
+
 [dependencies]
 cantor-score = { path = "../../crates/score" }
 cantor-timeline = { path = "../../crates/timeline" }

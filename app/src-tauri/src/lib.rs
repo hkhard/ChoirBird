@@ -3418,8 +3418,8 @@ fn guarded<R: tauri::Runtime>(
 mod set_01_app {
     use super::*;
 
-    fn paths() -> Paths {
-        let d = std::env::temp_dir().join(format!("cantor-set01-{}", std::process::id()));
+    fn paths(name: &str) -> Paths {
+        let d = std::env::temp_dir().join(format!("cantor-set01-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(d.join("bundled")).unwrap();
         Paths {
@@ -3442,7 +3442,7 @@ mod set_01_app {
 
     #[test]
     fn set_01_rename_and_delete_a_setlist_with_only_its_own_scores() {
-        let p = paths();
+        let p = paths("own");
         for f in ["Only.pdf", "Shared.pdf"] {
             std::fs::write(p.user.join(f), b"%PDF-1.4").unwrap();
         }
@@ -3491,5 +3491,93 @@ mod set_01_app {
         delete_setlist_in(&p, &d, false).unwrap();
         assert!(p.user.join("Shared.pdf").exists());
         assert!(store(&p).setlist(&d).is_none());
+    }
+
+    /// The UI's exact JSON (`api.ts`: `{ id, deleteScores }`, `{ id, name }`)
+    /// through Tauri's real argument parsing, as the iOS and Android web
+    /// views send it.
+    #[test]
+    fn set_01_the_ui_json_reaches_the_commands() {
+        use tauri::ipc::{CallbackFn, InvokeBody};
+        use tauri::test::{get_ipc_response, mock_builder, mock_context, noop_assets, INVOKE_KEY};
+        let p = paths("ipc");
+        std::fs::write(p.user.join("Only.pdf"), b"%PDF-1.4").unwrap();
+        let mut st = store(&p);
+        let a = st.create_setlist("A");
+        add(&mut st, &a, "1:Only");
+        st.save().unwrap();
+        let user = p.user.clone();
+        let app = mock_builder()
+            .manage(p)
+            .invoke_handler(tauri::generate_handler![
+                rename_setlist,
+                setlist_own_scores,
+                delete_setlist
+            ])
+            .build(mock_context(noop_assets()))
+            .unwrap();
+        let w = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+            .build()
+            .unwrap();
+        let call = |cmd: &str, body: serde_json::Value| {
+            get_ipc_response(
+                &w,
+                tauri::webview::InvokeRequest {
+                    cmd: cmd.into(),
+                    callback: CallbackFn(0),
+                    error: CallbackFn(1),
+                    url: "tauri://localhost".parse().unwrap(),
+                    body: InvokeBody::Json(body),
+                    headers: Default::default(),
+                    invoke_key: INVOKE_KEY.to_string(),
+                },
+            )
+        };
+        call(
+            "rename_setlist",
+            serde_json::json!({ "id": a, "name": "Ny" }),
+        )
+        .unwrap();
+        assert_eq!(
+            cantor_library::store::Store::open(&user)
+                .setlist(&a)
+                .unwrap()
+                .name,
+            "Ny"
+        );
+        let own = call("setlist_own_scores", serde_json::json!({ "id": a }))
+            .unwrap()
+            .deserialize::<serde_json::Value>()
+            .unwrap();
+        assert_eq!(
+            own,
+            serde_json::json!([{ "file": "1:Only", "title": "Only" }])
+        );
+        // Tauri expects camelCase: a snake_case key would be ignored and
+        // the scores kept, so this proves the name the UI uses matters.
+        let b = {
+            let mut st = cantor_library::store::Store::open(&user);
+            let b = st.create_setlist("B");
+            add(&mut st, &b, "1:Only");
+            st.save().unwrap();
+            b
+        };
+        call(
+            "delete_setlist",
+            serde_json::json!({ "id": b, "delete_scores": true }),
+        )
+        .unwrap();
+        assert!(user.join("Only.pdf").exists());
+        call(
+            "delete_setlist",
+            serde_json::json!({ "id": a, "deleteScores": true }),
+        )
+        .unwrap();
+        assert!(
+            !user.join("Only.pdf").exists(),
+            "deleteScores reached the command"
+        );
+        let st = cantor_library::store::Store::open(&user);
+        assert!(st.setlist(&a).is_none());
     }
 }
