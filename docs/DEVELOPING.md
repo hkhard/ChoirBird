@@ -246,7 +246,10 @@ to get the exact source. Before handing out a build:
    in `docs/store/testflight.md`.
 
 First upload: ChoirBird 0.2.0 (build 0.2.0.110, tag `v0.2.0`), 2026-11-23,
-"Upload succeeded". Latest: ChoirBird 1.0.0 (build 1.0.0.195, tag `v1.0.0`,
+"Upload succeeded". Latest: ChoirBird 1.1.0 (build 223, tag `v1.1.0`, `HOMR=1`), 2026-11-30,
+"Upload succeeded" with the API key: choir join (invite link, password or
+rehearsal code, or a Dropbox/Google Drive folder through the Files picker),
+conductor instructions and rehearsal notes. Before that: ChoirBird 1.0.0 (build 1.0.0.195, tag `v1.0.0`,
 with on-device note recognition, `HOMR=1`), 2026-11-26, "Upload succeeded";
 What to Test set and the build added to the external group with
 `tools/store/testflight_notes.rb`, submitted for Beta App Review; attached to
