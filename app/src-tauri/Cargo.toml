@@ -39,6 +39,7 @@ log = "0.4"
 tauri = { version = "2", features = [] }
 url = "2"
 tauri-plugin-log = "2"
+tauri-plugin-deep-link = "2"
 
 [target.'cfg(any(target_os = "ios", target_os = "macos"))'.dependencies]
 cantor-homr = { path = "../../crates/homr", optional = true, default-features = false }
@@ -47,6 +48,10 @@ libc = { version = "0.2", optional = true }
 objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGBitmapContext", "CGColorSpace", "CGContext", "CGImage", "CGDataProvider", "CGPDFDocument", "CGPDFPage"] }
 objc2-core-foundation = { version = "0.3", features = ["CFData", "CFCGTypes"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
+
+# COND: ConductorBird keeps its API key and signing seed in the Keychain.
+[target.'cfg(target_os = "macos")'.dependencies]
+security-framework = "3"
 
 [target.'cfg(target_os = "ios")'.dependencies]
 objc2-user-notifications = { version = "0.3", default-features = false, features = ["std", "block2", "UNUserNotificationCenter", "UNNotificationContent", "UNNotificationRequest", "UNNotificationSound", "UNNotificationTrigger"] }

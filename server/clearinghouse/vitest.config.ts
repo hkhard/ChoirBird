@@ -7,6 +7,8 @@ export default defineConfig({
       main: "./src/index.ts",
       wrangler: { configPath: "./wrangler.jsonc" },
       miniflare: {
+        // The live Worker has no R2 (KV only); tests cover both stores.
+        r2Buckets: ["BUNDLES"],
         kvNamespaces: ["BUNDLES_KV"],
         bindings: {
           REGISTRATION_CODE: "test-registration-code",

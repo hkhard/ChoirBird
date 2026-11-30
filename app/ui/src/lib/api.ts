@@ -210,6 +210,8 @@ export const api = {
   // COND: edition, choir membership (ChoirBird) and ConductorBird.
   edition: () => invoke<'choir' | 'conductor'>('edition'),
   choirMemberships: () => invoke<Membership[]>('choir_memberships'),
+  /** COND-05: the `choirbird://join` link the app was opened with, once. */
+  choirPendingLink: () => invoke<string | null>('choir_pending_link'),
   choirJoin: (link: string, secret: string, deviceName: string) =>
     invoke<Membership>('choir_join', { link, secret, deviceName }),
   choirLeave: (choir: string) => invoke<void>('choir_leave', { choir }),

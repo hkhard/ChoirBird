@@ -1489,6 +1489,20 @@ const H = Number(process.env.H || 1133)
     await shot('81-rehearsal-notes-member')
   })
 
+  await step('cond_05 the join page opens ChoirBird with the invitation filled in', async () => {
+    const url = 'choirbird://join?server=https%3A%2F%2Fch.example&invite=inv_1&token=tok-123'
+    await page.evaluate((u) => {
+      window.__store.pendingLink = u
+      window.__emit('choir-link', u)
+    }, url)
+    await page.waitForSelector('.choir[role=dialog]')
+    const v = await page.locator('.choir input[placeholder="KQ7M-2XPA"]').inputValue()
+    if (v !== url) throw new Error('link not filled in: ' + v)
+    // Taken once: the app does not open it again later.
+    if (await page.evaluate(() => window.__store.pendingLink)) throw new Error('pending link not taken')
+    await page.click('.choir button.close')
+  })
+
   await step('cond_07 without a server: the conductor shares a choir through a folder, a member joins from it', async () => {
     await setEdition('conductor')
     await page.click('header button[aria-label="My choir"]')

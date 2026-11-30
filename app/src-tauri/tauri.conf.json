@@ -44,5 +44,22 @@
     "android": {
       "minSdkVersion": 26
     }
+  },
+  "plugins": {
+    "deep-link": {
+      "desktop": {
+        "schemes": [
+          "choirbird"
+        ]
+      },
+      "mobile": [
+        {
+          "scheme": [
+            "choirbird"
+          ],
+          "appLink": false
+        }
+      ]
+    }
   }
 }

@@ -14,6 +14,7 @@
   // setlists (SET-01, incl. ones imported from forScore, LIB-08), import and
   // remove (LIB-01/02), About (NFR-09).
   import { onMount } from 'svelte'
+  import { listen } from '@tauri-apps/api/event'
   import { api, type HomeGroup, type Metadata, type ScoreEntry, type Setlist } from './api'
   import Appearance from './Appearance.svelte'
   import MetaEditor from './MetaEditor.svelte'
@@ -159,6 +160,13 @@
   let aboutOpen = $state(false)
   // COND-04..08: the choir dialog (join in ChoirBird, members in ConductorBird).
   let choirOpen = $state(false)
+  // COND-05: an invite opened from the join page (choirbird://join?…).
+  let choirLink = $state('')
+  const openChoirLink = (l: string | null | undefined) => {
+    if (!l) return
+    choirLink = l
+    choirOpen = true
+  }
   let importing = $state(false)
   let fileInput: HTMLInputElement | undefined = $state()
 
@@ -548,6 +556,11 @@
   }
   onMount(() => {
     reload()
+    api.choirPendingLink().then(openChoirLink).catch(() => {})
+    const unlisten = listen<string>('choir-link', (ev) => {
+      api.choirPendingLink().catch(() => {})
+      openChoirLink(ev.payload)
+    }).catch(() => undefined)
     // Files dropped in through the Files app arrive while Cantor is in the
     // background: look again when it comes back.
     // DATA-02: sync with the chosen folder on launch and when coming back.
@@ -563,7 +576,10 @@
     syncThenRefresh()
     const onVis = () => document.visibilityState === 'visible' && syncThenRefresh()
     document.addEventListener('visibilitychange', onVis)
-    return () => document.removeEventListener('visibilitychange', onVis)
+    return () => {
+      document.removeEventListener('visibilitychange', onVis)
+      unlisten.then((f) => f?.())
+    }
   })
   // Imports (also from the share sheet) can add setlists.
   $effect(() => {
@@ -1213,7 +1229,11 @@
   />
 {/if}
 {#if choirOpen}<Choir
-    onclose={() => (choirOpen = false)}
+    initialLink={choirLink}
+    onclose={() => {
+      choirOpen = false
+      choirLink = ''
+    }}
     onsynced={async (ids) => {
       await onrefresh()
       await reload()

@@ -3087,6 +3087,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(scan::plugin())
         .plugin(android_pdf_plugin())
+        .plugin(tauri_plugin_deep_link::init())
         .setup(|app| {
             if cfg!(debug_assertions) {
                 app.handle().plugin(
@@ -3113,6 +3114,25 @@ pub fn run() {
             remote::install(slot.clone());
             app.manage(slot);
             app.manage(UiLang::default());
+            // COND-05: `choirbird://join?…` from the clearinghouse join page.
+            app.manage(choir::PendingLink::default());
+            {
+                use tauri::Emitter;
+                use tauri_plugin_deep_link::DeepLinkExt;
+                let h = app.handle().clone();
+                let take = move |urls: Vec<String>| {
+                    for u in urls {
+                        if let Some(l) = choir::offer_link(&h.state::<choir::PendingLink>(), &u) {
+                            let _ = h.emit("choir-link", l);
+                        }
+                    }
+                };
+                if let Ok(Some(urls)) = app.deep_link().get_current() {
+                    take(urls.iter().map(|u| u.to_string()).collect());
+                }
+                app.deep_link()
+                    .on_open_url(move |e| take(e.urls().iter().map(|u| u.to_string()).collect()));
+            }
             app.manage(start_converter(app.handle().clone()));
             // NFR-02 soak on a device: launched with
             // CHOIRBIRD_SOAK_SELFTEST=<score id>[:<minutes>] (default 120),
@@ -3326,6 +3346,7 @@ pub fn run() {
             choir::choir_memberships,
             choir::choir_parse_link,
             choir::choir_join,
+            choir::choir_pending_link,
             choir::choir_join_folder,
             choir::choir_pick_folder,
             choir::conductor_set_name,

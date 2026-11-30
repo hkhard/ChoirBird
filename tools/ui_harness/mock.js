@@ -113,6 +113,11 @@ exports.setup = async function setup(page, dir) {
       const handlers = {
         edition: () => edition(),
         choir_memberships: () => store.memberships ?? [],
+        choir_pending_link: () => {
+          const l = store.pendingLink ?? null
+          store.pendingLink = null
+          return l
+        },
         choir_join: ({ link, secret }) => {
           if (!/\/j\/[A-Za-z0-9_-]+#/.test(link) && !/^[A-Z0-9]{8}$/.test(link.toUpperCase().replace(/[\s-]/g, ''))) throw 'type the invitation code (8 letters and digits) or paste the link (400)'
           if (secret !== 'viola-lark-motet-42' && secret !== '123456') throw 'wrong password or code (401)'

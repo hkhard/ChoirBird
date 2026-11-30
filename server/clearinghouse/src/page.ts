@@ -36,6 +36,9 @@ export function joinPage(publicUrl: string, inviteId: string): string {
 <li><a href="${PLAY}">ChoirBird on Google Play</a> (Android)</li>
 </ul>
 <h2>2. Join</h2>
+<p id="openrow" hidden><a class="button" id="open" href="#">Open in ChoirBird</a></p>
+<p>ChoirBird opens with the invitation filled in. Then type the password the conductor gave you, or the rehearsal code shown at rehearsal.</p>
+<p>If nothing happens:</p>
 <p>Open ChoirBird, tap <strong>Choir</strong> at the top, and type the <strong>invitation code</strong> from the email (like KQ7M-2XPA). Then type the password the conductor gave you, or the rehearsal code shown at rehearsal.</p>
 <p>You can also paste this whole link instead of the code:</p>
 <p><code id="link"></code></p>
@@ -53,6 +56,9 @@ export function joinPage(publicUrl: string, inviteId: string): string {
   }
   var web = cfg.server + "/j/" + cfg.invite + "#" + token;
   document.getElementById("link").textContent = web;
+  document.getElementById("open").href = "choirbird://join?server=" + encodeURIComponent(cfg.server) +
+    "&invite=" + encodeURIComponent(cfg.invite) + "&token=" + encodeURIComponent(token);
+  document.getElementById("openrow").hidden = false;
   document.getElementById("copy").addEventListener("click", function () {
     var done = function () { status.textContent = "Link copied."; };
     if (navigator.clipboard) navigator.clipboard.writeText(web).then(done, function () {

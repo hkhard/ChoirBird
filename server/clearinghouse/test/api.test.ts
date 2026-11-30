@@ -318,6 +318,9 @@ describe("COND-05 joining", () => {
     expect(html).toContain('"server":"https://ch.example"');
     expect(html).toContain('"invite":"abcDEF_123"');
     expect(html).toContain("Copy the link");
+    // COND-05: the button opens ChoirBird with the invite filled in.
+    expect(html).toContain("Open in ChoirBird");
+    expect(html).toContain('"choirbird://join?server=" + encodeURIComponent(cfg.server)');
     // Only the two store links leave the page; nothing is loaded from outside.
     expect(html).not.toMatch(/src="https?:/);
     expect([...html.matchAll(/href="(https?:[^"]+)"/g)].map((m) => m[1])).toEqual([

@@ -137,6 +137,91 @@ fn conductor_path(paths: &Paths) -> PathBuf {
     paths.user.join(".conductor").join("conductor.json")
 }
 
+/// COND: the conductor's secrets (clearinghouse API key, Ed25519 signing
+/// seed). On a Mac they live in the login Keychain, not in
+/// `conductor.json`; a file from before is moved over once, and only
+/// emptied after the Keychain gives the secrets back.
+#[cfg(target_os = "macos")]
+mod keychain {
+    use security_framework::passwords::{get_generic_password, set_generic_password};
+    const SERVICE: &str = "se.nikielhard.conductorbird";
+    fn account(path: &std::path::Path, what: &str) -> String {
+        format!("{what}:{}", path.display())
+    }
+    pub fn get(path: &std::path::Path, what: &str) -> Option<String> {
+        get_generic_password(SERVICE, &account(path, what))
+            .ok()
+            .and_then(|b| String::from_utf8(b).ok())
+    }
+    pub fn set(path: &std::path::Path, what: &str, v: &str) -> Result<(), String> {
+        set_generic_password(SERVICE, &account(path, what), v.as_bytes())
+            .map_err(|e| format!("Keychain: {e}"))
+    }
+
+    /// Writes to the real login Keychain: run by hand.
+    #[test]
+    #[ignore]
+    fn cond_04_conductor_secret_round_trips_through_the_keychain() {
+        let p = std::env::temp_dir().join(format!("cb-kc-{}", std::process::id()));
+        set(&p, "signing_seed", "seed-1").unwrap();
+        set(&p, "signing_seed", "seed-2").unwrap();
+        assert_eq!(get(&p, "signing_seed").as_deref(), Some("seed-2"));
+        security_framework::passwords::delete_generic_password(
+            SERVICE,
+            &account(&p, "signing_seed"),
+        )
+        .unwrap();
+        assert_eq!(get(&p, "signing_seed"), None);
+    }
+}
+
+fn load_conductor(p: &std::path::Path) -> ConductorState {
+    #[allow(unused_mut)]
+    let mut st = ConductorState::load(p);
+    #[cfg(all(target_os = "macos", not(test)))]
+    {
+        // "keychain" in the file: the secret is in the Keychain. If the
+        // Keychain does not give it back, the marker stays, so signing fails
+        // with an error instead of making a new key members do not know.
+        const MARK: &str = "keychain";
+        let plain = |v: &str| !v.is_empty() && v != MARK;
+        if plain(&st.api_key) || plain(&st.signing_seed) {
+            // From before: move them over (save checks the Keychain kept them).
+            let _ = save_conductor(&st, p);
+        }
+        if st.api_key == MARK {
+            st.api_key = keychain::get(p, "api_key").unwrap_or_else(|| MARK.into());
+        }
+        if st.signing_seed == MARK {
+            st.signing_seed = keychain::get(p, "signing_seed").unwrap_or_else(|| MARK.into());
+        }
+    }
+    st
+}
+
+fn save_conductor(st: &ConductorState, p: &std::path::Path) -> Result<(), String> {
+    #[cfg(all(target_os = "macos", not(test)))]
+    {
+        for (what, v) in [("api_key", &st.api_key), ("signing_seed", &st.signing_seed)] {
+            if !v.is_empty() && v != "keychain" {
+                keychain::set(p, what, v)?;
+                if keychain::get(p, what).as_deref() != Some(v.as_str()) {
+                    return Err("the Keychain did not keep the conductor key".into());
+                }
+            }
+        }
+        let mut f = st.clone();
+        for v in [&mut f.api_key, &mut f.signing_seed] {
+            if !v.is_empty() {
+                *v = "keychain".into();
+            }
+        }
+        return f.save(p);
+    }
+    #[allow(unreachable_code)]
+    st.save(p)
+}
+
 /// COND-02: may conductor content (instructions, part hints, rehearsal
 /// notes) of this score be shown? Always in ConductorBird; in ChoirBird
 /// only for scores in a setlist that came from a verified conductor.
@@ -232,6 +317,28 @@ pub fn choir_memberships(paths: State<'_, Paths>) -> Vec<MembershipView> {
 #[tauri::command]
 pub fn choir_parse_link(link: String) -> Option<client::InviteLink> {
     client::parse_invite_link(&link)
+}
+
+/// COND-05: an invite opened from outside the app (`choirbird://join?…`
+/// from the join page). Kept until the UI takes it, because the link can
+/// arrive before the web view listens.
+#[derive(Default)]
+pub struct PendingLink(pub std::sync::Mutex<Option<String>>);
+
+/// Keep an opened URL if it is an invite link; returns it for the event.
+pub fn offer_link(pending: &PendingLink, url: &str) -> Option<String> {
+    let ok = url.starts_with("choirbird://join") && client::parse_invite_link(url).is_some();
+    if !ok {
+        return None;
+    }
+    *pending.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(url.to_string());
+    Some(url.to_string())
+}
+
+/// The invite link the app was opened with, once.
+#[tauri::command]
+pub fn choir_pending_link(pending: State<'_, PendingLink>) -> Option<String> {
+    pending.0.lock().unwrap_or_else(|e| e.into_inner()).take()
 }
 
 /// COND-05: join with the invitation code (typed, "KQ7M-2XPA", redeemed
@@ -485,11 +592,11 @@ fn conductor_view(st: &mut ConductorState) -> Result<ConductorView, String> {
 pub fn conductor_info(paths: State<'_, Paths>) -> Result<ConductorView, String> {
     need_conductor()?;
     let p = conductor_path(&paths);
-    let mut st = ConductorState::load(&p);
+    let mut st = load_conductor(&p);
     let had = !st.signing_seed.is_empty();
     let v = conductor_view(&mut st)?;
     if !had {
-        st.save(&p)?;
+        save_conductor(&st, &p)?;
     }
     Ok(v)
 }
@@ -512,7 +619,7 @@ pub async fn conductor_register(
     let paths: Paths = app.state::<Paths>().inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let p = conductor_path(&paths);
-        let mut st = ConductorState::load(&p);
+        let mut st = load_conductor(&p);
         let key = st.key()?.public();
         let r = Client::new(&server, &Http)
             .register(&code, &name, &email, &key)
@@ -522,7 +629,7 @@ pub async fn conductor_register(
         st.api_key = r.key;
         st.name = name.trim().to_string();
         st.email = email;
-        st.save(&p)?;
+        save_conductor(&st, &p)?;
         conductor_view(&mut st)
     })
     .await
@@ -537,14 +644,14 @@ pub fn conductor_set_name(name: String, paths: State<'_, Paths>) -> Result<Condu
         return Err("write your name".into());
     }
     let p = conductor_path(&paths);
-    let mut st = ConductorState::load(&p);
+    let mut st = load_conductor(&p);
     st.name = name.trim().to_string();
     // The cards carry the name.
     let ids: Vec<String> = st.folders.keys().cloned().collect();
     for c in ids {
         st.write_card(&c)?;
     }
-    st.save(&p)?;
+    save_conductor(&st, &p)?;
     conductor_view(&mut st)
 }
 
@@ -558,12 +665,12 @@ pub fn conductor_create_local_choir(
 ) -> Result<ChoirView, String> {
     need_conductor()?;
     let p = conductor_path(&paths);
-    let mut st = ConductorState::load(&p);
+    let mut st = load_conductor(&p);
     if st.name.trim().is_empty() {
         return Err("write your name first".into());
     }
     let c = st.create_local_choir(&name, &expand_home(folder.trim()))?;
-    st.save(&p)?;
+    save_conductor(&st, &p)?;
     Ok(ChoirView {
         folder: st.folders.get(&c.choir_id).cloned(),
         choir_id: c.choir_id,
@@ -582,12 +689,12 @@ fn with_conductor<R: Send + 'static>(
     tauri::async_runtime::spawn_blocking(move || {
         need_conductor()?;
         let p = conductor_path(&paths);
-        let mut st = ConductorState::load(&p);
+        let mut st = load_conductor(&p);
         if need_server && !st.registered() {
             return Err("connect ConductorBird to a server first".into());
         }
         let r = f(&paths, &mut st)?;
-        st.save(&p)?;
+        save_conductor(&st, &p)?;
         Ok(r)
     })
 }
@@ -639,7 +746,7 @@ pub fn conductor_rehearsal_code(
     paths: State<'_, Paths>,
 ) -> Result<RehearsalCode, String> {
     need_conductor()?;
-    let st = ConductorState::load(&conductor_path(&paths));
+    let st = load_conductor(&conductor_path(&paths));
     let secret = st
         .choir(&choir)
         .and_then(|c| c.rehearsal_secret.clone())
@@ -797,7 +904,7 @@ pub fn conductor_set_folder(
 ) -> Result<(), String> {
     need_conductor()?;
     let p = conductor_path(&paths);
-    let mut st = ConductorState::load(&p);
+    let mut st = load_conductor(&p);
     let local = st.choir(&choir).ok_or("unknown choir")?.local;
     match folder.filter(|f| !f.trim().is_empty()) {
         Some(f) => {
@@ -809,7 +916,7 @@ pub fn conductor_set_folder(
             st.folders.remove(&choir);
         }
     };
-    st.save(&p)
+    save_conductor(&st, &p)
 }
 
 /// COND-05: open the invite email in the mail program. Only `mailto:`.
@@ -1208,5 +1315,32 @@ mod cond_e2e {
         let fr = choir_sync_with(&fp, &Http);
         assert_eq!(fr.imported, vec!["Vårkonsert".to_string()]);
         assert_eq!(store(&fp).setlists()[0].rehearsal.len(), 2);
+    }
+}
+
+#[cfg(test)]
+mod link_tests {
+    use super::*;
+
+    #[test]
+    fn cond_05_opened_invite_link_waits_for_the_ui_once() {
+        let p = PendingLink::default();
+        let url = "choirbird://join?server=https%3A%2F%2Fch.example.workers.dev&invite=inv_1&token=tok-123";
+        assert_eq!(offer_link(&p, url).as_deref(), Some(url));
+        let l = client::parse_invite_link(url).unwrap();
+        assert_eq!(l.server, "https://ch.example.workers.dev");
+        assert_eq!((l.invite.as_str(), l.token.as_str()), ("inv_1", "tok-123"));
+        // Taken once.
+        assert_eq!(p.0.lock().unwrap().take().as_deref(), Some(url));
+        assert!(p.0.lock().unwrap().is_none());
+        // Other URLs and bad invites are not kept.
+        for bad in [
+            "choirbird://other?x=1",
+            "choirbird://join?server=http%3A%2F%2Fevil.example&invite=i&token=t",
+            "https://ch.example.workers.dev/j/inv_1#tok",
+        ] {
+            assert!(offer_link(&p, bad).is_none(), "{bad}");
+        }
+        assert!(p.0.lock().unwrap().is_none());
     }
 }

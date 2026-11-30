@@ -10,7 +10,11 @@
   import { confirmBox } from './prompts.svelte'
   import { invoke } from '@tauri-apps/api/core'
 
-  let { onclose, onsynced }: { onclose: () => void; onsynced?: (setlists: string[]) => void } = $props()
+  let {
+    onclose,
+    onsynced,
+    initialLink = '',
+  }: { onclose: () => void; onsynced?: (setlists: string[]) => void; initialLink?: string } = $props()
 
   let msg = $state('')
   let busy = $state(false)
@@ -28,7 +32,8 @@
 
   // ------------------------------------------------------------- member
   let memberships: Membership[] = $state([])
-  let link = $state('')
+  // svelte-ignore state_referenced_locally
+  let link = $state(initialLink)
   let secret = $state('')
   const refresh = () => api.choirMemberships().then((m) => (memberships = m))
   refresh().catch(() => {})
