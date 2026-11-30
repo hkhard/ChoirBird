@@ -158,6 +158,7 @@ export interface ConductorInfo {
   email: string
   public_key: string
   fingerprint: string
+  default_server: string
   choirs: ConductorChoir[]
 }
 
@@ -228,7 +229,7 @@ export const api = {
   conductorRoster: (choir: string) => invoke<Roster>('conductor_roster', { choir }),
   conductorSuggestPassword: () => invoke<string>('conductor_suggest_password'),
   conductorInvite: (choir: string, name: string, part: string, email: string, method: 'password' | 'code', password: string | null, swedish: boolean) =>
-    invoke<{ invite_id: string; link: string; expires: string; mailto: string }>('conductor_invite', { choir, name, part, email, method, password, swedish }),
+    invoke<{ invite_id: string; code: string; link: string; expires: string; mailto: string }>('conductor_invite', { choir, name, part, email, method, password, swedish }),
   conductorRevoke: (choir: string, member: string) => invoke<void>('conductor_revoke', { choir, member }),
   conductorDeleteInvite: (choir: string, invite: string) => invoke<void>('conductor_delete_invite', { choir, invite }),
   conductorSetFolder: (choir: string, folder: string | null) => invoke<void>('conductor_set_folder', { choir, folder }),

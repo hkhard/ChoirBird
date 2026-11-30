@@ -1,16 +1,21 @@
 {
-  // ChoirBird clearinghouse. Private until the firm decision (README.md).
+  // ChoirBird clearinghouse (docs/conductorbird.md). Deployed 2026-11-30 on
+  // the product owner's Cloudflare account (free plan). Bundles live in KV
+  // because R2 is not enabled on the account (src/store.ts); add an
+  // "r2_buckets" binding named BUNDLES to move them to R2.
   "name": "choirbird-clearinghouse",
   "main": "src/index.ts",
   "compatibility_date": "2025-09-01",
-  "vars": { "PUBLIC_URL": "http://localhost:8787" },
+  "workers_dev": true,
+  "vars": { "PUBLIC_URL": "https://choirbird-clearinghouse.hans-hard.workers.dev" },
   "d1_databases": [
     {
       "binding": "DB",
       "database_name": "choirbird-clearinghouse",
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_id": "2a608421-06f6-4109-96ff-53476e824cdb",
       "migrations_dir": "migrations"
     }
   ],
-  "r2_buckets": [{ "binding": "BUNDLES", "bucket_name": "choirbird-bundles" }]
+  "kv_namespaces": [{ "binding": "BUNDLES_KV", "id": "2054269125594c778352121ea4490cc6" }],
+  "observability": { "logs": { "enabled": true } }
 }

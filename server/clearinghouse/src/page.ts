@@ -1,5 +1,8 @@
 // GET /j/:invite: a small accessible page. The token stays in the URL fragment (never sent to the server).
 
+const APP_STORE = "https://apps.apple.com/app/id6838501075";
+const PLAY = "https://play.google.com/store/apps/details?id=se.nikielhard.choirbird";
+
 export function joinPage(publicUrl: string, inviteId: string): string {
   const server = publicUrl.replace(/\/+$/, "");
   const cfg = JSON.stringify({ server, invite: inviteId }).replace(/</g, "\\u003c");
@@ -25,9 +28,16 @@ export function joinPage(publicUrl: string, inviteId: string): string {
 <body>
 <main>
 <h1>Join your choir in ChoirBird</h1>
-<p id="intro">Your conductor invited you. Open this invitation in the ChoirBird app. It will then ask for your password or the rehearsal code.</p>
-<p><a class="button" id="open" href="#">Open in ChoirBird</a></p>
-<p>If the button does not work, copy the link and paste it in ChoirBird under About, Choir, Join.</p>
+<p id="intro">Your conductor invited you. You join in the ChoirBird app with the invitation code from the email and your password or the rehearsal code.</p>
+<h2>1. Get ChoirBird</h2>
+<p>If ChoirBird is not on this device yet, install it first (free):</p>
+<ul>
+<li><a href="${APP_STORE}">ChoirBird on the App Store</a> (iPad, iPhone, Mac)</li>
+<li><a href="${PLAY}">ChoirBird on Google Play</a> (Android)</li>
+</ul>
+<h2>2. Join</h2>
+<p>Open ChoirBird, tap <strong>Choir</strong> at the top, and type the <strong>invitation code</strong> from the email (like KQ7M-2XPA). Then type the password the conductor gave you, or the rehearsal code shown at rehearsal.</p>
+<p>You can also paste this whole link instead of the code:</p>
 <p><code id="link"></code></p>
 <p><button type="button" id="copy">Copy the link</button></p>
 <p id="status" role="status" aria-live="polite"></p>
@@ -38,15 +48,10 @@ export function joinPage(publicUrl: string, inviteId: string): string {
   var token = location.hash.replace(/^#/, "");
   var status = document.getElementById("status");
   if (!/^[A-Za-z0-9_-]{20,100}$/.test(token)) {
-    document.getElementById("open").removeAttribute("href");
-    document.getElementById("open").setAttribute("aria-disabled", "true");
     status.textContent = "This link is incomplete. Open the whole link from the email.";
     return;
   }
-  var app = "choirbird://join?server=" + encodeURIComponent(cfg.server) +
-    "&invite=" + encodeURIComponent(cfg.invite) + "&token=" + encodeURIComponent(token);
   var web = cfg.server + "/j/" + cfg.invite + "#" + token;
-  document.getElementById("open").setAttribute("href", app);
   document.getElementById("link").textContent = web;
   document.getElementById("copy").addEventListener("click", function () {
     var done = function () { status.textContent = "Link copied."; };

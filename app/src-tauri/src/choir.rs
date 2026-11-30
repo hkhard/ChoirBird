@@ -234,7 +234,9 @@ pub fn choir_parse_link(link: String) -> Option<client::InviteLink> {
     client::parse_invite_link(&link)
 }
 
-/// COND-05: join with the link and the password or rehearsal code.
+/// COND-05: join with the invitation code (typed, "KQ7M-2XPA", redeemed
+/// at the ChoirBird clearinghouse) or the emailed link, plus the password
+/// or rehearsal code.
 #[tauri::command]
 pub async fn choir_join(
     link: String,
@@ -243,11 +245,8 @@ pub async fn choir_join(
     app: tauri::AppHandle,
 ) -> Result<MembershipView, String> {
     use tauri::Manager;
-    let l = client::parse_invite_link(&link).ok_or("not a ChoirBird invite link")?;
     let j = tauri::async_runtime::spawn_blocking(move || {
-        Client::new(&l.server, &Http)
-            .join(&l.invite, &l.token, &secret, &device_name)
-            .map(|j| (l.server, j))
+        join_with(&link, &secret, &device_name, &Http)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -445,6 +444,8 @@ pub struct ConductorView {
     public_key: String,
     /// COND-07: short code of the key, for members to compare.
     fingerprint: String,
+    /// The server to suggest when connecting (the ChoirBird clearinghouse).
+    default_server: String,
     choirs: Vec<ChoirView>,
 }
 
@@ -465,6 +466,7 @@ fn conductor_view(st: &mut ConductorState) -> Result<ConductorView, String> {
         name: st.name.clone(),
         email: st.email.clone(),
         fingerprint: cantor_choir::fingerprint(&key),
+        default_server: default_server(),
         public_key: key,
         choirs: st
             .choirs
@@ -670,13 +672,47 @@ pub fn conductor_suggest_password() -> Result<String, String> {
 #[derive(Serialize)]
 pub struct InviteMade {
     invite_id: String,
+    /// The invitation code to type in ChoirBird.
+    code: String,
     link: String,
     expires: String,
     /// The `mailto:` URL with the link (never the password).
     mailto: String,
 }
 
-/// COND-05: invite a member; returns the link and a ready email.
+/// The join request for a code or a link.
+pub fn join_with<T: Transport>(
+    code_or_link: &str,
+    secret: &str,
+    device_name: &str,
+    t: &T,
+) -> Result<(String, client::Joined), ApiError> {
+    if let Some(l) = client::parse_invite_link(code_or_link) {
+        return Client::new(&l.server, t)
+            .join(&l.invite, &l.token, secret, device_name)
+            .map(|j| (l.server, j));
+    }
+    let code = client::parse_invite_code(code_or_link).ok_or_else(|| ApiError {
+        status: 400,
+        code: "bad_code".into(),
+        message: "type the invitation code (8 letters and digits) or paste the link".into(),
+    })?;
+    let server = default_server();
+    Client::new(&server, t)
+        .redeem(&code, secret, device_name)
+        .map(|j| (server, j))
+}
+
+/// Where invitation codes are redeemed: the ChoirBird clearinghouse, or
+/// `CHOIRBIRD_SERVER` (tests, a private server).
+pub fn default_server() -> String {
+    std::env::var("CHOIRBIRD_SERVER")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| client::DEFAULT_SERVER.to_string())
+}
+
+/// COND-05: invite a member; returns the code, the link and a ready email.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn conductor_invite(
@@ -710,10 +746,12 @@ pub async fn conductor_invite(
             )
             .map_err(err)?;
         let cname = st.choir(&choir).map(|c| c.name.clone()).unwrap_or_default();
-        let (subject, body) =
-            client::invite_email(&cname, &st.name, &name, &inv.link, &method, swedish);
+        let (subject, body) = client::invite_email(
+            &cname, &st.name, &name, &inv.link, &inv.code, &method, swedish,
+        );
         Ok(InviteMade {
             invite_id: inv.invite_id,
+            code: inv.code,
             mailto: client::mailto(&email, &subject, &body),
             link: inv.link,
             expires: inv.expires,
@@ -1127,9 +1165,19 @@ mod cond_e2e {
                 },
             )
             .unwrap();
-        let lb = client::parse_invite_link(&inv_b.link).unwrap();
+        // Member B types the invitation code instead of opening the link.
+        assert_eq!(inv_b.code.len(), 9, "{}", inv_b.code);
         let code_now = cantor_choir::totp::rehearsal_code(&secret, now()).unwrap();
-        let jb = c.join(&lb.invite, &lb.token, &code_now, "Pixel").unwrap();
+        std::env::set_var("CHOIRBIRD_SERVER", &server);
+        let typed = inv_b.code.to_lowercase().replace('-', " ");
+        assert_eq!(
+            join_with("abc", &code_now, "Pixel", &Http)
+                .unwrap_err()
+                .status,
+            400
+        );
+        let (srv_b, jb) = join_with(&typed, &code_now, "Pixel", &Http).unwrap();
+        assert_eq!(srv_b, server);
         assert_eq!(jb.part, "Bas 2");
 
         // A member cannot publish; revoking Anna stops her pulls.

@@ -7,6 +7,7 @@ export default defineConfig({
       main: "./src/index.ts",
       wrangler: { configPath: "./wrangler.jsonc" },
       miniflare: {
+        kvNamespaces: ["BUNDLES_KV"],
         bindings: {
           REGISTRATION_CODE: "test-registration-code",
           PUBLIC_URL: "https://ch.example",

@@ -114,7 +114,7 @@ exports.setup = async function setup(page, dir) {
         edition: () => edition(),
         choir_memberships: () => store.memberships ?? [],
         choir_join: ({ link, secret }) => {
-          if (!/\/j\/[A-Za-z0-9_-]+#/.test(link)) throw 'not a ChoirBird invite link'
+          if (!/\/j\/[A-Za-z0-9_-]+#/.test(link) && !/^[A-Z0-9]{8}$/.test(link.toUpperCase().replace(/[\s-]/g, ''))) throw 'type the invitation code (8 letters and digits) or paste the link (400)'
           if (secret !== 'viola-lark-motet-42' && secret !== '123456') throw 'wrong password or code (401)'
           const m = { choir_id: 'ch1', choir_name: 'Kammarkören', conductor_name: 'Hans', name: 'Bo', part: 'Tenor 1', server: 'https://ch.example', folder: null, sets: 0, fingerprint: 'K7QM-2XPA' }
           store.memberships = [m]
@@ -174,7 +174,7 @@ exports.setup = async function setup(page, dir) {
         conductor_invite: ({ name, part, email, method }) => {
           store.roster = store.roster ?? { members: [], invites: [] }
           store.roster.invites.push({ invite_id: 'i' + store.roster.invites.length, name, part, email, method, expires: '', used: false, locked: false })
-          return { invite_id: 'i1', link: 'https://ch.example/j/i1#tok', expires: '', mailto: 'mailto:' + email }
+          return { invite_id: 'i1', code: 'KQ7M-2XPA', link: 'https://ch.example/j/i1#tok', expires: '', mailto: 'mailto:' + email }
         },
         conductor_revoke: ({ member }) => {
           const m = store.roster.members.find((x) => x.member_id === member)

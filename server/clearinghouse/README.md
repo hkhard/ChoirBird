@@ -42,20 +42,32 @@ curl -X POST localhost:8787/v1/conductors -H 'content-type: application/json' \
   -d '{"registration_code":"change-me-local-only","name":"Anna","email":"anna@example.org","public_key":"<43-char base64url Ed25519 key>"}'
 ```
 
+## Deployed
+
+Live since 2026-11-30 at <https://choirbird-clearinghouse.hans-hard.workers.dev>
+on the product owner's Cloudflare account (free plan). D1
+`choirbird-clearinghouse`; bundles in the KV namespace `choirbird-bundles`
+because R2 is not enabled on the account (`src/store.ts` uses R2 instead
+when a `BUNDLES` R2 binding exists). The registration code is a Worker
+secret; the product owner's copy is in `~/.choirbird/registration-code`
+(never in git).
+
 ## Deploy (operator only)
 
 ```sh
 npx wrangler login
-npx wrangler d1 create choirbird-clearinghouse    # put the printed database_id in wrangler.jsonc
-npx wrangler r2 bucket create choirbird-bundles
-npx wrangler d1 migrations apply DB --remote
+npx wrangler d1 create choirbird-clearinghouse    # database_id into wrangler.jsonc
+npx wrangler kv namespace create choirbird-bundles # id into wrangler.jsonc (or an R2 bucket bound as BUNDLES)
+npx wrangler d1 migrations apply choirbird-clearinghouse --remote
 npx wrangler secret put REGISTRATION_CODE         # a long random string
-# set vars.PUBLIC_URL in wrangler.jsonc to the worker URL, e.g. https://choirbird-clearinghouse.<account>.workers.dev
 npx wrangler deploy
 ```
 
-`PUBLIC_URL` builds the invite links `${PUBLIC_URL}/j/<invite>#<token>` and the
-`choirbird://join?server=...` link on the join page.
+`PUBLIC_URL` (in `wrangler.jsonc`) builds the invite links
+`${PUBLIC_URL}/j/<invite>#<token>`. The join page there tells people without
+ChoirBird where to get it (App Store, Google Play) and how to type the code.
+ChoirBird redeems invitation codes at this server (`DEFAULT_SERVER` in
+`crates/choir/src/client.rs`).
 
 ## Tests
 

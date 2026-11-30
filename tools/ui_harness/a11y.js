@@ -127,7 +127,7 @@ const SCREENS = [
   // COND: the choir dialog for a member and for the conductor.
   ['choir-member', async (p) => {
     await p.click('header button[aria-label="My choir"], header button[aria-label="Min kör"]')
-    await p.waitForSelector('.choir textarea')
+    await p.waitForSelector('.choir input[placeholder="KQ7M-2XPA"]')
   }],
   ['choir-conductor', async (p) => {
     await p.evaluate(() => {

@@ -124,6 +124,9 @@ pub struct NewInvite {
 pub struct Invite {
     pub invite_id: String,
     pub token: String,
+    /// The invitation code to type ("KQ7M-2XPA").
+    #[serde(default)]
+    pub code: String,
     pub link: String,
     #[serde(default, deserialize_with = "str_or_num")]
     pub expires: String,
@@ -372,6 +375,20 @@ impl<'a, T: Transport> Client<'a, T> {
         )
     }
 
+    /// COND-05: join with the invitation code instead of the link.
+    pub fn redeem(&self, code: &str, secret: &str, device_name: &str) -> Result<Joined, ApiError> {
+        self.json(
+            "POST",
+            "/v1/redeem",
+            None,
+            Some(serde_json::json!({
+                "code": code.trim(),
+                "secret": secret.trim(),
+                "device_name": device_name,
+            })),
+        )
+    }
+
     /// COND-06: publish a signed bundle as `version` of set `set`.
     pub fn publish(
         &self,
@@ -472,6 +489,21 @@ fn percent_decode(s: &str) -> String {
 
 /// Parse a pasted or opened invite link. Whitespace (mail programs wrap
 /// lines) is removed.
+/// The ChoirBird clearinghouse. Invitation codes are redeemed here; a
+/// conductor can still use another server (then members use the link).
+pub const DEFAULT_SERVER: &str = "https://choirbird-clearinghouse.hans-hard.workers.dev";
+
+/// An invitation code as typed ("kq7m 2xpa"), canonical ("KQ7M2XPA"), or
+/// `None` if it cannot be one (8 letters and digits).
+pub fn parse_invite_code(s: &str) -> Option<String> {
+    let c: String = s
+        .chars()
+        .filter(|c| !c.is_whitespace() && *c != '-')
+        .collect::<String>()
+        .to_ascii_uppercase();
+    (c.len() == 8 && c.chars().all(|c| c.is_ascii_alphanumeric())).then_some(c)
+}
+
 pub fn parse_invite_link(s: &str) -> Option<InviteLink> {
     let s: String = s.chars().filter(|c| !c.is_whitespace()).collect();
     let s = s.trim_matches(|c| c == '<' || c == '>');
@@ -497,37 +529,45 @@ pub fn parse_invite_link(s: &str) -> Option<InviteLink> {
         .then_some(link)
 }
 
-/// The invite email (subject, body). The password is never in it.
+/// App Store and Google Play pages of ChoirBird, for people who do not
+/// have it yet.
+pub const APP_STORE_URL: &str = "https://apps.apple.com/app/id6838501075";
+pub const PLAY_URL: &str = "https://play.google.com/store/apps/details?id=se.nikielhard.choirbird";
+
+/// The invite email: how to get ChoirBird, the invitation code to type,
+/// and the link as a second way. Never the password.
+#[allow(clippy::too_many_arguments)]
 pub fn invite_email(
     choir: &str,
     conductor: &str,
     member: &str,
     link: &str,
+    code: &str,
     method: &str,
     swedish: bool,
 ) -> (String, String) {
     if swedish {
         let how = if method == "code" {
-            "När du öppnar länken frågar ChoirBird efter repetitionskoden. Den visas på min skärm när vi repeterar."
+            "ChoirBird frågar sedan efter repetitionskoden. Den visas på min skärm när vi repeterar."
         } else {
-            "När du öppnar länken frågar ChoirBird efter ett lösenord. Det får du av mig på annat sätt."
+            "ChoirBird frågar sedan efter ett lösenord. Det får du av mig på annat sätt."
         };
         (
             format!("Välkommen till {choir} i ChoirBird"),
             format!(
-                "Hej {member}!\n\nJag lägger ut noter, repetitionsanteckningar och instruktioner för {choir} i ChoirBird.\n\n1. Installera ChoirBird (App Store eller Google Play).\n2. Öppna länken på din telefon eller surfplatta:\n{link}\n\n{how}\nLänken gäller i 14 dagar och fungerar en gång.\n\nHälsningar\n{conductor}\n"
+                "Hej {member}!\n\nJag lägger ut noter, repetitionsanteckningar och instruktioner för {choir} i ChoirBird.\n\n1. Installera ChoirBird (gratis), om du inte har den:\n   iPhone, iPad, Mac: {APP_STORE_URL}\n   Android: {PLAY_URL}\n2. Öppna ChoirBird, tryck på \"Kör\" överst och skriv inbjudningskoden:\n\n   {code}\n\n{how}\n\nDu kan också klistra in den här länken i stället för koden:\n{link}\n\nKoden gäller i 14 dagar och fungerar en gång.\n\nHälsningar\n{conductor}\n"
             ),
         )
     } else {
         let how = if method == "code" {
-            "When you open the link, ChoirBird asks for the rehearsal code. It is shown on my screen at rehearsal."
+            "ChoirBird then asks for the rehearsal code. It is shown on my screen at rehearsal."
         } else {
-            "When you open the link, ChoirBird asks for a password. I will give it to you separately."
+            "ChoirBird then asks for a password. I will give it to you separately."
         };
         (
             format!("Welcome to {choir} in ChoirBird"),
             format!(
-                "Hi {member},\n\nI share scores, rehearsal notes and instructions for {choir} in ChoirBird.\n\n1. Install ChoirBird (App Store or Google Play).\n2. Open this link on your phone or tablet:\n{link}\n\n{how}\nThe link works once, for 14 days.\n\nBest wishes,\n{conductor}\n"
+                "Hi {member},\n\nI share scores, rehearsal notes and instructions for {choir} in ChoirBird.\n\n1. Install ChoirBird (free), if you do not have it:\n   iPhone, iPad, Mac: {APP_STORE_URL}\n   Android: {PLAY_URL}\n2. Open ChoirBird, tap \"Choir\" at the top and type the invitation code:\n\n   {code}\n\n{how}\n\nYou can also paste this link instead of the code:\n{link}\n\nThe code works once, for 14 days.\n\nBest wishes,\n{conductor}\n"
             ),
         )
     }
@@ -720,8 +760,18 @@ pub(crate) mod tests {
     fn cond_05_invite_email_has_the_link_but_never_a_password() {
         for sv in [true, false] {
             for m in ["password", "code"] {
-                let (subj, body) = invite_email("Kören", "Hans", "Anna", "https://h/j/i#t", m, sv);
+                let (subj, body) = invite_email(
+                    "Kören",
+                    "Hans",
+                    "Anna",
+                    "https://h/j/i#t",
+                    "KQ7M-2XPA",
+                    m,
+                    sv,
+                );
                 assert!(subj.contains("Kören"));
+                assert!(body.contains("KQ7M-2XPA"));
+                assert!(body.contains(APP_STORE_URL) && body.contains(PLAY_URL));
                 assert!(body.contains("https://h/j/i#t"));
                 assert!(body.contains("Anna") && body.contains("Hans"));
             }

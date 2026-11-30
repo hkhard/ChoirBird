@@ -2,6 +2,7 @@
 import { SELF } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
+import { bundleStore, KV_LIMIT } from "../src/store";
 import { b64url, base32Decode, hotp, sha256Hex, totp, verifyTotp } from "../src/crypto";
 
 const BASE = "https://ch.example";
@@ -48,7 +49,7 @@ async function invite(key: string, choirId: string, extra: Json = { method: "pas
     body: { name: "Bertil", part: "Tenor 1", email: "bertil@example.org", ...extra },
   });
   expect(res.status).toBe(201);
-  return (await res.json()) as { invite_id: string; token: string; link: string; expires: number };
+  return (await res.json()) as { invite_id: string; token: string; code: string; link: string; expires: number };
 }
 
 function join(inv: { invite_id: string; token: string }, secret: string) {
@@ -271,19 +272,58 @@ describe("COND-05 joining", () => {
     await expectError(await call("POST", "/v1/join", { body: { invite_id: "../x", token: inv.token, secret: "s" } }), 400);
   });
 
-  it("cond_05 join page offers the app link without external resources", async () => {
+  it("cond_05 the invitation code joins like the link, typed loosely", async () => {
+    const c = await register();
+    const ch = await choir(c.key);
+    const inv = await invite(c.key, ch.choir_id);
+    expect(inv.code).toMatch(/^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/);
+    const redeem = (code: string, secret: string) =>
+      call("POST", "/v1/redeem", { body: { code, secret, device_name: "iPhone" } });
+    await expectError(await redeem("ZZZZ-ZZZZ", "blue river stone"), 404, "not_found");
+    await expectError(await redeem("short", "x"), 400, "bad_field");
+    await expectError(await redeem(inv.code, "wrong"), 401, "bad_secret");
+    const typed = ` ${inv.code.toLowerCase().replace("-", " ")} `;
+    const res = await redeem(typed, "blue river stone");
+    expect(res.status).toBe(200);
+    const j = (await res.json()) as Json;
+    expect(j.choir_id).toBe(ch.choir_id);
+    expect(j.conductor_key).toBe(PUBKEY);
+    expect(typeof j.device_key).toBe("string");
+    // Single use, like the link.
+    await expectError(await redeem(inv.code, "blue river stone"), 410, "used");
+    await expectError(await join(inv, "blue river stone"), 410, "used");
+  });
+
+  it("cond_05 the invitation code locks after five wrong secrets", async () => {
+    const c = await register();
+    const ch = await choir(c.key);
+    const inv = await invite(c.key, ch.choir_id);
+    for (let i = 0; i < 4; i++)
+      await expectError(await call("POST", "/v1/redeem", { body: { code: inv.code, secret: "nope" } }), 401);
+    await expectError(await call("POST", "/v1/redeem", { body: { code: inv.code, secret: "nope" } }), 423, "locked");
+    await expectError(await call("POST", "/v1/redeem", { body: { code: inv.code, secret: "blue river stone" } }), 423);
+  });
+
+  it("cond_05 join page tells how to get the app and join, without external resources", async () => {
     const res = await call("GET", "/j/abcDEF_123");
     expect(res.status).toBe(200);
     expect(res.headers.get("content-type")).toContain("text/html");
     expect(res.headers.get("content-security-policy")).toContain("default-src 'none'");
     const html = await res.text();
     expect(html).toContain('<html lang="en">');
-    expect(html).toContain("choirbird://join?server=");
+    expect(html).toContain("https://apps.apple.com/app/id6838501075");
+    expect(html).toContain("play.google.com/store/apps/details?id=se.nikielhard.choirbird");
+    expect(html).toContain("invitation code");
     expect(html).toContain("location.hash");
     expect(html).toContain('"server":"https://ch.example"');
     expect(html).toContain('"invite":"abcDEF_123"');
     expect(html).toContain("Copy the link");
-    expect(html).not.toMatch(/(src|href)="https?:/);
+    // Only the two store links leave the page; nothing is loaded from outside.
+    expect(html).not.toMatch(/src="https?:/);
+    expect([...html.matchAll(/href="(https?:[^"]+)"/g)].map((m) => m[1])).toEqual([
+      "https://apps.apple.com/app/id6838501075",
+      "https://play.google.com/store/apps/details?id=se.nikielhard.choirbird",
+    ]);
     await expectError(await call("GET", "/j/bad%24id"), 400);
   });
 });
@@ -296,7 +336,7 @@ describe("COND-06 publishing sets", () => {
     expect(res.status).toBe(200);
     const meta = (await res.json()) as Json;
     expect(meta).toEqual({ set_id: "spring", version: 1, sha256: await sha256Hex(bytes), size: bytes.length });
-    const obj = await env.BUNDLES.get(`choirs/${ch.choir_id}/sets/spring.cantorset`);
+    const obj = await env.BUNDLES!.get(`choirs/${ch.choir_id}/sets/spring.cantorset`);
     expect(obj).not.toBeNull();
     await obj!.arrayBuffer();
     for (const key of [m.device_key, c.key]) {
@@ -368,7 +408,7 @@ describe("COND-06 publishing sets", () => {
     expect((await publish(c.key, ch.choir_id, "s", bundle(), 1)).status).toBe(200);
     const del = await call("DELETE", `/v1/choirs/${ch.choir_id}/sets/s`, { key: c.key });
     expect(await del.json()).toEqual({ ok: true });
-    expect(await env.BUNDLES.get(`choirs/${ch.choir_id}/sets/s.cantorset`)).toBeNull();
+    expect(await env.BUNDLES!.get(`choirs/${ch.choir_id}/sets/s.cantorset`)).toBeNull();
     await expectError(await call("GET", `/v1/choirs/${ch.choir_id}/sets/s`, { key: m.device_key }), 404);
     await expectError(await call("DELETE", `/v1/choirs/${ch.choir_id}/sets/s`, { key: c.key }), 404);
   });
@@ -425,5 +465,20 @@ describe("COND-08 member management", () => {
     const other = await register("Other");
     await expectError(await call("DELETE", `/v1/choirs/${ch.choir_id}/members/${m.member_id}`, { key: other.key }), 403);
     await expectError(await call("DELETE", `/v1/choirs/${ch.choir_id}/members/${m.member_id}`, { key: m.device_key }), 403);
+  });
+});
+
+describe("COND-06 bundle storage", () => {
+  it("cond_06 without R2 the bundles live in KV, up to 25 MiB", async () => {
+    const kv = bundleStore({ BUNDLES_KV: (env as any).BUNDLES_KV });
+    expect(kv?.limit).toBe(KV_LIMIT);
+    const bytes = new TextEncoder().encode("PK zip bytes").buffer as ArrayBuffer;
+    await kv!.put("choirs/c/sets/s.cantorset", bytes, { version: "1" });
+    const got = (await kv!.get("choirs/c/sets/s.cantorset")) as ArrayBuffer;
+    expect(new TextDecoder().decode(got)).toBe("PK zip bytes");
+    await kv!.delete("choirs/c/sets/s.cantorset");
+    expect(await kv!.get("choirs/c/sets/s.cantorset")).toBeNull();
+    expect(bundleStore({ BUNDLES: (env as any).BUNDLES })?.limit).toBeGreaterThan(KV_LIMIT);
+    expect(bundleStore({})).toBeNull();
   });
 });

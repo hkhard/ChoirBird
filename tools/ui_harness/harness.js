@@ -1460,12 +1460,17 @@ const H = Number(process.env.H || 1133)
     })
   })
 
-  await step('cond_05 a member joins with the emailed link and password and gets the conductor set', async () => {
+  await step('cond_05 a member joins with the invitation code and password and gets the conductor set', async () => {
     await page.click('header button[aria-label="My choir"]')
     await page.waitForSelector('.choir[role=dialog]')
     if (await page.locator('.choir > .row button:has-text("Join")').isEnabled()) throw new Error('Join enabled with nothing typed')
-    await page.fill('.choir textarea', 'https://ch.example/j/i1#tok')
+    const codeBox = page.locator('.choir input[placeholder="KQ7M-2XPA"]')
+    await codeBox.fill('abc')
     await page.fill('.choir input[autocomplete="one-time-code"]', 'wrong')
+    await page.click('.choir > .row button:has-text("Join")')
+    await page.waitForSelector('.choir [role=status] >> text=type the invitation code')
+    // Typed loosely: lower case, a space instead of the dash.
+    await codeBox.fill('kq7m 2xpa')
     await page.click('.choir > .row button:has-text("Join")')
     await page.waitForSelector('.choir [role=status] >> text=wrong password')
     await page.evaluate(() => {
@@ -1559,6 +1564,7 @@ const H = Number(process.env.H || 1133)
     await page.click('.choir button:has-text("Suggest")')
     await page.click('.choir button:has-text("Make invitation")')
     await page.waitForSelector('.choir .made >> text=viola-lark-motet-42')
+    await page.waitForSelector('.choir .made >> text=KQ7M-2XPA')
     await page.click('.choir button:has-text("Open the email")')
     await page.waitForFunction(() => window.__store.mailOpened === 'mailto:anna@example.org')
     await page.waitForSelector('.choir >> text=Pending invitations')

@@ -75,13 +75,19 @@ manifest (`setlist.rehearsal`); older apps ignore the field.
 1. In ConductorBird the conductor adds a member: name, part, email, and the
    second factor: **password** (ConductorBird suggests three words) or
    **rehearsal code**.
-2. The worker returns a link `https://<worker>/j/<invite id>#<token>`.
-   ConductorBird opens the mail program with the link (`mailto:`). The
-   password is not in the email: the conductor tells it or sends it another
-   way. The token is in the URL fragment, so it never reaches server logs.
-3. The member opens the link. The page shows "Open in ChoirBird" (custom
-   scheme `choirbird://join?...`) and the link to copy. In ChoirBird,
-   About › Choir › Join takes the link (pasted or from the scheme).
+2. The worker returns an **invitation code** (`KQ7M-2XPA`: 8 characters
+   from an alphabet without 0/O/1/I/L, about 40 bits) and a link
+   `https://<worker>/j/<invite id>#<token>`. ConductorBird opens the mail
+   program (`mailto:`) with: where to get ChoirBird (App Store, Google
+   Play), the code, and the link as a second way. The password is not in
+   the email: the conductor tells it or sends it another way. The token is
+   in the URL fragment, so it never reaches server logs; the code is
+   stored as a SHA-256 hash.
+3. The member opens ChoirBird, taps Choir and types the code (case, spaces
+   and dashes do not matter) or pastes the link. A code is redeemed at the
+   ChoirBird clearinghouse (`POST /v1/redeem`); a link names its own
+   server. The link's web page tells people without ChoirBird to install it
+   first (App Store, Google Play) and then type the code.
 4. ChoirBird asks for the password, or for the 6-digit rehearsal code that
    ConductorBird shows big on screen during rehearsal (TOTP, RFC 6238,
    SHA-1, 30 s, one step of drift allowed).
@@ -89,7 +95,7 @@ manifest (`setlist.rehearsal`); older apps ignore the field.
    device key, the member's name and part, the choir name and the
    conductor's public key.
 
-Limits: an invite expires after 14 days, works once, and locks after 5
+Limits: an invite (code or link) expires after 14 days, works once, and locks after 5
 wrong answers (the conductor makes a new one). Tokens and device keys are 32
 random bytes; the worker stores only their SHA-256. Passwords are stored as
 PBKDF2-SHA256 (100,000 rounds, 16-byte salt). Comparisons are constant time.

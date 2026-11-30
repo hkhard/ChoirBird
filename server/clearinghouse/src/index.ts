@@ -4,7 +4,9 @@ import {
   base32Encode,
   hashPassword,
   newId,
+  newInviteCode,
   newToken,
+  normalizeInviteCode,
   pbkdf2,
   randomBytes,
   sha256Hex,
@@ -12,10 +14,13 @@ import {
   verifyTotp,
 } from "./crypto";
 import { joinPage } from "./page";
+import { bundleStore, type BundleStore } from "./store";
 
 export interface Env {
   DB: D1Database;
-  BUNDLES: R2Bucket;
+  /** Bundles in R2 if the account has it, else in KV (src/store.ts). */
+  BUNDLES?: R2Bucket;
+  BUNDLES_KV?: KVNamespace;
   REGISTRATION_CODE: string;
   PUBLIC_URL: string;
   /** Optional override of the 100 MB bundle limit (tests). */
@@ -49,6 +54,10 @@ function json(body: unknown, status = 200): Response {
     status,
     headers: { "content-type": "application/json; charset=utf-8" },
   });
+}
+
+function store(env: Env): BundleStore {
+  return bundleStore(env) ?? fail(500, "no_storage", "The server has no bundle storage.");
 }
 
 const now = () => Math.floor(Date.now() / 1000);
@@ -272,15 +281,16 @@ async function route(req: Request, env: Env): Promise<Response> {
       }
       const id = newId();
       const token = newToken();
+      const code = newInviteCode();
       const expires = now() + INVITE_DAYS * 86400;
       await env.DB.prepare(
-        `INSERT INTO invites (id, choir_id, name, part, email, method, token_hash, password_salt, password_hash, expires, created)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO invites (id, choir_id, name, part, email, method, token_hash, code_hash, password_salt, password_hash, expires, created)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
-        .bind(id, choirId, name, part, email, method, await sha256Hex(token), salt, hash, expires, now())
+        .bind(id, choirId, name, part, email, method, await sha256Hex(token), await sha256Hex(normalizeInviteCode(code)), salt, hash, expires, now())
         .run();
       const link = `${env.PUBLIC_URL.replace(/\/+$/, "")}/j/${id}#${token}`;
-      return json({ invite_id: id, token, link, expires }, 201);
+      return json({ invite_id: id, token, code, link, expires }, 201);
     }
 
     if (sub === "invites" && r.length === 4 && m === "DELETE") {
@@ -311,9 +321,9 @@ async function route(req: Request, env: Env): Promise<Response> {
         const row = await env.DB.prepare("SELECT version FROM sets WHERE choir_id = ? AND id = ?")
           .bind(choirId, setId)
           .first<{ version: number }>();
-        const obj = row && (await env.BUNDLES.get(r2Key(choirId, setId)));
+        const obj = row && (await store(env).get(r2Key(choirId, setId)));
         if (!row || !obj) fail(404, "not_found", "No such set.");
-        return new Response(obj!.body, {
+        return new Response(obj!, {
           headers: { "content-type": "application/zip", etag: `"${row!.version}"` },
         });
       }
@@ -321,7 +331,7 @@ async function route(req: Request, env: Env): Promise<Response> {
         const c = await conductorOnly(req, env);
         await ownChoir(env, c, choirId);
         checkId(setId, "set");
-        const limit = Number(env.MAX_BUNDLE_BYTES) || MAX_BUNDLE_BYTES;
+        const limit = Math.min(Number(env.MAX_BUNDLE_BYTES) || MAX_BUNDLE_BYTES, store(env).limit);
         if (Number(req.headers.get("content-length") ?? 0) > limit) fail(413, "too_large", "Bundle is too large.");
         const vh = req.headers.get("x-set-version") ?? "";
         if (!/^\d{1,15}$/.test(vh) || Number(vh) < 1) fail(400, "bad_version", "X-Set-Version must be a positive integer.");
@@ -342,10 +352,7 @@ async function route(req: Request, env: Env): Promise<Response> {
         if (prev && version <= prev.version)
           fail(409, "version_conflict", `Version must be higher than ${prev.version}.`);
         const sha = await sha256Hex(bytes);
-        await env.BUNDLES.put(r2Key(choirId, setId), bytes, {
-          httpMetadata: { contentType: "application/zip" },
-          customMetadata: { version: String(version), sha256: sha },
-        });
+        await store(env).put(r2Key(choirId, setId), bytes, { version: String(version), sha256: sha });
         await env.DB.prepare(
           `INSERT INTO sets (choir_id, id, name, version, sha256, size, updated) VALUES (?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT (choir_id, id) DO UPDATE SET name = excluded.name, version = excluded.version,
@@ -361,13 +368,15 @@ async function route(req: Request, env: Env): Promise<Response> {
         checkId(setId, "set");
         const res = await env.DB.prepare("DELETE FROM sets WHERE choir_id = ? AND id = ?").bind(choirId, setId).run();
         if (!res.meta.changes) fail(404, "not_found", "No such set.");
-        await env.BUNDLES.delete(r2Key(choirId, setId));
+        await store(env).delete(r2Key(choirId, setId));
         return json({ ok: true });
       }
     }
   }
 
-  if (r.length === 1 && r[0] === "join" && m === "POST") return join(req, env);
+  if (r.length === 1 && r[0] === "join" && m === "POST") return await join(req, env);
+  // POST /v1/redeem: join with the invitation code instead of the link.
+  if (r.length === 1 && r[0] === "redeem" && m === "POST") return await redeem(req, env);
 
   if (r.length === 1 && r[0] === "me" && m === "GET") {
     const c = await caller(req, env);
@@ -401,18 +410,40 @@ interface InviteRow {
   failures: number;
 }
 
-async function join(req: Request, env: Env): Promise<Response> {
-  const body = await readJson(req);
-  const inviteId = checkId(str(body, "invite_id", 64), "invite");
-  const token = str(body, "token", 100);
+function secretAndDevice(body: Record<string, unknown>) {
   const secret = typeof body.secret === "string" ? body.secret.trim() : "";
   if (!secret) fail(400, "missing_field", 'Field "secret" is required.');
   if (secret.length > 200) fail(400, "bad_field", 'Field "secret" is too long.');
   const deviceName = str(body, "device_name", 100, false) || "device";
+  return { secret, deviceName };
+}
 
+async function join(req: Request, env: Env): Promise<Response> {
+  const body = await readJson(req);
+  const inviteId = checkId(str(body, "invite_id", 64), "invite");
+  const token = str(body, "token", 100);
+  const { secret, deviceName } = secretAndDevice(body);
   const inv = await env.DB.prepare("SELECT * FROM invites WHERE id = ?").bind(inviteId).first<InviteRow>();
   if (!inv) return fail(404, "not_found", "No such invite.");
   if (!timingSafeEqual(await sha256Hex(token), inv.token_hash)) fail(401, "bad_token", "The link is not valid.");
+  return await admit(env, inv, secret, deviceName);
+}
+
+async function redeem(req: Request, env: Env): Promise<Response> {
+  const body = await readJson(req);
+  const code = normalizeInviteCode(str(body, "code", 40));
+  if (!/^[A-Z0-9]{8}$/.test(code)) fail(400, "bad_field", "An invitation code has 8 letters and digits.");
+  const { secret, deviceName } = secretAndDevice(body);
+  const inv = await env.DB.prepare("SELECT * FROM invites WHERE code_hash = ?")
+    .bind(await sha256Hex(code))
+    .first<InviteRow>();
+  if (!inv) return fail(404, "not_found", "No invitation has this code. Check the letters.");
+  return await admit(env, inv, secret, deviceName);
+}
+
+/** The second factor, then a new member device. Shared by /join and /redeem. */
+async function admit(env: Env, inv: InviteRow, secret: string, deviceName: string): Promise<Response> {
+  const inviteId = inv.id;
   if (inv.failures >= MAX_FAILURES) fail(423, "locked", "Too many wrong answers. Ask the conductor for a new invite.");
   if (inv.used) fail(410, "used", "This invite has already been used.");
   if (inv.expires < now()) fail(410, "expired", "This invite has expired.");

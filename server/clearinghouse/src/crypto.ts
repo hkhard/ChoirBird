@@ -123,3 +123,21 @@ export async function verifyTotp(secret: Uint8Array, code: string, unixSeconds: 
   }
   return ok;
 }
+
+/** Invitation code alphabet: no 0/O, 1/I/L, so it can be read aloud and typed. */
+const CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+
+/** A new invitation code, "KQ7M-2XPA" (8 characters, about 40 bits). */
+export function newInviteCode(): string {
+  const b = randomBytes(16);
+  let s = "";
+  // Rejection sampling keeps the characters uniform (31 symbols).
+  for (let i = 0; i < b.length && s.length < 8; i++) if (b[i] < 248) s += CODE_ALPHABET[b[i] % 31];
+  while (s.length < 8) s += CODE_ALPHABET[randomBytes(1)[0] % 31];
+  return `${s.slice(0, 4)}-${s.slice(4)}`;
+}
+
+/** Canonical form of a typed code: upper case, no spaces or dashes. */
+export function normalizeInviteCode(typed: string): string {
+  return typed.toUpperCase().replace(/[\s-]/g, "");
+}

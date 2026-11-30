@@ -113,11 +113,12 @@
   let code: { code: string; seconds_left: number } | null = $state(null)
   let showCode = $state(false)
   let inv = $state({ name: '', part: '', email: '', method: 'password' as 'password' | 'code', password: '' })
-  let made: { link: string; mailto: string; password: string | null; name: string } | null = $state(null)
+  let made: { code: string; link: string; mailto: string; password: string | null; name: string } | null = $state(null)
   let folder = $state('')
 
   async function loadInfo() {
     info = await api.conductorInfo()
+    if (reg.server === 'https://' && info.default_server) reg.server = info.default_server
     if (!myName) myName = info.name
     if (!current && info.choirs.length) current = info.choirs[0].choir_id
     folder = info.choirs.find((c) => c.choir_id === current)?.folder ?? ''
@@ -207,7 +208,7 @@
         inv.method === 'password' ? inv.password.trim() : null,
         i18n.lang === 'sv',
       )
-      made = { link: r.link, mailto: r.mailto, password: inv.method === 'password' ? inv.password.trim() : null, name: inv.name.trim() }
+      made = { code: r.code, link: r.link, mailto: r.mailto, password: inv.method === 'password' ? inv.password.trim() : null, name: inv.name.trim() }
       inv = { name: '', part: '', email: '', method: inv.method, password: '' }
       roster = await api.conductorRoster(current)
     })
@@ -346,6 +347,7 @@
         {#if made}
           <div class="made glass" role="status">
             <p>{t('cond.inviteMade', { name: made.name })}</p>
+            <p>{t('cond.inviteCode')} <b class="pw">{made.code}</b></p>
             {#if made.password}<p>{t('cond.tellPassword')} <b class="pw">{made.password}</b></p>{/if}
             <div class="row">
               <button onclick={openMail}>{t('cond.openMail')}</button>
@@ -415,7 +417,7 @@
     <h4>{t('choir.join')}</h4>
     <label class="col"
       >{t('choir.link')}
-      <textarea bind:value={link} rows="2" placeholder="https://…/j/…#…"></textarea>
+      <input bind:value={link} placeholder="KQ7M-2XPA" autocapitalize="characters" autocomplete="off" spellcheck="false" />
     </label>
     <label>{t('choir.secret')} <input bind:value={secret} autocomplete="one-time-code" /></label>
     <p class="hint">{t('choir.secretHint')}</p>
