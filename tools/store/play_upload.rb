@@ -111,11 +111,13 @@ when "bundle"
   with_edit(svc) do |id|
     b = svc.upload_edit_bundle(PKG, id, upload_source: AAB, content_type: "application/octet-stream", ack_bundle_installation_warning: true)
     puts "bundle version code #{b.version_code}"
+    tag = `git -C #{ROOT} describe --tags --exact-match --match 'android-v*' 2>/dev/null`.strip
+    ver = tag.empty? ? "?" : tag.sub("android-v", "")
     notes = LANGS.map { |code, _| AP::LocalizedText.new(language: code, text: tx[code]["release notes"]) }
     svc.update_edit_track(PKG, id, track, AP::Track.new(track: track, releases: [
-      AP::TrackRelease.new(name: "1.0.0 (#{b.version_code})", status: "draft", version_codes: [b.version_code.to_s], release_notes: notes)
+      AP::TrackRelease.new(name: "#{ver} (#{b.version_code})", status: "draft", version_codes: [b.version_code.to_s], release_notes: notes)
     ]))
-    puts "track #{track}: draft release 1.0.0 (#{b.version_code})"
+    puts "track #{track}: draft release #{ver} (#{b.version_code})"
   end
 when "rollout"
   track = ARGV[1] or abort "track?"

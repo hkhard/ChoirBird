@@ -97,10 +97,12 @@ For Android phones and tablets (Android 8 and later), in English and Swedish.
 **Release notes** (500):
 
 ```
-The first version of ChoirBird for Android.
-• Every voice on its own line, in your own PDF or MusicXML score.
-• Scan paper music with the camera.
-• Read the notes from a PDF or scan, on the device.
+• Scanning with the camera works again (it stopped with an error in 1.0.0).
+• Join your choir: type the invitation code, or open the invitation link.
+• Reading notes from a PDF or scan is more accurate, and the bars come out the right length.
+• Tell ChoirBird what each staff is (voice, piano, guitar…) after reading.
+• Rename setlists; deleting one can also delete its own scores.
+• Fits better on screen on new phones and tablets.
 ```
 
 ### Swedish (sv-SE)
@@ -170,10 +172,12 @@ För Android-telefoner och surfplattor (Android 8 och senare), på svenska och e
 **Release notes** (500):
 
 ```
-Den första versionen av ChoirBird för Android.
-• Varje stämma för sig, i dina egna noter som PDF eller MusicXML.
-• Skanna pappersnoter med kameran.
-• Läs in noterna ur en PDF eller skanning, direkt på enheten.
+• Skanning med kameran fungerar igen (den stannade med ett fel i 1.0.0).
+• Gå med i din kör: skriv inbjudningskoden eller öppna inbjudningslänken.
+• Notläsning ur PDF eller skanning blir säkrare, och takterna får rätt längd.
+• Ange vad varje notsystem är (stämma, piano, gitarr …) efter inläsningen.
+• Byt namn på spellistor; när du tar bort en kan dess egna noter följa med.
+• Passar skärmen bättre på nya telefoner och surfplattor.
 ```
 
 ## App content (Policy › App content)
