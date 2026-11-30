@@ -7,7 +7,7 @@
   "main": "src/index.ts",
   "compatibility_date": "2025-09-01",
   "workers_dev": true,
-  "vars": { "PUBLIC_URL": "https://choirbird-clearinghouse.hans-hard.workers.dev" },
+  "vars": { "PUBLIC_URL": "https://choirbird-clearinghouse.hans-hard.workers.dev", "SIMULATED_PURCHASES": "hans.hard@gmail.com" },
   "d1_databases": [
     {
       "binding": "DB",

@@ -220,6 +220,9 @@ export const api = {
   conductorInfo: () => invoke<ConductorInfo>('conductor_info'),
   conductorRegister: (server: string, code: string, name: string, email: string) =>
     invoke<ConductorInfo>('conductor_register', { server, code, name, email }),
+  /** COND-09: a conductor plan for the email (simulated purchase for now). */
+  conductorPurchase: (server: string, email: string) =>
+    invoke<{ plan: string; source: string; expires: number | null }>('conductor_purchase', { server, email }),
   conductorCreateChoir: (name: string) => invoke<ConductorChoir>('conductor_create_choir', { name }),
   conductorSetName: (name: string) => invoke<ConductorInfo>('conductor_set_name', { name }),
   conductorCreateLocalChoir: (name: string, folder: string) =>

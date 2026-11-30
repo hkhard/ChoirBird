@@ -13,6 +13,7 @@ export default defineConfig({
         bindings: {
           REGISTRATION_CODE: "test-registration-code",
           PUBLIC_URL: "https://ch.example",
+          SIMULATED_PURCHASES: "buyer@example.org, hans.hard@gmail.com",
           MAX_BUNDLE_BYTES: "1024",
           TEST_MIGRATIONS: await readD1Migrations("./migrations"),
         },

@@ -23,6 +23,9 @@ export interface Env {
   BUNDLES_KV?: KVNamespace;
   REGISTRATION_CODE: string;
   PUBLIC_URL: string;
+  /** Emails (comma separated) whose purchases may be simulated with the
+   *  receipt "simulated", until App Store / Play receipts are verified. */
+  SIMULATED_PURCHASES?: string;
   /** Optional override of the 100 MB bundle limit (tests). */
   MAX_BUNDLE_BYTES?: string;
 }
@@ -183,9 +186,7 @@ async function route(req: Request, env: Env): Promise<Response> {
   // POST /v1/conductors
   if (r.length === 1 && r[0] === "conductors" && m === "POST") {
     const body = await readJson(req);
-    const code = typeof body.registration_code === "string" ? body.registration_code : "";
-    if (!env.REGISTRATION_CODE || !code || !timingSafeEqual(code, env.REGISTRATION_CODE))
-      fail(401, "bad_registration_code", "Wrong registration code.");
+    const code = typeof body.registration_code === "string" ? body.registration_code.trim() : "";
     const name = str(body, "name");
     const email = str(body, "email", 254);
     if (!/^[^\s@]+@[^\s@]+$/.test(email)) fail(400, "bad_field", "Invalid email.");
@@ -193,12 +194,78 @@ async function route(req: Request, env: Env): Promise<Response> {
     if (!/^[A-Za-z0-9_-]{43}$/.test(publicKey)) fail(400, "bad_field", "public_key must be a base64url Ed25519 key.");
     const id = newId();
     const key = newToken();
-    await env.DB.prepare(
-      "INSERT INTO conductors (id, name, email, public_key, key_hash, created) VALUES (?, ?, ?, ?, ?, ?)",
-    )
-      .bind(id, name, email, publicKey, await sha256Hex(key), now())
-      .run();
+    // The operator's code, or an unused plan for this email.
+    let plan = false;
+    if (code) {
+      if (!env.REGISTRATION_CODE || !timingSafeEqual(code, env.REGISTRATION_CODE))
+        fail(401, "bad_registration_code", "Wrong registration code.");
+    } else {
+      const taken = await env.DB.prepare(
+        "UPDATE entitlements SET conductor_id = ? WHERE email = ? AND conductor_id IS NULL AND (expires IS NULL OR expires > ?)",
+      )
+        .bind(id, email.toLowerCase(), now())
+        .run();
+      if (!taken.meta.changes) {
+        const e = await env.DB.prepare("SELECT conductor_id, expires FROM entitlements WHERE email = ?")
+          .bind(email.toLowerCase())
+          .first<{ conductor_id: string | null; expires: number | null }>();
+        if (e?.conductor_id) fail(409, "plan_used", "This email's plan is already connected to a ConductorBird.");
+        if (e) fail(402, "plan_expired", "This email's conductor plan has expired.");
+        fail(402, "no_plan", "No conductor plan for this email. Buy one, or type a registration code.");
+      }
+      plan = true;
+    }
+    try {
+      await env.DB.prepare(
+        "INSERT INTO conductors (id, name, email, public_key, key_hash, created) VALUES (?, ?, ?, ?, ?, ?)",
+      )
+        .bind(id, name, email, publicKey, await sha256Hex(key), now())
+        .run();
+    } catch (e) {
+      // Give the plan back if the account could not be made.
+      if (plan)
+        await env.DB.prepare("UPDATE entitlements SET conductor_id = NULL WHERE conductor_id = ?").bind(id).run();
+      throw e;
+    }
     return json({ conductor_id: id, key }, 201);
+  }
+
+  // POST /v1/purchases: record a bought conductor plan. Store receipts are
+  // not verified yet; the receipt "simulated" is accepted only for the
+  // emails in SIMULATED_PURCHASES. A plan given by the operator
+  // ("owner_free", no end) is never shortened by a purchase.
+  if (r.length === 1 && r[0] === "purchases" && m === "POST") {
+    const body = await readJson(req);
+    const email = str(body, "email", 254).toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+$/.test(email)) fail(400, "bad_field", "Invalid email.");
+    const product = str(body, "product", 64);
+    if (product !== "conductor_year") fail(400, "bad_field", "Unknown product.");
+    const receipt = str(body, "receipt", 20000);
+    const allowed = (env.SIMULATED_PURCHASES ?? "")
+      .split(",")
+      .map((x) => x.trim().toLowerCase())
+      .filter(Boolean);
+    if (receipt !== "simulated" || !allowed.includes(email))
+      fail(402, "purchase_unverified", "This purchase could not be verified.");
+    const year = now() + 365 * 86400;
+    const cur = await env.DB.prepare("SELECT source, expires FROM entitlements WHERE email = ?")
+      .bind(email)
+      .first<{ source: string; expires: number | null }>();
+    if (!cur) {
+      await env.DB.prepare(
+        "INSERT INTO entitlements (email, plan, source, expires, conductor_id, created) VALUES (?, 'conductor', 'simulated', ?, NULL, ?)",
+      )
+        .bind(email, year, now())
+        .run();
+    } else if (cur.expires !== null) {
+      await env.DB.prepare("UPDATE entitlements SET expires = ? WHERE email = ?")
+        .bind(Math.max(cur.expires, now()) + 365 * 86400, email)
+        .run();
+    }
+    const e = await env.DB.prepare("SELECT plan, source, expires FROM entitlements WHERE email = ?")
+      .bind(email)
+      .first<{ plan: string; source: string; expires: number | null }>();
+    return json({ plan: e!.plan, source: e!.source, expires: e!.expires }, 201);
   }
 
   // /v1/choirs

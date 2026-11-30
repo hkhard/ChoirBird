@@ -295,6 +295,22 @@ impl<'a, T: Transport> Client<'a, T> {
         )
     }
 
+    /// COND-09: record a bought conductor plan for `email`. Store receipts
+    /// are not verified yet: `receipt` "simulated" works for the emails the
+    /// operator allows.
+    pub fn purchase(&self, email: &str, receipt: &str) -> Result<Plan, ApiError> {
+        self.json(
+            "POST",
+            "/v1/purchases",
+            None,
+            Some(serde_json::json!({
+                "email": email,
+                "product": "conductor_year",
+                "receipt": receipt,
+            })),
+        )
+    }
+
     pub fn create_choir(&self, key: &str, name: &str) -> Result<Choir, ApiError> {
         self.json(
             "POST",
@@ -448,6 +464,14 @@ impl<'a, T: Transport> Client<'a, T> {
         )
         .map(|_| ())
     }
+}
+
+/// COND-09: a conductor plan. `expires` is Unix seconds, `None` = never.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Plan {
+    pub plan: String,
+    pub source: String,
+    pub expires: Option<i64>,
 }
 
 /// An invite link taken apart: `https://<server>/j/<invite>#<token>` or
@@ -682,6 +706,43 @@ pub(crate) mod tests {
         assert_eq!(sent[2].url, "https://h.example/v1/choirs/other/members");
         // Bad ids never leave the client.
         assert_eq!(c.roster("K", "../x").unwrap_err().code, "bad_id");
+    }
+
+    #[test]
+    fn cond_09_purchase_sends_the_contract_and_reads_the_plan() {
+        let f = Fake::new(vec![
+            ok(r#"{"plan":"conductor","source":"owner_free","expires":null}"#),
+            ok(r#"{"plan":"conductor","source":"simulated","expires":1800000000}"#),
+            Ok(Response {
+                status: 402,
+                body: br#"{"error":"purchase_unverified","message":"This purchase could not be verified."}"#.to_vec(),
+            }),
+        ]);
+        let c = Client::new("https://h.example", &f);
+        let p = c.purchase("hans.hard@gmail.com", "simulated").unwrap();
+        assert_eq!((p.source.as_str(), p.expires), ("owner_free", None));
+        assert_eq!(
+            c.purchase("b@x", "simulated").unwrap().expires,
+            Some(1_800_000_000)
+        );
+        assert_eq!(
+            c.purchase("b@x", "simulated").unwrap_err().code,
+            "purchase_unverified"
+        );
+        let sent = f.sent.borrow();
+        assert_eq!(sent[0].url, "https://h.example/v1/purchases");
+        assert_eq!(sent[0].bearer, None);
+        let body: serde_json::Value = serde_json::from_slice(&sent[0].body).unwrap();
+        assert_eq!(body["product"], "conductor_year");
+        assert_eq!(body["receipt"], "simulated");
+        // Connecting without a registration code sends an empty one.
+        drop(sent);
+        let g = Fake::new(vec![ok(r#"{"conductor_id":"c1","key":"K"}"#)]);
+        Client::new("https://h.example", &g)
+            .register("", "Hans", "h@x", "PK")
+            .unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&g.sent.borrow()[0].body).unwrap();
+        assert_eq!(body["registration_code"], "");
     }
 
     #[test]

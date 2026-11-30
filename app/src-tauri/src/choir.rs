@@ -602,6 +602,25 @@ pub fn conductor_info(paths: State<'_, Paths>) -> Result<ConductorView, String> 
 }
 
 /// COND-04: register with the clearinghouse.
+/// COND-09: buy a conductor plan for `email` (simulated until App Store /
+/// Play receipts are verified; the server accepts it only for emails the
+/// operator allows). Then Connect works without a registration code.
+#[tauri::command]
+pub async fn conductor_purchase(server: String, email: String) -> Result<client::Plan, String> {
+    need_conductor()?;
+    let server = server.trim().trim_end_matches('/').to_string();
+    if !(server.starts_with("https://") || server.starts_with("http://localhost")) {
+        return Err("the server address must start with https://".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        Client::new(&server, &Http)
+            .purchase(email.trim(), "simulated")
+            .map_err(err)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 pub async fn conductor_register(
     server: String,

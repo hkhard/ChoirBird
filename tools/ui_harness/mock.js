@@ -164,9 +164,17 @@ exports.setup = async function setup(page, dir) {
         conductor_info: () =>
           store.conductor ?? { registered: false, server: '', name: '', email: '', public_key: 'PK', fingerprint: 'K7QM-2XPA', choirs: [] },
         conductor_register: ({ server, code, name, email }) => {
-          if (code !== 'rc') throw 'wrong registration code (401)'
+          if (code) {
+            if (code !== 'rc') throw 'wrong registration code (401)'
+          } else if (!(store.plans ?? []).includes(email.toLowerCase())) {
+            throw 'No conductor plan for this email. Buy one, or type a registration code. (402)'
+          }
           store.conductor = { registered: true, server, name, email, public_key: 'PK', fingerprint: 'K7QM-2XPA', choirs: [] }
           return store.conductor
+        },
+        conductor_purchase: ({ email }) => {
+          store.plans = [...(store.plans ?? []), email.toLowerCase()]
+          return { plan: 'conductor', source: 'simulated', expires: Math.floor(Date.now() / 1000) + 365 * 86400 }
         },
         conductor_create_choir: ({ name }) => {
           const c = { choir_id: 'ch' + (store.conductor.choirs.length + 1), name, folder: null, local: false }

@@ -1549,7 +1549,7 @@ const H = Number(process.env.H || 1133)
     })
   })
 
-  await step('cond_01 ConductorBird writes rehearsal notes, invites a member and publishes the set', async () => {
+  await step('cond_01 cond_09 ConductorBird connects with a bought plan, writes rehearsal notes, invites a member and publishes the set', async () => {
     await setEdition('conductor')
     await page.click('header button[aria-label="My choir"]')
     await page.click('.choir summary:has-text("Connect to a choir server")')
@@ -1560,7 +1560,12 @@ const H = Number(process.env.H || 1133)
     await page.fill('.choir input[autocomplete="email"]', 'hans@example.org')
     await page.click('.choir button:has-text("Connect")')
     await page.waitForSelector('.choir [role=status] >> text=wrong registration code')
-    await page.fill('.choir input[type=password]', 'rc')
+    // COND-09: no code and no plan, then a (simulated) purchase, then Connect.
+    await page.fill('.choir input[type=password]', '')
+    await page.click('.choir button:has-text("Connect")')
+    await page.waitForSelector('.choir [role=status] >> text=No conductor plan')
+    await page.click('.choir button:has-text("Buy conductor plan")')
+    await page.waitForSelector('.choir [role=status] >> text=Conductor plan until')
     await page.click('.choir button:has-text("Connect")')
     await page.waitForSelector('.choir >> text=Hans at https://ch.example')
     await page.fill('.choir input[aria-label="New choir"]', 'Kammarkören')

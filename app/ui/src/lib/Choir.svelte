@@ -183,6 +183,17 @@
       msg = t('cond.registered')
     })
 
+  // COND-09: buy a plan (simulated), then connect without a code.
+  const purchase = () =>
+    run(async () => {
+      if (!reg.email.trim()) {
+        msg = t('cond.planNeedsEmail')
+        return
+      }
+      const p = await api.conductorPurchase(reg.server.trim(), reg.email.trim())
+      msg = p.expires === null ? t('cond.planForever') : t('cond.planUntil', { date: new Date(p.expires * 1000).toLocaleDateString(i18n.lang) })
+    })
+
   const createChoir = () =>
     run(async () => {
       if (!newChoir.trim()) return
@@ -304,7 +315,10 @@
           <label>{t('cond.code')} <input bind:value={reg.code} type="password" autocomplete="off" /></label>
           <label>{t('cond.name')} <input bind:value={reg.name} autocomplete="name" /></label>
           <label>{t('cond.email')} <input bind:value={reg.email} type="email" autocomplete="email" /></label>
-          <div class="row"><button class="primary" disabled={busy} onclick={register}>{t('cond.register')}</button></div>
+          <div class="row">
+            <button class="primary" disabled={busy} onclick={register}>{t('cond.register')}</button>
+            <button disabled={busy} onclick={purchase}>{t('cond.buy')}</button>
+          </div>
         </details>
       {/if}
 

@@ -89,7 +89,62 @@ describe("COND-04 conductors and choirs", () => {
   it("cond_04 wrong or missing registration code gets 401", async () => {
     const body = { name: "X", email: "x@example.org", public_key: PUBKEY };
     await expectError(await call("POST", "/v1/conductors", { body: { ...body, registration_code: "nope" } }), 401);
-    await expectError(await call("POST", "/v1/conductors", { body }), 401);
+    // No code and no plan for the email: 402.
+    await expectError(await call("POST", "/v1/conductors", { body }), 402, "no_plan");
+  });
+
+  it("cond_09 the owner's email connects without a code, once, and its plan never ends", async () => {
+    const body = { name: "Hans", email: "Hans.Hard@gmail.com", public_key: PUBKEY };
+    const res = await call("POST", "/v1/conductors", { body });
+    expect(res.status).toBe(201);
+    const { key } = (await res.json()) as { key: string };
+    expect((await call("POST", "/v1/choirs", { key, body: { name: "Kör" } })).status).toBe(201);
+    // The plan made one account.
+    await expectError(await call("POST", "/v1/conductors", { body }), 409, "plan_used");
+    // Not simulated for him: purchases need SIMULATED_PURCHASES.
+    const row = await env.DB.prepare("SELECT source, expires FROM entitlements WHERE email = ?")
+      .bind("hans.hard@gmail.com")
+      .first<{ source: string; expires: number | null }>();
+    expect(row).toEqual({ source: "owner_free", expires: null });
+  });
+
+  it("cond_09 a simulated purchase makes a plan only for allowed emails, then connects", async () => {
+    const buy = (email: string, receipt = "simulated") =>
+      call("POST", "/v1/purchases", { body: { email, product: "conductor_year", receipt } });
+    await expectError(await buy("stranger@example.org"), 402, "purchase_unverified");
+    await expectError(await buy("buyer@example.org", "fake-receipt"), 402, "purchase_unverified");
+    await expectError(
+      await call("POST", "/v1/purchases", { body: { email: "buyer@example.org", product: "x", receipt: "simulated" } }),
+      400,
+    );
+    const r = await buy("Buyer@Example.org");
+    expect(r.status).toBe(201);
+    const plan = (await r.json()) as { source: string; expires: number };
+    expect(plan.source).toBe("simulated");
+    expect(plan.expires).toBeGreaterThan(Date.now() / 1000 + 364 * 86400);
+    // A second purchase adds a year.
+    const again = (await (await buy("buyer@example.org")).json()) as { expires: number };
+    expect(again.expires - plan.expires).toBe(365 * 86400);
+    const body = { name: "B", email: "buyer@example.org", public_key: PUBKEY };
+    expect((await call("POST", "/v1/conductors", { body })).status).toBe(201);
+    await expectError(await call("POST", "/v1/conductors", { body }), 409);
+  });
+
+  it("cond_09 a purchase never shortens the owner's free plan; an expired plan does not connect", async () => {
+    await env.DB.prepare("UPDATE entitlements SET conductor_id = NULL WHERE email = 'hans.hard@gmail.com'").run();
+    const r = await call("POST", "/v1/purchases", {
+      body: { email: "hans.hard@gmail.com", product: "conductor_year", receipt: "simulated" },
+    });
+    expect(r.status).toBe(201);
+    expect(((await r.json()) as { expires: number | null }).expires).toBeNull();
+    await env.DB.prepare(
+      "INSERT INTO entitlements (email, plan, source, expires, conductor_id, created) VALUES ('old@example.org', 'conductor', 'simulated', 1, NULL, 1)",
+    ).run();
+    await expectError(
+      await call("POST", "/v1/conductors", { body: { name: "O", email: "old@example.org", public_key: PUBKEY } }),
+      402,
+      "plan_expired",
+    );
   });
 
   it("cond_04 registration validates input with 400", async () => {
