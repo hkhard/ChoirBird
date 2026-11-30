@@ -19,6 +19,8 @@ VERSION = ARGV.find { |a| a =~ /\A\d+\.\d+\.\d+\z/ } or abort 'usage: testflight
 def api(method, path, body = nil)
   uri = URI("https://api.appstoreconnect.apple.com#{path}")
   req = Net::HTTP.const_get(method.capitalize).new(uri)
+  # The token lasts 500 s; waiting for processing takes longer.
+  TOKEN.refresh! if TOKEN.expired? || TOKEN.expiration < Time.now + 60
   req['Authorization'] = "Bearer #{TOKEN.text}"
   req['Content-Type'] = 'application/json'
   req.body = body.to_json if body

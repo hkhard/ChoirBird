@@ -461,6 +461,36 @@ mod lib_10_app {
             .collect()
     }
 
+    /// The UI (App.svelte `ConvEvent`) matches on these exact strings: a
+    /// mismatch made every progress event look like "done" (1.1.1).
+    #[test]
+    fn lib_10_event_wire_shape_matches_the_ui() {
+        let p = serde_json::to_value(JobEvent::Progress {
+            id: "a".into(),
+            title: "T".into(),
+            page: 1,
+            pages: 2,
+            fraction: 0.25,
+        })
+        .unwrap();
+        assert_eq!(p["kind"], "progress");
+        assert_eq!(p["page"], 1);
+        let d = serde_json::to_value(JobEvent::Done {
+            id: "a".into(),
+            title: "T".into(),
+            measures: 3,
+        })
+        .unwrap();
+        assert_eq!(d["kind"], "done");
+        let f = serde_json::to_value(JobEvent::Failed {
+            id: "a".into(),
+            title: "T".into(),
+            error: "e".into(),
+        })
+        .unwrap();
+        assert_eq!(f["kind"], "failed");
+    }
+
     #[test]
     fn lib_10_pages_with_different_parts_join_by_line() {
         // Abide with me: page 1 has S, T, B; page 2 adds a baritone solo

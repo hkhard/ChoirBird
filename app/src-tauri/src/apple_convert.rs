@@ -80,10 +80,19 @@ impl CgPdfPages {
         CGContext::draw_pdf_page(Some(&ctx), Some(page));
         let _ = CGBitmapContextGetData(Some(&ctx));
         drop(ctx);
+        let img = image::GrayImage::from_raw(w as u32, h as u32, buf).ok_or("bitmap size")?;
+        // The page's /Rotate (clockwise degrees): scanners often store a
+        // portrait page sideways with a rotation flag, and every viewer shows
+        // it upright. Core Graphics draws it unrotated, so turn it here, or
+        // homr gets the staves on their side (EP 69: one staff instead of 10).
+        let img = match CGPDFPage::rotation_angle(Some(page)).rem_euclid(360) {
+            90 => image::imageops::rotate90(&img),
+            180 => image::imageops::rotate180(&img),
+            270 => image::imageops::rotate270(&img),
+            _ => img,
+        };
         let mut png = Vec::new();
-        image::GrayImage::from_raw(w as u32, h as u32, buf)
-            .ok_or("bitmap size")?
-            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
             .map_err(|e| e.to_string())?;
         Ok(png)
     }
@@ -158,6 +167,65 @@ mod lib_10_render {
             ink(0, h / 5) > 0 && ink(0, h / 5) * 3 > ink(4 * h / 5, h),
             "orientation"
         );
+    }
+
+    /// A one-page PDF, `w` x `h` points, rotated `rot` degrees, with a black
+    /// band over its left quarter.
+    fn rotated_pdf(w: u32, h: u32, rot: i32) -> Vec<u8> {
+        let content = format!("0 g 0 0 {} {h} re f", w / 4);
+        let objs = [
+            "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+            format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {w} {h}] /Rotate {rot} /Contents 4 0 R >>"),
+            format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len()),
+        ];
+        let mut out = b"%PDF-1.4\n".to_vec();
+        let mut offs = Vec::new();
+        for (i, o) in objs.iter().enumerate() {
+            offs.push(out.len());
+            out.extend(format!("{} 0 obj\n{o}\nendobj\n", i + 1).bytes());
+        }
+        let xref = out.len();
+        out.extend(format!("xref\n0 {}\n0000000000 65535 f \n", objs.len() + 1).bytes());
+        for o in offs {
+            out.extend(format!("{o:010} 00000 n \n").bytes());
+        }
+        out.extend(
+            format!(
+                "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n",
+                objs.len() + 1
+            )
+            .bytes(),
+        );
+        out
+    }
+
+    #[test]
+    fn lib_10_rotated_pages_render_upright() {
+        // Landscape media rotated 90 or 270 shows as portrait, like a viewer.
+        let dark = |img: &image::GrayImage, x: u32, y: u32| img.get_pixel(x, y).0[0] < 100;
+        for (rot, band_at_top) in [(0, false), (90, true), (270, false), (180, false)] {
+            let png = &CgPdfPages {
+                dpi: 72.0,
+                max_side: 4200,
+            }
+            .pages(&rotated_pdf(200, 100, rot))
+            .unwrap()[0];
+            let img = image::load_from_memory(png).unwrap().to_luma8();
+            let (w, h) = img.dimensions();
+            if rot % 180 == 0 {
+                assert_eq!((w, h), (200, 100), "rot {rot}");
+            } else {
+                assert_eq!((w, h), (100, 200), "rot {rot}");
+            }
+            // Where the band (the page's left quarter) ends up.
+            match rot {
+                0 => assert!(dark(&img, 10, 50) && !dark(&img, 190, 50)),
+                90 => assert!(band_at_top && dark(&img, 50, 10) && !dark(&img, 50, 190)),
+                180 => assert!(dark(&img, 190, 50) && !dark(&img, 10, 50)),
+                _ => assert!(dark(&img, 50, 190) && !dark(&img, 50, 10)),
+            }
+        }
     }
 
     #[test]

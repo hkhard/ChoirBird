@@ -115,16 +115,18 @@
   const conv = $state<{ available: boolean; busy: Record<string, string> }>({ available: false, busy: {} })
   let convNote: { text: string; file?: string } | null = $state(null)
   type ConvEvent =
-    | { kind: 'Progress'; id: string; title: string; page: number; pages: number; fraction: number }
-    | { kind: 'Done'; id: string; title: string; measures: number }
-    | { kind: 'Failed'; id: string; title: string; error: string }
+    // convert::JobEvent: serde tag "kind" in snake_case; `page` is 1-based.
+    | { kind: 'progress'; id: string; title: string; page: number; pages: number; fraction: number }
+    | { kind: 'done'; id: string; title: string; measures: number }
+    | { kind: 'failed'; id: string; title: string; error: string }
   async function onConvert(ev: ConvEvent) {
-    if (ev.kind === 'Progress') {
-      conv.busy[ev.id] = t('conv.progress', { page: ev.page + 1, pages: ev.pages })
+    if (ev.kind === 'progress') {
+      conv.busy[ev.id] = t('conv.progress', { page: ev.page, pages: ev.pages })
       return
     }
+    if (ev.kind !== 'done' && ev.kind !== 'failed') return
     delete conv.busy[ev.id]
-    if (ev.kind === 'Failed') {
+    if (ev.kind === 'failed') {
       convNote = { text: t('conv.failed', { title: ev.title, error: ev.error }) }
       return
     }
@@ -457,7 +459,9 @@
     return `${m}:${r.toString().padStart(2, '0')}`
   }
 
+  let openSeq = 0
   async function open(entry: ScoreEntry, choir?: string, set?: { list: Setlist; index: number }) {
+    const seq = ++openSeq
     const tOpen = globalThis.performance.now()
     error = ''
     loading = t('read.opening', { title: entry.title })
@@ -470,7 +474,11 @@
       currentEntry = entry
       if (!choir && settings && settings.choir !== 'auto') choir = settings.choir
       if (settings && choir) settings.choir = choir as ScoreSettings['choir']
-      opened = await api.openScore(entry.file, choir, settings?.transpose ?? 0, settings?.concert_pitch ?? false)
+      const o = await api.openScore(entry.file, choir, settings?.transpose ?? 0, settings?.concert_pitch ?? false)
+      // A later open() started meanwhile: it wins, this one must not
+      // overwrite it with an older state of the piece.
+      if (seq !== openSeq) return
+      opened = o
       parts = opened.musicxml ? partNames(opened.musicxml) : []
       maybeShowHint()
       await loadInstructions(entry.file)
@@ -534,9 +542,9 @@
       api.perfMark(`first page ${entry.title}`, globalThis.performance.now() - tOpen).catch(() => {})
       if (opened.channels.length) startPolling()
     } catch (e) {
-      error = String(e)
+      if (seq === openSeq) error = String(e)
     } finally {
-      loading = ''
+      if (seq === openSeq) loading = ''
     }
   }
 

@@ -2417,17 +2417,20 @@ const H = Number(process.env.H || 1133)
     await page.click('footer button.conv')
     const calls = await page.evaluate(() => window.__store.converts)
     if (!calls?.includes('1:Imported')) throw new Error('convert_score not called: ' + JSON.stringify(calls))
+    // The wire shape of convert::JobEvent: kind in snake_case, page 1-based.
     await page.evaluate(() =>
-      window.__emit('convert', { kind: 'Progress', id: '1:Imported', title: 'Imported 4sc', page: 1, pages: 3, fraction: 0.4 }),
+      window.__emit('convert', { kind: 'progress', id: '1:Imported', title: 'Imported 4sc', page: 2, pages: 3, fraction: 0.4 }),
     )
     const prog = (await page.locator('footer .convprog').innerText()).trim()
     if (prog !== 'Reading the notes… page 2 of 3') throw new Error('progress: ' + prog)
+    // Progress is not "done": no ready notice, no reopening of the piece.
+    if (await page.locator('.convnote').count()) throw new Error('progress was taken for done')
     await shot('70-convert-progress')
     // Back in the library while it runs; the notice offers to open the piece.
     await page.click('.top button[aria-label="Library"]')
     await page.evaluate(() => {
       window.__converted('1:Imported')
-      window.__emit('convert', { kind: 'Done', id: '1:Imported', title: 'Imported 4sc', measures: 12 })
+      window.__emit('convert', { kind: 'done', id: '1:Imported', title: 'Imported 4sc', measures: 12 })
     })
     await page.waitForSelector('.convnote')
     const note = (await page.locator('.convnote').innerText()).replace(/\s+/g, ' ')
@@ -2438,7 +2441,7 @@ const H = Number(process.env.H || 1133)
     if (await page.locator('.convnote').count()) throw new Error('notice still shown after Open')
     // A failure says why, in plain words.
     await page.evaluate(() =>
-      window.__emit('convert', { kind: 'Failed', id: '1:Other', title: 'Other', error: 'no staves found' }),
+      window.__emit('convert', { kind: 'failed', id: '1:Other', title: 'Other', error: 'no staves found' }),
     )
     const fail = (await page.locator('.convnote').innerText()).replace(/\s+/g, ' ')
     if (!fail.includes('Could not read the notes in Other: no staves found')) throw new Error('failure: ' + fail)
