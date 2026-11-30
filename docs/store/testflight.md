@@ -80,6 +80,20 @@ Mozart's Lacrymosa is included so you can try it straight away.
 
 ChoirBird is free software (GNU AGPL-3.0). The source is linked in About ChoirBird › Licence.
 
+## What to Test (build 1.1.1)
+
+Svenska:
+• Nytt: gå med i din kör med en inbjudningskod. Dirigenten skickar ett mejl med en kod (till exempel KQ7M-2XPA). Tryck "Kör" överst, skriv koden och lösenordet eller repetitionskoden, och tryck "Gå med".
+• Har du inte ChoirBird när du öppnar länken i mejlet visar sidan var du hämtar appen.
+• Listor från dirigenten kommer med instruktioner och repetitionsanteckningar. Kommer nya versioner när du trycker "Hämta nytt nu"?
+• Berätta vad som var svårt, gick fel eller saknas (skärmbild i TestFlight).
+
+English:
+• New: join your choir with an invitation code. The conductor sends an email with a code (like KQ7M-2XPA). Tap "Choir" at the top, type the code and the password or rehearsal code, and tap "Join".
+• If you do not have ChoirBird when you open the link in the email, the page shows where to get the app.
+• Setlists from the conductor come with instructions and rehearsal notes. Do new versions arrive when you tap "Fetch new now"?
+• Tell us what was hard, went wrong or is missing (screenshot in TestFlight).
+
 ## What to Test (build 1.1.0)
 
 Svenska:
