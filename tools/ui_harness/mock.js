@@ -473,6 +473,8 @@ exports.setup = async function setup(page, dir) {
           pos = seconds
         },
         backup_library: () => {
+          // Android: "" when the save screen was cancelled.
+          if (store.cancelSave) return ''
           store.backups = (store.backups ?? 0) + 1
           return 'ChoirBird 2026-11-22.cantorbackup'
         },

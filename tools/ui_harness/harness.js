@@ -2013,6 +2013,79 @@ const H = Number(process.env.H || 1133)
     }
   })
 
+  await step('and_07 Android reminds to keep a backup outside the app, and hides folder sync it cannot do', async () => {
+    const ctx7 = await browser.newContext({ viewport: { width: 412, height: 915 }, deviceScaleFactor: 1, hasTouch: true })
+    const p7 = await ctx7.newPage()
+    await p7.addInitScript(() => {
+      Object.defineProperty(navigator, 'userAgent', { get: () => 'Mozilla/5.0 (Linux; Android 14; XQ-CT54) Harness' })
+    })
+    await require('./mock.js').setup(p7, DIR)
+    // Library view in English (a fresh start may open the demo score).
+    const ready = async () => {
+      await p7.waitForSelector('.splash', { state: 'detached' })
+      await p7.evaluate(async () => (await import('/src/lib/i18n.svelte.ts')).setLang('en'))
+      if (await p7.locator('main.reader').count())
+        await p7.click('.top button[aria-label="Library"], .top button[aria-label="Bibliotek"]')
+    }
+    try {
+      await p7.goto(process.env.CANTOR_UI_URL || 'http://localhost:5173/')
+      await p7.evaluate(() => {
+        localStorage.setItem('cantor.lang', 'en')
+        localStorage.removeItem('choirbird.backupNudge')
+      })
+      await p7.reload()
+      await ready()
+      const box = p7.locator('section.nudge')
+      await box.waitFor()
+      if (!/only in ChoirBird on this device/.test(await box.innerText())) throw new Error('reminder text: ' + (await box.innerText()))
+      // Cancelling the save screen keeps the reminder.
+      await p7.evaluate(() => (window.__store.cancelSave = true))
+      await box.locator('button:has-text("Back up now")').click()
+      await p7.waitForTimeout(200)
+      if (!(await box.isVisible())) throw new Error('reminder gone after a cancelled save')
+      // A saved backup hides it.
+      await p7.evaluate(() => (window.__store.cancelSave = false))
+      await box.locator('button:has-text("Back up now")').click()
+      await box.waitFor({ state: 'detached' })
+      if ((await p7.evaluate(() => window.__store.backups)) !== 1) throw new Error('no backup made')
+      // Still hidden after a restart.
+      await p7.reload()
+      await ready()
+      await p7.waitForTimeout(300)
+      if (await p7.locator('section.nudge').count()) throw new Error('reminder back right after a backup')
+      // "Later" hides it for a week.
+      await p7.evaluate(() => localStorage.removeItem('choirbird.backupNudge'))
+      await p7.reload()
+      await ready()
+      await p7.waitForSelector('section.nudge')
+      await p7.click('section.nudge button:has-text("Later")')
+      await p7.waitForSelector('section.nudge', { state: 'detached' })
+      const until = await p7.evaluate(() => JSON.parse(localStorage.getItem('choirbird.backupNudge')).snoozed - Date.now())
+      if (until < 6.9 * 86400000 || until > 7.1 * 86400000) throw new Error('snoozed for ' + until)
+      // About has backup but no folder sync on Android.
+      await p7.click('header button:has-text("About")')
+      await p7.waitForSelector('.about, [role=dialog]')
+      const about = await p7.locator('.about, [role=dialog]').first().innerText()
+      if (/Sync between devices/.test(about)) throw new Error('About offers folder sync on Android')
+      if (!/Backup/.test(about)) throw new Error('About lost backup')
+      // The pure rule: no own scores, no reminder; new scores a month after a backup, reminder.
+      const rule = await p7.evaluate(async () => {
+        const n = await import('/src/lib/backupNudge.ts')
+        const day = 86400000
+        return [
+          n.shouldNudge({}, 0, 0),
+          n.shouldNudge({}, 1, 0),
+          n.shouldNudge({ backedUp: 0, scores: 3 }, 3, 40 * day),
+          n.shouldNudge({ backedUp: 0, scores: 3 }, 4, 40 * day),
+          n.shouldNudge({ backedUp: 0, scores: 3 }, 4, 10 * day),
+        ]
+      })
+      if (JSON.stringify(rule) !== '[false,true,false,true,false]') throw new Error('rule: ' + JSON.stringify(rule))
+    } finally {
+      await ctx7.close()
+    }
+  })
+
   await step('and_06 Android insets from the activity reach the page as --sai-* and pad the screens', async () => {
     const ctx7 = await browser.newContext({ viewport: { width: 412, height: 915 }, deviceScaleFactor: 1, hasTouch: true })
     const p7 = await ctx7.newPage()

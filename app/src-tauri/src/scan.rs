@@ -246,6 +246,33 @@ pub fn scan(_app: &tauri::AppHandle) -> Result<Pages, String> {
     }
 }
 
+/// DATA-01 on Android: save `path` where the user chooses (system "Save
+/// to" screen). `Ok(false)` if they cancelled. Blocking: call it off the
+/// main thread.
+#[cfg(target_os = "android")]
+pub fn save_file(
+    app: &tauri::AppHandle,
+    path: &std::path::Path,
+    name: &str,
+    mime: &str,
+) -> Result<bool, String> {
+    use tauri::Manager;
+    #[derive(serde::Deserialize)]
+    struct R {
+        saved: bool,
+    }
+    let s = app
+        .try_state::<AndroidScanner>()
+        .ok_or("the save screen is not loaded")?;
+    let r: R =
+        s.0.run_mobile_plugin(
+            "saveFile",
+            serde_json::json!({ "path": path.to_string_lossy(), "name": name, "mime": mime }),
+        )
+        .map_err(|e| e.to_string())?;
+    Ok(r.saved)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1606,8 +1606,23 @@ async fn backup_library(app: tauri::AppHandle) -> Result<String, String> {
         })
         .await
         .map_err(|e| e.to_string())??;
-    share_on_main(&app, vec![path])?;
-    Ok(name)
+    // Android: files in the app are deleted with it, so the backup goes
+    // where the user chooses. "" if they cancelled.
+    #[cfg(target_os = "android")]
+    {
+        let (a, n) = (app.clone(), name.clone());
+        let saved = tauri::async_runtime::spawn_blocking(move || {
+            scan::save_file(&a, &path, &n, "application/octet-stream")
+        })
+        .await
+        .map_err(|e| e.to_string())??;
+        return Ok(if saved { name } else { String::new() });
+    }
+    #[allow(unreachable_code)]
+    {
+        share_on_main(&app, vec![path])?;
+        Ok(name)
+    }
 }
 
 /// `YYYY-MM-DD` (UTC) for a Unix time, without a date crate.

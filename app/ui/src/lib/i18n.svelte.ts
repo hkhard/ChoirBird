@@ -22,6 +22,10 @@ const sv = {
   'lib.search': 'Sök titel, kompositör, tagg …',
   'lib.all': 'Alla noter',
   'lib.combined': '”{title}” har nu noter och PDF i ett.',
+  'nudge.title': 'Spara en säkerhetskopia',
+  'nudge.body': 'Dina noter finns bara i ChoirBird på den här enheten. Tar du bort appen försvinner de. Spara en säkerhetskopia i Google Drive eller Nedladdningar.',
+  'nudge.backup': 'Säkerhetskopiera nu',
+  'nudge.later': 'Senare',
   'lib.combineNo': 'Nej, de är olika',
   'lib.combine': 'Slå ihop',
   'lib.combineAsk': '”{a}” (noter) och ”{b}” (PDF) ser ut att vara samma stycke. Slå ihop dem, så följer markören med i PDF:en?',
@@ -508,6 +512,10 @@ const en: Record<Key, string> = {
   'lib.search': 'Search title, composer, tag …',
   'lib.all': 'All scores',
   'lib.combined': '"{title}" now has notes and PDF in one.',
+  'nudge.title': 'Keep a backup',
+  'nudge.body': 'Your scores are only in ChoirBird on this device. If the app is removed, they are gone. Save a backup to Google Drive or Downloads.',
+  'nudge.backup': 'Back up now',
+  'nudge.later': 'Later',
   'lib.combineNo': 'No, they differ',
   'lib.combine': 'Combine',
   'lib.combineAsk': '"{a}" (notes) and "{b}" (PDF) look like the same piece. Combine them so the cursor follows along in the PDF?',
@@ -984,7 +992,7 @@ function initial(): Lang {
 export const i18n = $state({ lang: initial() })
 
 /** Running in the Android app (its web view says so in the user agent). */
-const android = typeof navigator !== 'undefined' && /Android/.test(navigator.userAgent)
+export const android = typeof navigator !== 'undefined' && /Android/.test(navigator.userAgent)
 
 /** A file input's `accept` list. Android's picker filters by MIME type and
  *  greys out files it has no type for (.mxl, .musicxml, .cantorbackup), so

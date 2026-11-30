@@ -1,6 +1,7 @@
 <script lang="ts">
   // NFR-09: About, with the licences of what Cantor is built on.
-  import { t, i18n, setLang, textSize, setTextScale, pickerAccept } from './i18n.svelte'
+  import { t, i18n, setLang, textSize, setTextScale, pickerAccept, android } from './i18n.svelte'
+  import { backedUp } from './backupNudge'
   import { api } from './api'
   import { confirmBox } from './prompts.svelte'
 
@@ -49,7 +50,10 @@
   async function makeBackup() {
     busy = true
     try {
-      backupMsg = t('backup.made', { name: await api.backupLibrary() })
+      const name = await api.backupLibrary()
+      // Android: "" when the save screen was cancelled.
+      backupMsg = name ? t('backup.made', { name }) : ''
+      if (name) backedUp((await api.listScores()).filter((s) => s.user).length)
     } catch (e) {
       backupMsg = t('backup.failed', { e: String(e) })
     }
@@ -149,6 +153,8 @@
     >
   </div>
   {#if startedMsg}<p role="status">{startedMsg}</p>{/if}
+  <!-- No folder picker on Android yet: the section would do nothing there. -->
+  {#if !android}
   <h4>{t('sync.title')}</h4>
   <p class="hint">{t('sync.hint')}</p>
   {#if syncName}
@@ -162,6 +168,7 @@
     <div class="row"><button onclick={chooseFolder} disabled={busy}>{t('sync.choose')}</button></div>
   {/if}
   {#if syncMsg}<p role="status">{syncMsg}</p>{/if}
+  {/if}
   <h4>{t('backup.title')}</h4>
   <p class="hint">{t('backup.hint')}</p>
   <div class="row">

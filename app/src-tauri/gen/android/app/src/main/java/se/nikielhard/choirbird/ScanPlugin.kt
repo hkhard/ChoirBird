@@ -21,6 +21,15 @@ import com.google.android.gms.common.GoogleApiAvailability
 import com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions
 import com.google.mlkit.vision.documentscanner.GmsDocumentScanning
 import com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult
+import android.content.Intent
+import app.tauri.annotation.InvokeArg
+
+@InvokeArg
+class SaveArgs {
+  lateinit var path: String
+  lateinit var name: String
+  var mime: String = "application/octet-stream"
+}
 
 @TauriPlugin
 class ScanPlugin(private val activity: Activity) : Plugin(activity) {
@@ -64,6 +73,49 @@ class ScanPlugin(private val activity: Activity) : Plugin(activity) {
         android.util.Log.e("ChoirBirdScan", "scanner unavailable", e)
         invoke.reject(e.message ?: "scanner unavailable")
       }
+  }
+
+  /** DATA-01: save a file where the user chooses (Google Drive, Downloads,
+   *  a USB stick) with the system "Save to" screen. Files inside the app
+   *  are deleted with the app, so a backup must leave it. */
+  @Command
+  fun saveFile(invoke: Invoke) {
+    try {
+      val a = invoke.parseArgs(SaveArgs::class.java)
+      pendingSave = a.path
+      val intent = Intent(Intent.ACTION_CREATE_DOCUMENT)
+        .addCategory(Intent.CATEGORY_OPENABLE)
+        .setType(a.mime)
+        .putExtra(Intent.EXTRA_TITLE, a.name)
+      startActivityForResult(invoke, intent, "saved")
+    } catch (e: Exception) {
+      android.util.Log.e("ChoirBirdSave", "save screen did not open", e)
+      invoke.reject(e.message ?: e.javaClass.simpleName)
+    }
+  }
+
+  private var pendingSave: String? = null
+
+  @ActivityCallback
+  private fun saved(invoke: Invoke, result: ActivityResult) {
+    val src = pendingSave
+    pendingSave = null
+    val uri = result.data?.data
+    if (result.resultCode != Activity.RESULT_OK || uri == null || src == null) {
+      invoke.resolve(JSObject().put("saved", false))
+      return
+    }
+    Thread {
+      try {
+        activity.contentResolver.openOutputStream(uri, "w")?.use { out ->
+          java.io.File(src).inputStream().use { it.copyTo(out) }
+        } ?: throw java.io.IOException("could not write the file")
+        invoke.resolve(JSObject().put("saved", true))
+      } catch (e: Exception) {
+        android.util.Log.e("ChoirBirdSave", "save failed", e)
+        invoke.reject(e.message ?: "could not save the file")
+      }
+    }.start()
   }
 
   @ActivityCallback

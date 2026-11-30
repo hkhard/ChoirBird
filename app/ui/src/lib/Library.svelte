@@ -15,11 +15,12 @@
   // remove (LIB-01/02), About (NFR-09).
   import { onMount } from 'svelte'
   import { listen } from '@tauri-apps/api/event'
+  import * as nudge from './backupNudge'
   import { api, type HomeGroup, type Metadata, type ScoreEntry, type Setlist } from './api'
   import Appearance from './Appearance.svelte'
   import MetaEditor from './MetaEditor.svelte'
   import About from './About.svelte'
-  import { t, pickerAccept } from './i18n.svelte'
+  import { t, pickerAccept, android as androidApp } from './i18n.svelte'
   import { ask, choose, confirmBox, primeKeyboard } from './prompts.svelte'
   import { sortable } from './reorder'
   import Instructions from './Instructions.svelte'
@@ -159,6 +160,27 @@
   let addTo: ScoreEntry | null = $state(null)
   let aboutOpen = $state(false)
   // COND-04..08: the choir dialog (join in ChoirBird, members in ConductorBird).
+  // DATA-01 (Android): remind to keep a backup outside the app.
+  let nudgeTick = $state(0)
+  const ownScores = $derived(scores.filter((s) => s.user).length)
+  const showNudge = $derived(nudgeTick >= 0 && androidApp && nudge.shouldNudge(nudge.load(), ownScores, Date.now()))
+  let nudgeBusy = $state(false)
+  let nudgeMsg = $state('')
+  async function nudgeBackup() {
+    nudgeBusy = true
+    nudgeMsg = ''
+    try {
+      const name = await api.backupLibrary()
+      if (name) {
+        nudge.backedUp(ownScores)
+        notice = t('backup.made', { name })
+        nudgeTick++
+      }
+    } catch (e) {
+      nudgeMsg = t('backup.failed', { e: String(e) })
+    }
+    nudgeBusy = false
+  }
   let choirOpen = $state(false)
   // COND-05: an invite opened from the join page (choirbird://join?…).
   let choirLink = $state('')
@@ -1154,6 +1176,22 @@
     </section>
   {/if}
 
+  {#if showNudge}
+    <section class="nudge" aria-labelledby="nudge-title">
+      <h3 id="nudge-title">{t('nudge.title')}</h3>
+      <p>{t('nudge.body')}</p>
+      <div class="row">
+        <button class="primary" onclick={nudgeBackup} disabled={nudgeBusy}>{t('nudge.backup')}</button>
+        <button
+          onclick={() => {
+            nudge.snooze()
+            nudgeTick++
+          }}>{t('nudge.later')}</button
+        >
+      </div>
+      {#if nudgeMsg}<p role="status">{nudgeMsg}</p>{/if}
+    </section>
+  {/if}
   {#if layout === 'tabs'}
     {#if !current}
       {@render libBar()}
@@ -1852,5 +1890,31 @@
     font: inherit;
     text-align: left;
     cursor: pointer;
+  }
+  .nudge {
+    margin: 0.5rem 1rem;
+    padding: 0.75rem 1rem;
+    border: 0.125rem solid var(--accent);
+    border-radius: 0.75rem;
+  }
+  .nudge h3 {
+    margin: 0 0 0.25rem;
+    font-size: 1rem;
+  }
+  .nudge p {
+    margin: 0 0 0.5rem;
+  }
+  .nudge .row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+  .nudge button {
+    min-height: 2.75rem;
+  }
+  .nudge button.primary {
+    background: var(--accent);
+    color: var(--accent-ink);
+    border-color: var(--accent);
   }
 </style>
