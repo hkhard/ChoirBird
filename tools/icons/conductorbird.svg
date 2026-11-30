@@ -1,0 +1,26 @@
+<!-- ConductorBird app icon: the ChoirBird songbird, faded into the
+     background, behind a large C (conductor) with ChoirBird's sound waves.
+     Same palette as ChoirBird (design/choirbird-new, 1-Songbird). -->
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1E3A7B"/>
+      <stop offset="1" stop-color="#0D1B3E"/>
+    </linearGradient>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#g)"/>
+  <!-- The songbird, in the background. -->
+  <g opacity="0.42" transform="translate(-40 -30)">
+    <circle cx="420" cy="560" r="230" fill="#FF7A5C"/>
+    <polygon points="224.5,583.0 116.4,518.6 194.6,675.0" fill="#FF7A5C"/>
+    <ellipse cx="392.4" cy="610.6" rx="119.6" ry="69.0" transform="rotate(-15 392.4 610.6)" fill="#FFB4A2"/>
+    <circle cx="523.5" cy="484.1" r="23.0" fill="#0D1B3E"/>
+    <polygon points="622.4,456.5 746.6,445.0 640.8,527.8" fill="#F2A541"/>
+    <polygon points="643.1,550.8 732.8,592.2 622.4,601.4" fill="#F2A541"/>
+  </g>
+  <!-- The C: a thick arc open to the right, where the sound comes out. -->
+  <path d="M 638 330 A 250 250 0 1 0 638 694" fill="none" stroke="#F4EBDD" stroke-width="112" stroke-linecap="round"/>
+  <!-- ChoirBird's sound waves, coming out of the C. -->
+  <path d="M 744 438 A 110 110 0 0 1 744 586" fill="none" stroke="#FF7A5C" stroke-width="40" stroke-linecap="round"/>
+  <path d="M 820 384 A 190 190 0 0 1 820 640" fill="none" stroke="#FF7A5C" stroke-width="40" stroke-linecap="round"/>
+</svg>

@@ -19,5 +19,14 @@
       },
       "mobile": []
     }
+  },
+  "bundle": {
+    "icon": [
+      "icons-conductor/32x32.png",
+      "icons-conductor/128x128.png",
+      "icons-conductor/128x128@2x.png",
+      "icons-conductor/icon.icns",
+      "icons-conductor/icon.ico"
+    ]
   }
 }
