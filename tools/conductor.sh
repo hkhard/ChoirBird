@@ -28,7 +28,7 @@ identity() {
   ids=$(security find-identity -v -p codesigning 2>/dev/null || true)
   for kind in "Developer ID Application" "Apple Development"; do
     local id
-    id=$(printf '%s\n' "$ids" | sed -n "s/.*\"\($kind:[^\"]*\)\".*/\1/p" | head -1)
+    id=$(printf '%s\n' "$ids" | grep "\"$kind:" | head -1 | awk '{print $2}')
     if [ -n "$id" ]; then echo "$id"; return; fi
   done
   echo -
@@ -39,10 +39,12 @@ build() {
   local app=target/release/bundle/macos/ConductorBird.app
   local id
   id=$(identity)
-  echo "signing with: $id"
+  echo "signing with: $id ($(security find-identity -v -p codesigning | grep -F "$id" | sed 's/.*"\(.*\)"/\1/' | head -1))"
   # Hardened runtime only where notarization needs it (Developer ID).
-  local opts=()
-  case "$id" in "Developer ID"*) opts=(--options runtime --timestamp) ;; *) opts=(--timestamp=none) ;; esac
+  local opts=(--timestamp=none)
+  if security find-identity -v -p codesigning | grep -F "$id" | grep -q "Developer ID Application"; then
+    opts=(--options runtime --timestamp)
+  fi
   codesign --force --deep "${opts[@]}" --sign "$id" "$app"
   codesign --verify --deep --strict "$app"
   echo "built $PWD/$app"
