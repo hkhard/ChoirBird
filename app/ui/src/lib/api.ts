@@ -100,6 +100,65 @@ export interface Setlist {
   items: SetItem[]
   /** SET-03: the director's instructions for the set. */
   instructions?: string
+  /** COND-01: the conductor's rehearsal notes. */
+  rehearsal?: RehearsalNote[]
+  /** COND-02: set by a verified conductor (ChoirBird shows conductor content only then). */
+  origin?: SetOrigin | null
+}
+
+/** COND-01: one rehearsal note (`date` YYYY-MM-DD, SET-03 markup in `text`). */
+export interface RehearsalNote {
+  id: string
+  date: string
+  title: string
+  text: string
+  score?: string | null
+  parts?: string[]
+}
+
+export interface SetOrigin {
+  choir_id: string
+  choir_name: string
+  conductor_name: string
+  set_id: string
+  version: number
+}
+
+export interface Membership {
+  choir_id: string
+  choir_name: string
+  conductor_name: string
+  name: string
+  part: string
+  server: string
+  folder: string | null
+  sets: number
+}
+
+export interface ChoirSyncReport {
+  imported: string[]
+  errors: string[]
+  setlists: string[]
+}
+
+export interface ConductorChoir {
+  choir_id: string
+  name: string
+  folder: string | null
+}
+
+export interface ConductorInfo {
+  registered: boolean
+  server: string
+  name: string
+  email: string
+  public_key: string
+  choirs: ConductorChoir[]
+}
+
+export interface Roster {
+  members: { member_id: string; name: string; part: string; device_name: string; joined: string; revoked: boolean }[]
+  invites: { invite_id: string; name: string; part: string; email: string; method: string; expires: string; used: boolean; locked: boolean }[]
 }
 
 /** SET-03: who sings what ("Anna" -> "Soprano"). */
@@ -141,6 +200,28 @@ export function emptyMetadata(title = ''): Metadata {
 }
 
 export const api = {
+  // COND: edition, choir membership (ChoirBird) and ConductorBird.
+  edition: () => invoke<'choir' | 'conductor'>('edition'),
+  choirMemberships: () => invoke<Membership[]>('choir_memberships'),
+  choirJoin: (link: string, secret: string, deviceName: string) =>
+    invoke<Membership>('choir_join', { link, secret, deviceName }),
+  choirLeave: (choir: string) => invoke<void>('choir_leave', { choir }),
+  choirSetFolder: (choir: string, folder: string | null) => invoke<void>('choir_set_folder', { choir, folder }),
+  choirSync: () => invoke<ChoirSyncReport>('choir_sync'),
+  conductorInfo: () => invoke<ConductorInfo>('conductor_info'),
+  conductorRegister: (server: string, code: string, name: string, email: string) =>
+    invoke<ConductorInfo>('conductor_register', { server, code, name, email }),
+  conductorCreateChoir: (name: string) => invoke<ConductorChoir>('conductor_create_choir', { name }),
+  conductorRehearsalCode: (choir: string) => invoke<{ code: string; seconds_left: number }>('conductor_rehearsal_code', { choir }),
+  conductorRoster: (choir: string) => invoke<Roster>('conductor_roster', { choir }),
+  conductorSuggestPassword: () => invoke<string>('conductor_suggest_password'),
+  conductorInvite: (choir: string, name: string, part: string, email: string, method: 'password' | 'code', password: string | null, swedish: boolean) =>
+    invoke<{ invite_id: string; link: string; expires: string; mailto: string }>('conductor_invite', { choir, name, part, email, method, password, swedish }),
+  conductorRevoke: (choir: string, member: string) => invoke<void>('conductor_revoke', { choir, member }),
+  conductorDeleteInvite: (choir: string, invite: string) => invoke<void>('conductor_delete_invite', { choir, invite }),
+  conductorSetFolder: (choir: string, folder: string | null) => invoke<void>('conductor_set_folder', { choir, folder }),
+  conductorPublish: (setlist: string, choir: string) =>
+    invoke<{ set_id: string; version: number; uploaded: boolean; folder_file: string | null }>('conductor_publish', { setlist, choir }),
   listScores: () => invoke<ScoreEntry[]>('list_scores'),
   openScore: (file: string, choir?: string, transpose?: number, concert?: boolean) =>
     invoke<Opened>('open_score', { file, choir, transpose, concert }),

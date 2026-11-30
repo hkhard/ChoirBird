@@ -1,0 +1,890 @@
+//! COND-01..08 in the app: the HTTP transport for the clearinghouse, the
+//! member's join and sync, and ConductorBird's commands. The protocol,
+//! signatures and state live in `cantor-choir`; this file wires them to
+//! paths, the library store and Tauri commands.
+//!
+//! Network: nothing here runs until the user joins a choir (ChoirBird) or
+//! registers (ConductorBird); then only the clearinghouse the user chose
+//! is called.
+
+use crate::{save_store, store, Paths};
+use cantor_choir::client::{self, ApiError, Client, Request, Response, Transport};
+use cantor_choir::{ConductorState, Memberships};
+use serde::Serialize;
+use std::path::PathBuf;
+use tauri::State;
+
+/// `"conductor"` for ConductorBird, `"choir"` for ChoirBird.
+pub const EDITION: &str = if cfg!(feature = "conductor") {
+    "conductor"
+} else {
+    "choir"
+};
+
+pub fn is_conductor() -> bool {
+    cfg!(feature = "conductor")
+}
+
+/// Largest bundle we upload or accept (the clearinghouse's limit).
+const MAX_BUNDLE: u64 = 100 << 20;
+
+/// ureq over rustls: one agent per call is fine at this volume.
+pub struct Http;
+
+impl Transport for Http {
+    fn send(&self, req: Request) -> Result<Response, String> {
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .timeout_global(Some(std::time::Duration::from_secs(120)))
+            .build()
+            .into();
+        let mut b = ureq::http::Request::builder()
+            .method(req.method)
+            .uri(&req.url)
+            .header(
+                "User-Agent",
+                concat!("ChoirBird/", env!("CARGO_PKG_VERSION")),
+            );
+        if let Some(k) = &req.bearer {
+            b = b.header("Authorization", format!("Bearer {k}"));
+        }
+        if let Some(ct) = req.content_type {
+            b = b.header("Content-Type", ct);
+        }
+        for (k, v) in &req.headers {
+            b = b.header(k.as_str(), v.as_str());
+        }
+        let r = b.body(req.body).map_err(|e| e.to_string())?;
+        let mut res = agent.run(r).map_err(|e| e.to_string())?;
+        let status = res.status().as_u16();
+        let body = res
+            .body_mut()
+            .with_config()
+            .limit(MAX_BUNDLE)
+            .read_to_vec()
+            .map_err(|e| e.to_string())?;
+        Ok(Response { status, body })
+    }
+}
+
+fn err(e: ApiError) -> String {
+    e.to_string()
+}
+
+pub fn memberships_path(paths: &Paths) -> PathBuf {
+    paths.user.join(".choir").join("memberships.json")
+}
+
+fn conductor_path(paths: &Paths) -> PathBuf {
+    paths.user.join(".conductor").join("conductor.json")
+}
+
+/// COND-02: may conductor content (instructions, part hints, rehearsal
+/// notes) of this score be shown? Always in ConductorBird; in ChoirBird
+/// only for scores in a setlist that came from a verified conductor.
+pub fn conductor_content_visible(st: &cantor_library::store::Store, score: &str) -> bool {
+    is_conductor()
+        || st.setlists().iter().any(|sl| {
+            sl.origin.is_some()
+                && sl.items.iter().any(|it| {
+                    matches!(it, cantor_library::store::SetItem::Score { score: s, .. } if s == score)
+                })
+        })
+}
+
+/// COND-02/03: import a received `.cantorset`. A bundle signed by a
+/// joined conductor gets its origin (and replaces an older version of the
+/// same set); anything else imports as a plain set.
+pub fn import_received_bundle(
+    paths: &Paths,
+    st: &mut cantor_library::store::Store,
+    bytes: &[u8],
+) -> Result<cantor_library::bundle::ImportedBundle, String> {
+    let mut ms = Memberships::load(&memberships_path(paths));
+    let origin = cantor_choir::accept(bytes, &ms).ok();
+    if let Some(o) = &origin {
+        let seen = ms
+            .get(&o.choir_id)
+            .and_then(|m| m.versions.get(&o.set_id).copied())
+            .unwrap_or(0);
+        if o.version < seen {
+            return Err("an older version of a set you already have".into());
+        }
+    }
+    let got = cantor_library::bundle::import_bundle_with(
+        &paths.user,
+        st,
+        &paths.user.join("Annotations"),
+        bytes,
+        origin.clone(),
+    )?;
+    if let Some(o) = origin {
+        ms.record(&o.choir_id, &o.set_id, o.version);
+        ms.save(&memberships_path(paths))?;
+    }
+    Ok(got)
+}
+
+// ---------------------------------------------------------------- member
+
+/// A joined choir as the UI sees it (no keys).
+#[derive(Serialize)]
+pub struct MembershipView {
+    choir_id: String,
+    choir_name: String,
+    conductor_name: String,
+    name: String,
+    part: String,
+    server: String,
+    folder: Option<String>,
+    sets: usize,
+}
+
+fn views(ms: &Memberships) -> Vec<MembershipView> {
+    ms.choirs
+        .iter()
+        .map(|m| MembershipView {
+            choir_id: m.choir_id.clone(),
+            choir_name: m.choir_name.clone(),
+            conductor_name: m.conductor_name.clone(),
+            name: m.name.clone(),
+            part: m.part.clone(),
+            server: m.server.clone(),
+            folder: m.folder.clone(),
+            sets: m.versions.len(),
+        })
+        .collect()
+}
+
+#[tauri::command]
+pub fn edition() -> &'static str {
+    EDITION
+}
+
+#[tauri::command]
+pub fn choir_memberships(paths: State<'_, Paths>) -> Vec<MembershipView> {
+    views(&Memberships::load(&memberships_path(&paths)))
+}
+
+/// What an invite link holds, for the join dialog (asks for the right
+/// second factor only after the server answers, so just the parts).
+#[tauri::command]
+pub fn choir_parse_link(link: String) -> Option<client::InviteLink> {
+    client::parse_invite_link(&link)
+}
+
+/// COND-05: join with the link and the password or rehearsal code.
+#[tauri::command]
+pub async fn choir_join(
+    link: String,
+    secret: String,
+    device_name: String,
+    app: tauri::AppHandle,
+) -> Result<MembershipView, String> {
+    use tauri::Manager;
+    let l = client::parse_invite_link(&link).ok_or("not a ChoirBird invite link")?;
+    let j = tauri::async_runtime::spawn_blocking(move || {
+        Client::new(&l.server, &Http)
+            .join(&l.invite, &l.token, &secret, &device_name)
+            .map(|j| (l.server, j))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(err)?;
+    let paths = app.state::<Paths>();
+    let p = memberships_path(&paths);
+    let mut ms = Memberships::load(&p);
+    let (server, j) = j;
+    let (choir, name) = (j.choir_id.clone(), j.name.clone());
+    ms.add(&server, j);
+    ms.save(&p)?;
+    // SET-03: the member's name picks their part from the hints.
+    let mut st = store(&paths);
+    if st.member().is_empty() {
+        st.set_member(&name);
+        save_store(&st)?;
+    }
+    views(&ms)
+        .into_iter()
+        .find(|v| v.choir_id == choir)
+        .ok_or_else(|| "joined, but not saved".into())
+}
+
+#[tauri::command]
+pub fn choir_leave(choir: String, paths: State<'_, Paths>) -> Result<(), String> {
+    let p = memberships_path(&paths);
+    let mut ms = Memberships::load(&p);
+    ms.remove(&choir);
+    ms.save(&p)
+}
+
+/// COND-07: the shared folder (Dropbox, Google Drive) a member reads sets
+/// from; `None` forgets it. A path on desktop and Android.
+#[tauri::command]
+pub fn choir_set_folder(
+    choir: String,
+    folder: Option<String>,
+    paths: State<'_, Paths>,
+) -> Result<(), String> {
+    let p = memberships_path(&paths);
+    let mut ms = Memberships::load(&p);
+    let m = ms.get_mut(&choir).ok_or("not a member of this choir")?;
+    m.folder = folder.filter(|f| !f.trim().is_empty());
+    ms.save(&p)
+}
+
+#[derive(Serialize, Default)]
+pub struct ChoirSyncReport {
+    /// Names of the sets imported or updated.
+    imported: Vec<String>,
+    /// Choirs whose server could not be reached or refused.
+    errors: Vec<String>,
+    /// Setlist ids of the sets imported.
+    setlists: Vec<String>,
+}
+
+/// COND-06/07: fetch new versions from the clearinghouse and the shared
+/// folders of every joined choir and import the verified ones.
+#[tauri::command]
+pub async fn choir_sync(app: tauri::AppHandle) -> Result<ChoirSyncReport, String> {
+    use tauri::Manager;
+    let paths: Paths = app.state::<Paths>().inner().clone();
+    tauri::async_runtime::spawn_blocking(move || choir_sync_with(&paths, &Http))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+pub fn choir_sync_with<T: Transport>(paths: &Paths, t: &T) -> ChoirSyncReport {
+    let mut rep = ChoirSyncReport::default();
+    let ms = Memberships::load(&memberships_path(paths));
+    let mut incoming: Vec<(String, Vec<u8>)> = Vec::new();
+    for m in &ms.choirs {
+        match cantor_choir::pull(t, &ms, &m.choir_id) {
+            Ok(sets) => incoming.extend(sets.into_iter().map(|(s, b)| (s.name, b))),
+            Err(e) if e.status == 401 => rep.errors.push(format!(
+                "{}: the conductor has removed this device",
+                m.choir_name
+            )),
+            Err(e) => rep.errors.push(format!("{}: {e}", m.choir_name)),
+        }
+        if let Some(f) = &m.folder {
+            for (p, b, _) in cantor_choir::scan_folder(std::path::Path::new(f), &ms) {
+                let name = p
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().to_string())
+                    .unwrap_or_default();
+                incoming.push((name, b));
+            }
+        }
+    }
+    let mut st = store(paths);
+    for (name, b) in incoming {
+        // Unsigned or foreign bundles from the server are not imported.
+        if cantor_choir::accept(&b, &Memberships::load(&memberships_path(paths))).is_err() {
+            rep.errors
+                .push(format!("{name}: not signed by your conductor"));
+            continue;
+        }
+        match import_received_bundle(paths, &mut st, &b) {
+            Ok(got) => {
+                rep.imported.push(name);
+                rep.setlists.push(got.setlist_id);
+            }
+            Err(e) => rep.errors.push(format!("{name}: {e}")),
+        }
+    }
+    if !rep.imported.is_empty() {
+        if let Err(e) = save_store(&st) {
+            rep.errors.push(e);
+        }
+    }
+    rep
+}
+
+// ------------------------------------------------------------- conductor
+
+fn need_conductor() -> Result<(), String> {
+    if is_conductor() {
+        Ok(())
+    } else {
+        Err("only in ConductorBird".into())
+    }
+}
+
+#[derive(Serialize)]
+pub struct ConductorView {
+    registered: bool,
+    server: String,
+    name: String,
+    email: String,
+    public_key: String,
+    choirs: Vec<ChoirView>,
+}
+
+#[derive(Serialize)]
+pub struct ChoirView {
+    choir_id: String,
+    name: String,
+    folder: Option<String>,
+}
+
+fn conductor_view(st: &mut ConductorState) -> Result<ConductorView, String> {
+    let key = st.key()?.public();
+    Ok(ConductorView {
+        registered: st.registered(),
+        server: st.server.clone(),
+        name: st.name.clone(),
+        email: st.email.clone(),
+        public_key: key,
+        choirs: st
+            .choirs
+            .iter()
+            .map(|c| ChoirView {
+                choir_id: c.choir_id.clone(),
+                name: c.name.clone(),
+                folder: st.folders.get(&c.choir_id).cloned(),
+            })
+            .collect(),
+    })
+}
+
+#[tauri::command]
+pub fn conductor_info(paths: State<'_, Paths>) -> Result<ConductorView, String> {
+    need_conductor()?;
+    let p = conductor_path(&paths);
+    let mut st = ConductorState::load(&p);
+    let had = !st.signing_seed.is_empty();
+    let v = conductor_view(&mut st)?;
+    if !had {
+        st.save(&p)?;
+    }
+    Ok(v)
+}
+
+/// COND-04: register with the clearinghouse.
+#[tauri::command]
+pub async fn conductor_register(
+    server: String,
+    code: String,
+    name: String,
+    email: String,
+    app: tauri::AppHandle,
+) -> Result<ConductorView, String> {
+    use tauri::Manager;
+    need_conductor()?;
+    let server = server.trim().trim_end_matches('/').to_string();
+    if !(server.starts_with("https://") || server.starts_with("http://localhost")) {
+        return Err("the server address must start with https://".into());
+    }
+    let paths: Paths = app.state::<Paths>().inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let p = conductor_path(&paths);
+        let mut st = ConductorState::load(&p);
+        let key = st.key()?.public();
+        let r = Client::new(&server, &Http)
+            .register(&code, &name, &email, &key)
+            .map_err(err)?;
+        st.server = server;
+        st.conductor_id = r.conductor_id;
+        st.api_key = r.key;
+        st.name = name;
+        st.email = email;
+        st.save(&p)?;
+        conductor_view(&mut st)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn with_conductor<R: Send + 'static>(
+    app: &tauri::AppHandle,
+    f: impl FnOnce(&Paths, &mut ConductorState) -> Result<R, String> + Send + 'static,
+) -> tauri::async_runtime::JoinHandle<Result<R, String>> {
+    use tauri::Manager;
+    let paths: Paths = app.state::<Paths>().inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        need_conductor()?;
+        let p = conductor_path(&paths);
+        let mut st = ConductorState::load(&p);
+        if !st.registered() {
+            return Err("register ConductorBird first".into());
+        }
+        let r = f(&paths, &mut st)?;
+        st.save(&p)?;
+        Ok(r)
+    })
+}
+
+async fn join_conductor<R>(
+    h: tauri::async_runtime::JoinHandle<Result<R, String>>,
+) -> Result<R, String> {
+    h.await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn conductor_create_choir(
+    name: String,
+    app: tauri::AppHandle,
+) -> Result<ChoirView, String> {
+    join_conductor(with_conductor(&app, move |_, st| {
+        let c = Client::new(&st.server, &Http)
+            .create_choir(&st.api_key, name.trim())
+            .map_err(err)?;
+        let v = ChoirView {
+            choir_id: c.choir_id.clone(),
+            name: c.name.clone(),
+            folder: None,
+        };
+        st.choirs.push(c);
+        Ok(v)
+    }))
+    .await
+}
+
+#[derive(Serialize)]
+pub struct RehearsalCode {
+    code: String,
+    seconds_left: u64,
+}
+
+fn now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// COND-05: the code to show on screen during rehearsal.
+#[tauri::command]
+pub fn conductor_rehearsal_code(
+    choir: String,
+    paths: State<'_, Paths>,
+) -> Result<RehearsalCode, String> {
+    need_conductor()?;
+    let st = ConductorState::load(&conductor_path(&paths));
+    let secret = st
+        .choir(&choir)
+        .and_then(|c| c.rehearsal_secret.clone())
+        .ok_or("unknown choir")?;
+    let t = now();
+    Ok(RehearsalCode {
+        code: cantor_choir::totp::rehearsal_code(&secret, t).ok_or("bad choir secret")?,
+        seconds_left: cantor_choir::totp::seconds_left(t),
+    })
+}
+
+#[tauri::command]
+pub async fn conductor_roster(
+    choir: String,
+    app: tauri::AppHandle,
+) -> Result<client::Roster, String> {
+    join_conductor(with_conductor(&app, move |_, st| {
+        Client::new(&st.server, &Http)
+            .roster(&st.api_key, &choir)
+            .map_err(err)
+    }))
+    .await
+}
+
+#[tauri::command]
+pub fn conductor_suggest_password() -> Result<String, String> {
+    cantor_choir::suggest_password()
+}
+
+#[derive(Serialize)]
+pub struct InviteMade {
+    invite_id: String,
+    link: String,
+    expires: String,
+    /// The `mailto:` URL with the link (never the password).
+    mailto: String,
+}
+
+/// COND-05: invite a member; returns the link and a ready email.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn conductor_invite(
+    choir: String,
+    name: String,
+    part: String,
+    email: String,
+    method: String,
+    password: Option<String>,
+    swedish: bool,
+    app: tauri::AppHandle,
+) -> Result<InviteMade, String> {
+    if method != "password" && method != "code" {
+        return Err("method must be password or code".into());
+    }
+    if method == "password" && password.as_deref().map_or(0, |p| p.trim().len()) < 8 {
+        return Err("the password needs at least 8 characters".into());
+    }
+    join_conductor(with_conductor(&app, move |_, st| {
+        let inv = Client::new(&st.server, &Http)
+            .invite(
+                &st.api_key,
+                &choir,
+                &client::NewInvite {
+                    name: name.clone(),
+                    part,
+                    email: email.clone(),
+                    method: method.clone(),
+                    password: password.filter(|_| method == "password"),
+                },
+            )
+            .map_err(err)?;
+        let cname = st.choir(&choir).map(|c| c.name.clone()).unwrap_or_default();
+        let (subject, body) =
+            client::invite_email(&cname, &st.name, &name, &inv.link, &method, swedish);
+        Ok(InviteMade {
+            invite_id: inv.invite_id,
+            mailto: client::mailto(&email, &subject, &body),
+            link: inv.link,
+            expires: inv.expires,
+        })
+    }))
+    .await
+}
+
+#[tauri::command]
+pub async fn conductor_revoke(
+    choir: String,
+    member: String,
+    app: tauri::AppHandle,
+) -> Result<(), String> {
+    join_conductor(with_conductor(&app, move |_, st| {
+        Client::new(&st.server, &Http)
+            .revoke(&st.api_key, &choir, &member)
+            .map_err(err)
+    }))
+    .await
+}
+
+#[tauri::command]
+pub async fn conductor_delete_invite(
+    choir: String,
+    invite: String,
+    app: tauri::AppHandle,
+) -> Result<(), String> {
+    join_conductor(with_conductor(&app, move |_, st| {
+        Client::new(&st.server, &Http)
+            .delete_invite(&st.api_key, &choir, &invite)
+            .map_err(err)
+    }))
+    .await
+}
+
+/// COND-07: the shared folder this choir's sets are also written to.
+#[tauri::command]
+pub fn conductor_set_folder(
+    choir: String,
+    folder: Option<String>,
+    paths: State<'_, Paths>,
+) -> Result<(), String> {
+    need_conductor()?;
+    let p = conductor_path(&paths);
+    let mut st = ConductorState::load(&p);
+    match folder.filter(|f| !f.trim().is_empty()) {
+        Some(f) => st.folders.insert(choir, f),
+        None => st.folders.remove(&choir),
+    };
+    st.save(&p)
+}
+
+/// COND-05: open the invite email in the mail program. Only `mailto:`.
+#[tauri::command]
+pub fn conductor_open_mail(url: String) -> Result<(), String> {
+    need_conductor()?;
+    if !url.starts_with("mailto:") || url.len() > 8000 {
+        return Err("not a mail link".into());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("/usr/bin/open")
+            .arg(&url)
+            .status()
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = url;
+        Err("open the link from the copied text".into())
+    }
+}
+
+#[derive(Serialize)]
+pub struct PublishReport {
+    set_id: String,
+    version: u64,
+    /// Uploaded to the clearinghouse.
+    uploaded: bool,
+    /// Written to the shared folder (path).
+    folder_file: Option<String>,
+}
+
+/// COND-06/07: sign the setlist as a bundle and publish it to the choir
+/// (clearinghouse, and the shared folder if one is set).
+#[tauri::command]
+pub async fn conductor_publish(
+    setlist: String,
+    choir: String,
+    app: tauri::AppHandle,
+) -> Result<PublishReport, String> {
+    join_conductor(with_conductor(&app, move |paths, st| {
+        publish_with(paths, st, &setlist, &choir, &Http)
+    }))
+    .await
+}
+
+pub fn publish_with<T: Transport>(
+    paths: &Paths,
+    st: &mut ConductorState,
+    setlist: &str,
+    choir: &str,
+    t: &T,
+) -> Result<PublishReport, String> {
+    let cname = st.choir(choir).ok_or("unknown choir")?.name.clone();
+    let name = store(paths)
+        .setlist(setlist)
+        .ok_or("the setlist does not exist")?
+        .name
+        .clone();
+    let next = st.next_version(setlist, choir);
+    // The setlist carries its origin so members see who sent it.
+    let mut lib = store(paths);
+    if let Some(sl) = lib.setlist_mut(setlist) {
+        sl.origin = Some(cantor_library::store::SetOrigin {
+            choir_id: choir.to_string(),
+            choir_name: cname,
+            conductor_name: st.name.clone(),
+            set_id: next.set_id.clone(),
+            version: next.version,
+        });
+    }
+    save_store(&lib)?;
+    let (_, bundle) = crate::setlist_bundle(paths, setlist)?;
+    let signed = st
+        .key()?
+        .sign_bundle(&bundle, choir, &next.set_id, next.version)?;
+    if signed.len() as u64 > MAX_BUNDLE {
+        return Err("the set is larger than 100 MB".into());
+    }
+    let folder_file = match st.folders.get(choir) {
+        Some(f) => Some(
+            cantor_choir::write_to_folder(std::path::Path::new(f), &name, &signed)?
+                .to_string_lossy()
+                .to_string(),
+        ),
+        None => None,
+    };
+    Client::new(&st.server, t)
+        .publish(
+            &st.api_key,
+            choir,
+            &next.set_id,
+            &name,
+            next.version,
+            signed,
+        )
+        .map_err(err)?;
+    let rep = PublishReport {
+        set_id: next.set_id.clone(),
+        version: next.version,
+        uploaded: true,
+        folder_file,
+    };
+    st.mark_published(setlist, next);
+    Ok(rep)
+}
+
+/// COND-04..08 end to end: the real HTTP transport against a running
+/// clearinghouse (`tools/choir_e2e.sh` starts `wrangler dev`). Skipped
+/// unless `CHOIRBIRD_E2E_SERVER` and `CHOIRBIRD_E2E_CODE` are set.
+#[cfg(all(test, feature = "conductor"))]
+mod cond_e2e {
+    use super::*;
+    use cantor_library::store::{RehearsalNote, SetItem};
+
+    fn paths(name: &str) -> Paths {
+        let d = std::env::temp_dir().join(format!("cantor-cond-e2e-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("bundled")).unwrap();
+        Paths {
+            scores: d.join("bundled"),
+            user: d,
+            soundfont: PathBuf::new(),
+        }
+    }
+
+    #[test]
+    fn cond_06_publish_join_pull_revoke_end_to_end() {
+        let (Ok(server), Ok(code)) = (
+            std::env::var("CHOIRBIRD_E2E_SERVER"),
+            std::env::var("CHOIRBIRD_E2E_CODE"),
+        ) else {
+            eprintln!("skipped: set CHOIRBIRD_E2E_SERVER and CHOIRBIRD_E2E_CODE");
+            return;
+        };
+        // Conductor: library with one score in a setlist with notes.
+        let cp = paths("conductor");
+        std::fs::write(cp.user.join("Ave.pdf"), b"%PDF-1.4 ave verum").unwrap();
+        let mut lib = store(&cp);
+        let sl = lib.create_setlist("Vårkonsert");
+        {
+            let s = lib.setlist_mut(&sl).unwrap();
+            s.items.push(SetItem::Score {
+                score: "1:Ave".into(),
+                start_page: None,
+                note: "börja t. 5".into(),
+            });
+            s.instructions = "Konsert **18.00**".into();
+            s.put_note(RehearsalNote {
+                date: "2026-11-30".into(),
+                title: "Uppsjungning".into(),
+                text: "t. 12 mjukare".into(),
+                parts: vec!["Alt 1".into()],
+                ..Default::default()
+            });
+        }
+        save_store(&lib).unwrap();
+        let mut st = ConductorState::default();
+        let key = st.key().unwrap().public();
+        let c = Client::new(&server, &Http);
+        let r = c.register(&code, "Hans", "hans@example.org", &key).unwrap();
+        st.server = server.clone();
+        st.api_key = r.key;
+        st.name = "Hans".into();
+        let choir = c.create_choir(&st.api_key, "Kammarkören").unwrap();
+        let cid = choir.choir_id.clone();
+        let secret = choir.rehearsal_secret.clone().unwrap();
+        st.choirs.push(choir);
+        // A shared folder too (COND-07).
+        let shared = cp.user.join("Dropbox-ish");
+        st.folders
+            .insert(cid.clone(), shared.to_string_lossy().to_string());
+        let rep = publish_with(&cp, &mut st, &sl, &cid, &Http).unwrap();
+        assert_eq!(rep.version, 1);
+        assert!(rep.folder_file.is_some());
+
+        // Member A joins with a password, member B with the rehearsal code.
+        let inv = c
+            .invite(
+                &st.api_key,
+                &cid,
+                &client::NewInvite {
+                    name: "Anna".into(),
+                    part: "Alt 1".into(),
+                    email: "anna@example.org".into(),
+                    method: "password".into(),
+                    password: Some("viola-lark-motet-42".into()),
+                },
+            )
+            .unwrap();
+        let link = client::parse_invite_link(&inv.link).unwrap();
+        assert!(c
+            .join(&link.invite, &link.token, "wrong-password", "iPad")
+            .is_err());
+        let ja = c
+            .join(&link.invite, &link.token, "viola-lark-motet-42", "iPad")
+            .unwrap();
+        assert_eq!(ja.conductor_key, key);
+        assert!(
+            c.join(&link.invite, &link.token, "viola-lark-motet-42", "iPad")
+                .is_err(),
+            "an invite works once"
+        );
+        let mp = paths("member");
+        let mut ms = Memberships::default();
+        ms.add(&server, ja.clone());
+        ms.save(&memberships_path(&mp)).unwrap();
+        let got = choir_sync_with(&mp, &Http);
+        assert!(got.errors.is_empty(), "{:?}", got.errors);
+        assert_eq!(got.imported, vec!["Vårkonsert".to_string()]);
+        let mlib = store(&mp);
+        let msl = mlib.setlist(&got.setlists[0]).unwrap();
+        assert_eq!(msl.origin.as_ref().unwrap().choir_name, "Kammarkören");
+        assert_eq!(msl.rehearsal[0].title, "Uppsjungning");
+        assert_eq!(msl.instructions, "Konsert **18.00**");
+        assert_eq!(
+            std::fs::read(mp.user.join("Ave.pdf")).unwrap(),
+            b"%PDF-1.4 ave verum"
+        );
+        // Nothing new: nothing imported.
+        assert!(choir_sync_with(&mp, &Http).imported.is_empty());
+
+        // Version 2 replaces the set in place.
+        let mut lib = store(&cp);
+        lib.setlist_mut(&sl).unwrap().put_note(RehearsalNote {
+            date: "2026-12-07".into(),
+            title: "Genrep".into(),
+            ..Default::default()
+        });
+        save_store(&lib).unwrap();
+        assert_eq!(
+            publish_with(&cp, &mut st, &sl, &cid, &Http)
+                .unwrap()
+                .version,
+            2
+        );
+        let got2 = choir_sync_with(&mp, &Http);
+        assert_eq!(got2.setlists, got.setlists, "same setlist, new version");
+        assert_eq!(store(&mp).setlists().len(), 1);
+        assert_eq!(
+            store(&mp)
+                .setlist(&got.setlists[0])
+                .unwrap()
+                .rehearsal
+                .len(),
+            2
+        );
+
+        // Member B: the rehearsal code.
+        let inv_b = c
+            .invite(
+                &st.api_key,
+                &cid,
+                &client::NewInvite {
+                    name: "Bo".into(),
+                    part: "Bas 2".into(),
+                    email: "bo@example.org".into(),
+                    method: "code".into(),
+                    password: None,
+                },
+            )
+            .unwrap();
+        let lb = client::parse_invite_link(&inv_b.link).unwrap();
+        let code_now = cantor_choir::totp::rehearsal_code(&secret, now()).unwrap();
+        let jb = c.join(&lb.invite, &lb.token, &code_now, "Pixel").unwrap();
+        assert_eq!(jb.part, "Bas 2");
+
+        // A member cannot publish; revoking Anna stops her pulls.
+        assert_eq!(
+            c.publish(&ja.device_key, &cid, "x", "x", 1, vec![1])
+                .unwrap_err()
+                .status,
+            403
+        );
+        let roster = c.roster(&st.api_key, &cid).unwrap();
+        assert_eq!(roster.members.len(), 2);
+        c.revoke(&st.api_key, &cid, &ja.member_id).unwrap();
+        let after = choir_sync_with(&mp, &Http);
+        assert!(
+            after.errors.iter().any(|e| e.contains("removed")),
+            "{:?}",
+            after.errors
+        );
+
+        // COND-07: a member reading only the shared folder gets the signed set.
+        let fp = paths("folder");
+        let mut fms = Memberships::default();
+        let mut jf = jb.clone();
+        jf.device_key = "not-a-key".into();
+        fms.add("http://localhost:1", jf);
+        fms.get_mut(&cid).unwrap().folder = Some(shared.to_string_lossy().to_string());
+        fms.save(&memberships_path(&fp)).unwrap();
+        let fr = choir_sync_with(&fp, &Http);
+        assert_eq!(fr.imported, vec!["Vårkonsert".to_string()]);
+        assert_eq!(store(&fp).setlists()[0].rehearsal.len(), 2);
+    }
+}

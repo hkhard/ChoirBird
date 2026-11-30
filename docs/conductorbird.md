@@ -1,0 +1,153 @@
+# ConductorBird: conductor edition, choir sync and the clearinghouse
+
+Started 2026-11-30. Requirements: COND-01..08 in the PRD.
+
+## In one paragraph
+
+ConductorBird is the same app built as a desktop edition (Mac first) for
+the conductor. The conductor writes rehearsal notes and instructions, signs
+a setlist bundle with a personal key and publishes it. Members' ChoirBird
+(iPad, iPhone, Android) receives it, checks the signature and only then
+shows the instructions and notes. Two ways to carry the bundle:
+
+1. **The clearinghouse**: a small Cloudflare Worker (`server/clearinghouse`)
+   with D1 (tables) and R2 (bundle files). It also handles invitations.
+2. **A shared folder**: Dropbox, Google Drive or any folder their own apps
+   sync. No server at all, but members still join through the clearinghouse
+   once, to get the conductor's key.
+
+```mermaid
+flowchart LR
+  C[ConductorBird<br/>desktop] -- signed .cantorset --> W[Clearinghouse<br/>Cloudflare Worker<br/>D1 + R2]
+  C -- signed .cantorset --> F[Shared folder<br/>Dropbox / Google Drive]
+  C -- email with link --> M[Member]
+  M -- link + password or rehearsal code --> W
+  W -- device key + conductor's public key --> CB[ChoirBird<br/>iOS / Android]
+  W -- bundle --> CB
+  F -- bundle --> CB
+```
+
+## Rules
+
+- **Instructions and rehearsal notes are conductor content (COND-02).**
+  ChoirBird has no editor for them and shows them only on a setlist whose
+  bundle carried a valid signature by the key of a conductor the member has
+  joined. A plain `.cantorset` from AirDrop still imports its scores and
+  setlist, without instructions or notes. Instructions written by earlier
+  ChoirBird versions stay in the store but are hidden.
+- **The client makes no network calls until the member joins a choir.**
+  After joining, ChoirBird talks only to the clearinghouse it joined (the
+  URL is in the invite link). Nothing else changes for people who never
+  join. The UI harness still blocks all outside traffic; it mocks the
+  backend.
+- **Held back (ROADMAP "What is held back"):** running the clearinghouse
+  for anyone but the product owner's own test choir. Registration needs a
+  code that only the operator has, so the deployed worker is private until
+  the firm decision.
+
+## Signatures (COND-03)
+
+- The conductor's key is Ed25519, made by ConductorBird on first use and
+  kept in its app data (`conductor.json`, later the Keychain).
+- A signed bundle has one more zip entry, `signature.json`:
+  `{ "alg": "ed25519", "key": "<public key, base64url>", "choir": "<choir id>",
+  "set": "<set id>", "version": <n>, "manifest_sha256": "<hex>", "sig": "<base64url>" }`.
+- The signature covers the UTF-8 bytes of
+  `cantorset-sig-v1\n<choir>\n<set>\n<version>\n<manifest_sha256>`, the
+  sha256 of the raw `manifest.json`. The manifest lists every file's sha256
+  and holds the instructions and notes, and import checks every file
+  against it, so changing any byte of the bundle is caught.
+- ChoirBird keeps the conductor keys of the choirs it joined
+  (`Documents/.choir/memberships.json`). Import checks the key is one of
+  those and the signature is valid; then the setlist gets an `origin`
+  (choir id, choir name, conductor name, version) and its instructions and
+  notes are shown.
+
+## Rehearsal notes (COND-01)
+
+On a setlist: `rehearsal: [{ id, date: "YYYY-MM-DD", title, text, score?:
+<score id>, parts: ["Tenor 1", ...] }]`. Text uses the SET-03 markup (bold,
+links, "t. 12" bar references). Shown newest first. Travel in the bundle
+manifest (`setlist.rehearsal`); older apps ignore the field.
+
+## Joining (COND-05)
+
+1. In ConductorBird the conductor adds a member: name, part, email, and the
+   second factor: **password** (ConductorBird suggests three words) or
+   **rehearsal code**.
+2. The worker returns a link `https://<worker>/j/<invite id>#<token>`.
+   ConductorBird opens the mail program with the link (`mailto:`). The
+   password is not in the email: the conductor tells it or sends it another
+   way. The token is in the URL fragment, so it never reaches server logs.
+3. The member opens the link. The page shows "Open in ChoirBird" (custom
+   scheme `choirbird://join?...`) and the link to copy. In ChoirBird,
+   About › Choir › Join takes the link (pasted or from the scheme).
+4. ChoirBird asks for the password, or for the 6-digit rehearsal code that
+   ConductorBird shows big on screen during rehearsal (TOTP, RFC 6238,
+   SHA-1, 30 s, one step of drift allowed).
+5. The worker checks token and factor, marks the invite used and returns a
+   device key, the member's name and part, the choir name and the
+   conductor's public key.
+
+Limits: an invite expires after 14 days, works once, and locks after 5
+wrong answers (the conductor makes a new one). Tokens and device keys are 32
+random bytes; the worker stores only their SHA-256. Passwords are stored as
+PBKDF2-SHA256 (100,000 rounds, 16-byte salt). Comparisons are constant time.
+
+## Clearinghouse API (v1)
+
+JSON unless noted. `Authorization: Bearer <key>`: **C** = conductor key,
+**M** = member device key. Errors: `{ "error": "<code>", "message": "..." }`
+with 400, 401 (no or bad key), 403 (key of the wrong role or choir), 404,
+409, 410 (expired/used invite), 423 (locked invite), 413 (too large).
+
+| Method and path | Who | Body | Answer |
+|---|---|---|---|
+| `POST /v1/conductors` | registration code | `{ registration_code, name, email, public_key }` | `{ conductor_id, key }` |
+| `POST /v1/choirs` | C | `{ name }` | `{ choir_id, name, rehearsal_secret }` (base32) |
+| `GET /v1/choirs` | C | | `[{ choir_id, name }]` |
+| `GET /v1/choirs/:choir/members` | C | | `{ members: [{ member_id, name, part, device_name, joined, revoked }], invites: [{ invite_id, name, part, email, method, expires, used, locked }] }` |
+| `POST /v1/choirs/:choir/invites` | C | `{ name, part, email, method: "password" \| "code", password? }` | `{ invite_id, token, link, expires }` |
+| `DELETE /v1/choirs/:choir/invites/:invite` | C | | `{ ok: true }` |
+| `DELETE /v1/choirs/:choir/members/:member` | C | | `{ ok: true }` (revokes the device key) |
+| `POST /v1/join` | none | `{ invite_id, token, secret, device_name }` | `{ choir_id, choir_name, conductor_name, conductor_key, member_id, name, part, device_key }` |
+| `GET /v1/me` | M | | `{ choir_id, choir_name, member_id, name, part }` |
+| `PUT /v1/choirs/:choir/sets/:set` | C | the bundle bytes (`application/zip`); headers `X-Set-Name` (URI-encoded), `X-Set-Version` | `{ set_id, version, sha256, size }`; 409 if version is not higher |
+| `GET /v1/choirs/:choir/sets` | C or M of the choir | | `[{ set_id, name, version, sha256, size, updated }]` |
+| `GET /v1/choirs/:choir/sets/:set` | C or M of the choir | | the bundle bytes, `ETag: "<version>"` |
+| `DELETE /v1/choirs/:choir/sets/:set` | C | | `{ ok: true }` |
+| `GET /j/:invite` | anyone | | HTML page with the open-in-app link |
+
+Bundles up to 100 MB. Storage: R2 key `choirs/<choir>/sets/<set>.cantorset`
+(latest version only). The worker does not check signatures: members do.
+
+## Shared folder (COND-07)
+
+ConductorBird writes `<set name>.cantorset` (signed) into a folder the
+conductor chooses, typically inside Dropbox or Google Drive, and shares
+that folder with the choir in those services. Members choose the same
+folder in ChoirBird (on iOS through Files, where Dropbox and Google Drive
+appear; on Android through the system folder picker). On each sync
+ChoirBird imports bundles whose signature it trusts and whose version is
+newer than the one it has. Unsigned or unknown-key bundles are ignored.
+
+Direct Dropbox and Google Drive API access (OAuth) is not built: it needs
+app registrations with those companies, which wait for the firm.
+
+## Code map
+
+| Part | Where |
+|---|---|
+| Signing, TOTP, memberships, client logic over a `Transport` trait | `crates/choir` (`cantor-choir`) |
+| Rehearsal notes, setlist origin, signature entry in the bundle | `crates/library` (`store.rs`, `bundle.rs`) |
+| HTTP transport (ureq), commands, edition | `app/src-tauri/src/choir.rs` |
+| ConductorBird panels, member join, gating | `app/ui/src/lib/Choir*.svelte` |
+| Worker | `server/clearinghouse` (TypeScript, Wrangler, D1, R2, Vitest) |
+
+## Editions
+
+One code base. `CHOIRBIRD_EDITION=conductor` at build time (Rust
+`cfg(feature = "conductor")`, UI `edition()` from the backend) gives
+ConductorBird: product name and bundle id `se.nikielhard.conductorbird`
+from `tauri.conductor.conf.json`, the conductor panels and editors. The
+default build is ChoirBird.

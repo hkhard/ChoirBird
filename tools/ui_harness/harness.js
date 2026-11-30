@@ -528,7 +528,7 @@ const H = Number(process.env.H || 1133)
       await page.waitForTimeout(300)
       const r = await page.evaluate(() => {
         const box = (s) => document.querySelector(s)?.getBoundingClientRect()
-        return { lay: box('header .layoutsel'), skin: box('header .segmented[role=radiogroup]'), about: box('header button.aboutpill'), w: window.innerWidth }
+        return { lay: box('header .layoutsel'), skin: box('header .segmented[role=radiogroup]'), about: box('header button.aboutpill.aboutbtn'), w: window.innerWidth }
       })
       if (!r.lay || !r.skin || !r.about) throw new Error(`${label}: pills not in the header ${JSON.stringify(r)}`)
       const pills = [r.lay, r.skin, r.about]
@@ -561,7 +561,7 @@ const H = Number(process.env.H || 1133)
       await page.setViewportSize({ width: 390, height: 844 })
       await check('iPhone')
       await shot('37-header-pills-iphone')
-      await page.locator('header button.aboutpill').click()
+      await page.locator('header button.aboutpill.aboutbtn').click()
       await page.waitForSelector('.about')
       await page.locator('.about button', { hasText: 'Close' }).first().click()
       // iPhone in landscape: one row beside a small title, header low.
@@ -1276,7 +1276,16 @@ const H = Number(process.env.H || 1133)
     await page.click('[role=tab] >> text=All scores')
   })
 
+  // COND-02: instructions are written in ConductorBird; these steps run as it.
+  const setEdition = async (e) => {
+    await page.evaluate((v) => sessionStorage.setItem('__edition', v), e)
+    await page.reload()
+    await page.waitForSelector('.splash', { state: 'detached' })
+    await page.waitForFunction((v) => document.querySelector('header h1')?.textContent === (v === 'conductor' ? 'ConductorBird' : 'ChoirBird'), e)
+  }
   await step('set_03 instructions per score: write, bar reference jumps, member gets their part', async () => {
+    await setEdition('conductor')
+    await page.click('[role=tab] >> text=All scores')
     await page.locator('ul.scores > li', { hasText: 'Lacrymosa' }).locator('button.open').click()
     await page.waitForSelector('.pdfhost canvas')
     if (await page.locator('.inspanel').count()) throw new Error('panel open with no instructions')
@@ -1399,8 +1408,11 @@ const H = Number(process.env.H || 1133)
   })
 
   await step('set_04 a received set opens with its instructions and offers practise my part', async () => {
+    await setEdition('choir')
     await page.evaluate(() => {
-      window.__store.setlists.push({ id: 'rx', name: 'Mottagen', instructions: 'Welcome! Learn **m. 5** first.', items: [{ kind: 'score', score: '1:Lacrymosa', start_page: null, note: '' }] })
+      // COND-02: in ChoirBird only a verified conductor's set shows them.
+      const origin = { choir_id: 'ch1', choir_name: 'Kammarkören', conductor_name: 'Hans', set_id: 'rx', version: 1 }
+      window.__store.setlists.push({ id: 'rx', name: 'Mottagen', origin, instructions: 'Welcome! Learn **m. 5** first.', items: [{ kind: 'score', score: '1:Lacrymosa', start_page: null, note: '' }] })
       window.__store.receivedSet = 'rx'
       window.__store.practice = { '1:Lacrymosa': ['Tenor 1', 'Bas 1'] }
       document.dispatchEvent(new Event('visibilitychange'))
@@ -1414,6 +1426,113 @@ const H = Number(process.env.H || 1133)
     await page.waitForSelector('.inspanel button:has-text("Practise my part (Tenor 1)")')
     if ((await page.locator('.inspanel .tracks button').count()) !== 2) throw new Error('practice tracks')
     await page.click('.top button[aria-label="Library"]')
+    await page.click('[role=tab] >> text=All scores')
+  })
+
+  await step('cond_02 ChoirBird hides instructions on a set no conductor signed and has no editor', async () => {
+    await page.evaluate(() => {
+      window.__store.setlists.push({ id: 'plain', name: 'Från en vän', instructions: 'Secret **plan**', rehearsal: [{ id: 'n1', date: '2026-11-30', title: 'Hidden note', text: '' }], items: [{ kind: 'score', score: '1:Christmas', start_page: null, note: '' }] })
+      window.__store.instructions = { ...(window.__store.instructions ?? {}), '1:Christmas': { text: 'Hidden piece text', parts: [] } }
+    })
+    await page.reload()
+    await page.waitForSelector('.splash', { state: 'detached' })
+    await page.click('[role=tab] >> text=Från en vän')
+    await page.waitForSelector('h2.setname >> text=Från en vän')
+    if (await page.locator('.setins, .rehearsal').count()) throw new Error('unsigned set shows conductor content')
+    if ((await page.locator('main').innerText()).includes('Hidden note')) throw new Error('note shown')
+    // The signed set shows them, read-only.
+    await page.click('[role=tab] >> text=Mottagen')
+    await page.waitForSelector('.setins strong >> text=m. 5')
+    await page.waitForSelector('.origin >> text=From Hans, Kammarkören')
+    if (await page.locator('.setins button:has-text("Edit"), .rehearsal button').count()) throw new Error('ChoirBird offers an editor')
+    // The reader: no instructions for the unsigned piece, no Edit button anywhere.
+    await page.click('[role=tab] >> text=Från en vän')
+    await page.click('text=Play setlist')
+    await page.waitForSelector('.top button[aria-label="Instructions"]')
+    await page.click('.top button[aria-label="Instructions"]')
+    await page.waitForSelector('.inspanel')
+    const txt = await page.locator('.inspanel').innerText()
+    if (txt.includes('Hidden piece text') || txt.includes('Secret')) throw new Error('reader shows unsigned instructions')
+    if (await page.locator('.inspanel button:has-text("Edit")').count()) throw new Error('reader offers an editor')
+    await page.click('.top button[aria-label="Library"]')
+    await page.evaluate(() => {
+      window.__store.setlists = window.__store.setlists.filter((s) => s.id !== 'plain')
+    })
+  })
+
+  await step('cond_05 a member joins with the emailed link and password and gets the conductor set', async () => {
+    await page.click('header button[aria-label="My choir"]')
+    await page.waitForSelector('.choir[role=dialog]')
+    if (await page.locator('.choir button:has-text("Join")').isEnabled()) throw new Error('Join enabled with nothing typed')
+    await page.fill('.choir textarea', 'https://ch.example/j/i1#tok')
+    await page.fill('.choir input[autocomplete="one-time-code"]', 'wrong')
+    await page.click('.choir button:has-text("Join")')
+    await page.waitForSelector('.choir [role=status] >> text=wrong password')
+    await page.evaluate(() => {
+      window.__store.choirIncoming = [{ id: 'cs1', name: 'Julkonsert', origin: { choir_id: 'ch1', choir_name: 'Kammarkören', conductor_name: 'Hans', set_id: 'cs1', version: 2 }, instructions: 'Svart klädsel', rehearsal: [{ id: 'r1', date: '2026-11-30', title: 'Uppsjungning', text: 'Tenorer: t. 12 mjukare', parts: ['Tenor 1'] }, { id: 'r2', date: '2026-12-07', title: 'Genrep', text: '' }], items: [{ kind: 'score', score: '1:Lacrymosa', start_page: null, note: '' }] }]
+    })
+    await page.fill('.choir input[autocomplete="one-time-code"]', 'viola-lark-motet-42')
+    await page.click('.choir button:has-text("Join")')
+    await page.waitForSelector('.choir [role=status] >> text=Fetched: Julkonsert')
+    await page.waitForSelector('.choir .member >> text=Kammarkören')
+    await shot('80-choir-joined')
+    await page.click('.choir button.close')
+    await page.waitForSelector('h2.setname >> text=Julkonsert')
+    const notes = await page.locator('.rehearsal .notes li strong').allInnerTexts()
+    if (JSON.stringify(notes) !== '["Genrep","Uppsjungning"]') throw new Error('notes newest first: ' + JSON.stringify(notes))
+    await page.waitForSelector('.rehearsal .barref, .rehearsal >> text=t. 12')
+    await shot('81-rehearsal-notes-member')
+  })
+
+  await step('cond_01 ConductorBird writes rehearsal notes, invites a member and publishes the set', async () => {
+    await setEdition('conductor')
+    await page.click('header button[aria-label="My choir"]')
+    await page.waitForSelector('.choir >> text=Connect ConductorBird')
+    await page.fill('.choir input[autocomplete="url"]', 'https://ch.example')
+    await page.fill('.choir input[type=password]', 'nope')
+    await page.fill('.choir input[autocomplete="name"]', 'Hans')
+    await page.fill('.choir input[autocomplete="email"]', 'hans@example.org')
+    await page.click('.choir button:has-text("Connect")')
+    await page.waitForSelector('.choir [role=status] >> text=wrong registration code')
+    await page.fill('.choir input[type=password]', 'rc')
+    await page.click('.choir button:has-text("Connect")')
+    await page.waitForSelector('.choir >> text=Hans at https://ch.example')
+    await page.fill('.choir input[aria-label="New choir"]', 'Kammarkören')
+    await page.click('.choir button:has-text("New choir")')
+    await page.waitForFunction(() => document.querySelector('.choir select[aria-label="Choir"]')?.selectedOptions[0]?.textContent === 'Kammarkören')
+    // COND-05: the rehearsal code, big on screen.
+    await page.click('.choir button:has-text("Show the code")')
+    await page.waitForSelector('.choir .bigcode')
+    if (!(await page.locator('.choir .bigcode').innerText()).replace(/\s/g, '').includes('482913')) throw new Error('code')
+    await shot('82-rehearsal-code')
+    // Invite with a suggested password; the email opens with the link only.
+    await page.locator('.choir label:has-text("Name") input').first().fill('Anna')
+    await page.locator('.choir label:has-text("Part") input').fill('Alt 1')
+    await page.locator('.choir .grid input[type=email]').fill('anna@example.org')
+    await page.click('.choir button:has-text("Suggest")')
+    await page.click('.choir button:has-text("Make invitation")')
+    await page.waitForSelector('.choir .made >> text=viola-lark-motet-42')
+    await page.click('.choir button:has-text("Open the email")')
+    await page.waitForFunction(() => window.__store.mailOpened === 'mailto:anna@example.org')
+    await page.waitForSelector('.choir >> text=Pending invitations')
+    await shot('83-conductor-invite')
+    await page.click('.choir button.close')
+    // COND-01: a rehearsal note on Vårkonsert, then publish.
+    await page.click('[role=tab] >> text=Vårkonsert')
+    await page.click('.rehearsal button:has-text("Note")')
+    await page.fill('.rehearsal input[type=date]', '2026-12-01')
+    await page.locator('.rehearsal label:has-text("Title") input').fill('Genomdrag')
+    await page.fill('.rehearsal textarea', 'Alla: andas före **t. 9**.')
+    await page.locator('.rehearsal label:has-text("For parts") input').fill('Alt 1, Tenor 1')
+    await page.click('.rehearsal button:has-text("Save")')
+    await page.waitForSelector('.rehearsal .notes strong >> text=Genomdrag')
+    const saved = await page.evaluate(() => window.__store.setlists.find((s) => s.name === 'Vårkonsert').rehearsal)
+    if (saved.length !== 1 || saved[0].date !== '2026-12-01' || JSON.stringify(saved[0].parts) !== '["Alt 1","Tenor 1"]') throw new Error('note ' + JSON.stringify(saved))
+    await page.click('.libbar button:has-text("Send to the choir")')
+    await page.waitForSelector('text=Sent to Kammarkören (version 1)')
+    await page.waitForSelector('.origin >> text=From Hans, Kammarkören')
+    await shot('84-conductor-published')
+    await setEdition('choir')
     await page.click('[role=tab] >> text=All scores')
   })
 

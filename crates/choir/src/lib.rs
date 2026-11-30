@@ -1,0 +1,546 @@
+//! ConductorBird and choir membership (COND-01..08).
+//!
+//! - [`sign`]: Ed25519 signatures on set bundles (COND-03).
+//! - [`totp`]: the rehearsal code (COND-05).
+//! - [`client`]: the clearinghouse API over a [`client::Transport`].
+//! - Here: what each side keeps on disk ([`Memberships`] on a member's
+//!   device, [`ConductorState`] in ConductorBird) and the sync steps:
+//!   [`accept`] a bundle, [`pull`] new versions, [`scan_folder`] and
+//!   [`write_to_folder`] for Dropbox / Google Drive folders (COND-07).
+//!
+//! Design: `docs/conductorbird.md`. No platform code: the app supplies
+//! the HTTP transport and the paths.
+
+pub mod client;
+pub mod sign;
+pub mod totp;
+
+use cantor_library::store::SetOrigin;
+use client::{ApiError, Client, Joined, SetInfo, Transport};
+use serde::{Deserialize, Serialize};
+use sign::{verify_bundle, ConductorKey, VerifyError};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+/// `N` random bytes from the operating system.
+pub fn random<const N: usize>() -> Result<[u8; N], String> {
+    let mut b = [0u8; N];
+    getrandom::fill(&mut b).map_err(|e| format!("random: {e}"))?;
+    Ok(b)
+}
+
+const WORDS: &[&str] = &[
+    "alto", "aria", "bass", "bell", "bird", "bow", "cello", "chord", "clef", "coda", "drum",
+    "duet", "echo", "fife", "flute", "forte", "fugue", "gong", "harp", "horn", "hymn", "key",
+    "lark", "lute", "lyre", "march", "motet", "note", "oboe", "opera", "organ", "piano", "pitch",
+    "psalm", "reed", "rest", "rondo", "scale", "score", "solo", "sonata", "song", "staff", "swan",
+    "tempo", "tenor", "tone", "trill", "tuba", "tune", "verse", "viola", "waltz", "wren", "zither",
+    "lento", "largo", "presto", "cantor", "carol", "choir", "dolce", "finch", "robin",
+];
+
+/// A password the conductor can say aloud: three words and two digits
+/// ("viola-lark-motet-42"), about 34 bits. Enough with the 5-try lock.
+pub fn suggest_password() -> Result<String, String> {
+    let r = random::<5>()?;
+    let w = |i: usize| WORDS[r[i] as usize % WORDS.len()];
+    Ok(format!(
+        "{}-{}-{}-{:02}",
+        w(0),
+        w(1),
+        w(2),
+        u16::from_le_bytes([r[3], r[4]]) % 100
+    ))
+}
+
+fn load_json<T: for<'de> Deserialize<'de> + Default>(path: &Path) -> T {
+    std::fs::read(path)
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
+}
+
+fn save_json<T: Serialize>(path: &Path, v: &T) -> Result<(), String> {
+    if let Some(d) = path.parent() {
+        std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
+    }
+    let b = serde_json::to_vec_pretty(v).map_err(|e| e.to_string())?;
+    cantor_library::import::write_atomic(path, &b).map_err(|e| e.to_string())
+}
+
+/// One choir this device has joined.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Membership {
+    pub server: String,
+    pub choir_id: String,
+    pub choir_name: String,
+    pub conductor_name: String,
+    /// The conductor's public key (base64url): sets signed by it are trusted.
+    pub conductor_key: String,
+    pub member_id: String,
+    pub name: String,
+    pub part: String,
+    /// Bearer key for the clearinghouse. Secret.
+    pub device_key: String,
+    /// Highest version imported per set id.
+    pub versions: BTreeMap<String, u64>,
+    /// COND-07: shared folder (Dropbox, Google Drive) to read sets from.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
+}
+
+/// What a member's device keeps (`.choir/memberships.json`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Memberships {
+    pub choirs: Vec<Membership>,
+}
+
+impl Memberships {
+    /// Missing or unreadable files give no memberships.
+    pub fn load(path: &Path) -> Memberships {
+        load_json(path)
+    }
+    pub fn save(&self, path: &Path) -> Result<(), String> {
+        save_json(path, self)
+    }
+    /// Add (or replace, for the same choir) after a successful join.
+    pub fn add(&mut self, server: &str, j: Joined) {
+        let old = self.get(&j.choir_id).cloned().unwrap_or_default();
+        self.choirs.retain(|m| m.choir_id != j.choir_id);
+        self.choirs.push(Membership {
+            server: server.trim_end_matches('/').to_string(),
+            choir_id: j.choir_id,
+            choir_name: j.choir_name,
+            conductor_name: j.conductor_name,
+            conductor_key: j.conductor_key,
+            member_id: j.member_id,
+            name: j.name,
+            part: j.part,
+            device_key: j.device_key,
+            versions: old.versions,
+            folder: old.folder,
+        });
+    }
+    pub fn get(&self, choir: &str) -> Option<&Membership> {
+        self.choirs.iter().find(|m| m.choir_id == choir)
+    }
+    pub fn get_mut(&mut self, choir: &str) -> Option<&mut Membership> {
+        self.choirs.iter_mut().find(|m| m.choir_id == choir)
+    }
+    /// Leave a choir. Its sets stay in the library.
+    pub fn remove(&mut self, choir: &str) -> bool {
+        let n = self.choirs.len();
+        self.choirs.retain(|m| m.choir_id != choir);
+        n != self.choirs.len()
+    }
+    pub fn trusted_keys(&self) -> Vec<&str> {
+        self.choirs
+            .iter()
+            .map(|m| m.conductor_key.as_str())
+            .collect()
+    }
+    /// Remember that `version` of `set` was imported.
+    pub fn record(&mut self, choir: &str, set: &str, version: u64) {
+        if let Some(m) = self.get_mut(choir) {
+            let v = m.versions.entry(set.to_string()).or_default();
+            *v = (*v).max(version);
+        }
+    }
+    fn seen(&self, choir: &str, set: &str) -> u64 {
+        self.get(choir)
+            .and_then(|m| m.versions.get(set).copied())
+            .unwrap_or(0)
+    }
+}
+
+/// COND-02/03: check a bundle's signature against the choirs this device
+/// joined. The key must be the conductor's key of the very choir the
+/// signature names. Returns the origin to store on the imported setlist.
+pub fn accept(bundle: &[u8], ms: &Memberships) -> Result<SetOrigin, VerifyError> {
+    let v = verify_bundle(bundle, &ms.trusted_keys())?;
+    let m = ms
+        .choirs
+        .iter()
+        .find(|m| m.conductor_key == v.key && m.choir_id == v.choir)
+        .ok_or(VerifyError::UnknownKey)?;
+    Ok(SetOrigin {
+        choir_id: m.choir_id.clone(),
+        choir_name: m.choir_name.clone(),
+        conductor_name: m.conductor_name.clone(),
+        set_id: v.set,
+        version: v.version,
+    })
+}
+
+/// COND-06: download the sets of `choir` that are newer than the ones
+/// imported. The caller [`accept`]s, imports and [`Memberships::record`]s
+/// each.
+pub fn pull<T: Transport>(
+    transport: &T,
+    ms: &Memberships,
+    choir: &str,
+) -> Result<Vec<(SetInfo, Vec<u8>)>, ApiError> {
+    let m = ms.get(choir).ok_or_else(|| ApiError {
+        status: 404,
+        code: "not_member".into(),
+        message: "not a member of this choir".into(),
+    })?;
+    let c = Client::new(&m.server, transport);
+    let mut out = Vec::new();
+    for s in c.sets(&m.device_key, choir)? {
+        if s.version > ms.seen(choir, &s.set_id) {
+            let b = c.download(&m.device_key, choir, &s.set_id)?;
+            out.push((s, b));
+        }
+    }
+    Ok(out)
+}
+
+/// COND-07: the trusted bundles in a shared folder that are newer than
+/// the ones imported: `(path, bytes, origin)`. Others are skipped quietly
+/// (unsigned, unknown conductor, old version, unreadable).
+pub fn scan_folder(dir: &Path, ms: &Memberships) -> Vec<(PathBuf, Vec<u8>, SetOrigin)> {
+    let mut paths: Vec<PathBuf> = std::fs::read_dir(dir)
+        .map(|rd| {
+            rd.flatten()
+                .map(|e| e.path())
+                .filter(|p| {
+                    p.extension().and_then(|e| e.to_str())
+                        == Some(cantor_library::bundle::BUNDLE_EXT)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    paths.sort();
+    let mut best: BTreeMap<(String, String), (PathBuf, Vec<u8>, SetOrigin)> = BTreeMap::new();
+    for p in paths {
+        let Ok(b) = std::fs::read(&p) else { continue };
+        let Ok(o) = accept(&b, ms) else { continue };
+        if o.version <= ms.seen(&o.choir_id, &o.set_id) {
+            continue;
+        }
+        let k = (o.choir_id.clone(), o.set_id.clone());
+        if best.get(&k).is_none_or(|(_, _, x)| x.version < o.version) {
+            best.insert(k, (p, b, o));
+        }
+    }
+    best.into_values().collect()
+}
+
+/// COND-07: write a signed bundle into the shared folder as
+/// `<set name>.cantorset` (replacing the previous version). Returns the path.
+pub fn write_to_folder(dir: &Path, set_name: &str, bundle: &[u8]) -> Result<PathBuf, String> {
+    let stem: String = set_name
+        .chars()
+        .map(|c| {
+            if "/\\:*?\"<>|".contains(c) || c.is_control() {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect::<String>()
+        .trim()
+        .trim_matches('.')
+        .to_string();
+    let stem = if stem.is_empty() {
+        "Set".to_string()
+    } else {
+        stem
+    };
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let p = dir.join(format!("{stem}.{}", cantor_library::bundle::BUNDLE_EXT));
+    cantor_library::import::write_atomic(&p, bundle).map_err(|e| e.to_string())?;
+    Ok(p)
+}
+
+/// Where one setlist was published.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PublishedSet {
+    pub choir_id: String,
+    pub set_id: String,
+    pub version: u64,
+}
+
+/// What ConductorBird keeps (`.conductor/conductor.json`). Holds secrets
+/// (API key, signing seed): app data, never synced or bundled.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ConductorState {
+    pub server: String,
+    pub conductor_id: String,
+    pub name: String,
+    pub email: String,
+    /// Bearer key for the clearinghouse.
+    pub api_key: String,
+    /// Ed25519 seed, base64url.
+    pub signing_seed: String,
+    pub choirs: Vec<client::Choir>,
+    /// Per local setlist id.
+    pub published: BTreeMap<String, PublishedSet>,
+    /// COND-07: shared folder per choir id.
+    pub folders: BTreeMap<String, String>,
+}
+
+impl ConductorState {
+    pub fn load(path: &Path) -> ConductorState {
+        load_json(path)
+    }
+    pub fn save(&self, path: &Path) -> Result<(), String> {
+        save_json(path, self)
+    }
+    /// The signing key, made on first use.
+    pub fn key(&mut self) -> Result<ConductorKey, String> {
+        if self.signing_seed.is_empty() {
+            self.signing_seed = ConductorKey::generate()?.seed();
+        }
+        ConductorKey::from_seed(&self.signing_seed)
+    }
+    pub fn registered(&self) -> bool {
+        !self.api_key.is_empty() && !self.server.is_empty()
+    }
+    /// The next version of a local setlist for `choir`: its set id (stable)
+    /// and version (one more than last time). Recorded by
+    /// [`Self::mark_published`] once the upload worked.
+    pub fn next_version(&self, setlist_id: &str, choir: &str) -> PublishedSet {
+        match self.published.get(setlist_id) {
+            Some(p) if p.choir_id == choir => PublishedSet {
+                version: p.version + 1,
+                ..p.clone()
+            },
+            _ => {
+                let id: String = setlist_id
+                    .chars()
+                    .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+                    .take(48)
+                    .collect();
+                PublishedSet {
+                    choir_id: choir.to_string(),
+                    set_id: if id.is_empty() { "set".into() } else { id },
+                    version: 1,
+                }
+            }
+        }
+    }
+    pub fn mark_published(&mut self, setlist_id: &str, p: PublishedSet) {
+        self.published.insert(setlist_id.to_string(), p);
+    }
+    pub fn choir(&self, id: &str) -> Option<&client::Choir> {
+        self.choirs.iter().find(|c| c.choir_id == id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::client::tests::{ok, Fake};
+    use super::*;
+    use cantor_library::bundle::{export_bundle, import_bundle_with, BundleScore};
+    use cantor_library::store::{RehearsalNote, Setlist, Store};
+
+    fn tmp(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!(
+            "cantor-choir-{tag}-{}",
+            cantor_library::store::new_id()
+        ));
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn joined(key: &str) -> Joined {
+        Joined {
+            choir_id: "ch1".into(),
+            choir_name: "Kammarkören".into(),
+            conductor_name: "Hans".into(),
+            conductor_key: key.into(),
+            member_id: "m1".into(),
+            name: "Anna".into(),
+            part: "Alt 1".into(),
+            device_key: "D".into(),
+        }
+    }
+
+    fn set_bundle(note: &str) -> Vec<u8> {
+        let mut sl = Setlist {
+            name: "Vårkonsert".into(),
+            instructions: "Konsert 18.00".into(),
+            ..Default::default()
+        };
+        sl.put_note(RehearsalNote {
+            date: "2026-11-30".into(),
+            title: note.into(),
+            text: "t. 12 mjukare".into(),
+            ..Default::default()
+        });
+        export_bundle(
+            &sl,
+            &[BundleScore {
+                id: "1:A".into(),
+                title: "A".into(),
+                files: vec![("A.pdf".into(), b"%PDF-1.4 a".to_vec())],
+                ..Default::default()
+            }],
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn cond_05_memberships_persist_and_rejoin_keeps_versions() {
+        let dir = tmp("ms");
+        let p = dir.join(".choir/memberships.json");
+        assert_eq!(Memberships::load(&p), Memberships::default());
+        let mut ms = Memberships::default();
+        ms.add("https://h/", joined("K1"));
+        ms.record("ch1", "s1", 3);
+        ms.record("ch1", "s1", 2);
+        ms.record("other", "s1", 9);
+        ms.save(&p).unwrap();
+        let mut back = Memberships::load(&p);
+        assert_eq!(back, ms);
+        assert_eq!(back.get("ch1").unwrap().server, "https://h");
+        assert_eq!(back.get("ch1").unwrap().versions["s1"], 3);
+        back.add("https://h", joined("K2"));
+        assert_eq!(back.choirs.len(), 1);
+        assert_eq!(back.get("ch1").unwrap().versions["s1"], 3);
+        assert_eq!(back.trusted_keys(), vec!["K2"]);
+        assert!(back.remove("ch1"));
+        assert!(!back.remove("ch1"));
+        std::fs::write(&p, b"garbage").unwrap();
+        assert_eq!(Memberships::load(&p), Memberships::default());
+    }
+
+    #[test]
+    fn cond_02_signed_set_imports_with_notes_and_origin_unsigned_without() {
+        let k = ConductorKey::generate().unwrap();
+        let mut ms = Memberships::default();
+        ms.add("https://h", joined(&k.public()));
+        let plain = set_bundle("Uppsjungning");
+        let signed = k.sign_bundle(&plain, "ch1", "s1", 1).unwrap();
+        let o = accept(&signed, &ms).unwrap();
+        assert_eq!(o.choir_name, "Kammarkören");
+        assert_eq!((o.set_id.as_str(), o.version), ("s1", 1));
+        let dir = tmp("lib");
+        let mut store = Store::open(&dir);
+        let got = import_bundle_with(&dir, &mut store, &dir.join("ann"), &signed, Some(o)).unwrap();
+        let sl = store.setlist(&got.setlist_id).unwrap();
+        assert!(sl.origin.is_some());
+        assert_eq!(sl.rehearsal[0].title, "Uppsjungning");
+        // Unsigned: not accepted.
+        assert_eq!(accept(&plain, &ms), Err(VerifyError::Unsigned));
+        // Signed by the right key but for another choir: refused.
+        let other_choir = k.sign_bundle(&plain, "ch2", "s1", 1).unwrap();
+        assert_eq!(accept(&other_choir, &ms), Err(VerifyError::UnknownKey));
+    }
+
+    #[test]
+    fn cond_06_pull_downloads_only_newer_versions() {
+        let mut ms = Memberships::default();
+        ms.add("https://h", joined("K"));
+        ms.record("ch1", "s1", 2);
+        let f = Fake::new(vec![
+            ok(
+                r#"[{"set_id":"s1","name":"A","version":2},{"set_id":"s2","name":"B","version":1}]"#,
+            ),
+            Ok(client::Response {
+                status: 200,
+                body: vec![9],
+            }),
+        ]);
+        let got = pull(&f, &ms, "ch1").unwrap();
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].0.set_id, "s2");
+        assert_eq!(got[0].1, vec![9]);
+        let sent = f.sent.borrow();
+        assert_eq!(sent[1].url, "https://h/v1/choirs/ch1/sets/s2");
+        assert_eq!(sent[1].bearer.as_deref(), Some("D"));
+        assert_eq!(pull(&f, &ms, "nope").unwrap_err().code, "not_member");
+    }
+
+    #[test]
+    fn cond_07_folder_gives_the_newest_trusted_version_once() {
+        let k = ConductorKey::generate().unwrap();
+        let stranger = ConductorKey::generate().unwrap();
+        let mut ms = Memberships::default();
+        ms.add("https://h", joined(&k.public()));
+        let dir = tmp("folder");
+        let b = set_bundle("x");
+        write_to_folder(
+            &dir,
+            "Vår: konsert",
+            &k.sign_bundle(&b, "ch1", "s1", 1).unwrap(),
+        )
+        .unwrap();
+        let p2 = write_to_folder(
+            &dir,
+            "Vår konsert v2",
+            &k.sign_bundle(&b, "ch1", "s1", 2).unwrap(),
+        )
+        .unwrap();
+        write_to_folder(&dir, "Unsigned", &b).unwrap();
+        write_to_folder(
+            &dir,
+            "Stranger",
+            &stranger.sign_bundle(&b, "ch1", "s9", 1).unwrap(),
+        )
+        .unwrap();
+        std::fs::write(dir.join("junk.cantorset"), b"not a zip").unwrap();
+        std::fs::write(dir.join("notes.txt"), b"hi").unwrap();
+        assert!(dir.join("Vår_ konsert.cantorset").exists());
+        let found = scan_folder(&dir, &ms);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].0, p2);
+        assert_eq!(found[0].2.version, 2);
+        ms.record("ch1", "s1", 2);
+        assert!(scan_folder(&dir, &ms).is_empty());
+        assert!(scan_folder(&dir.join("missing"), &ms).is_empty());
+        assert!(write_to_folder(&dir, "..", &b)
+            .unwrap()
+            .ends_with("Set.cantorset"));
+    }
+
+    #[test]
+    fn cond_06_conductor_state_versions_and_key() {
+        let dir = tmp("cond");
+        let p = dir.join(".conductor/conductor.json");
+        let mut st = ConductorState::load(&p);
+        assert!(!st.registered());
+        let k = st.key().unwrap();
+        assert_eq!(
+            st.key().unwrap().public(),
+            k.public(),
+            "the key is made once"
+        );
+        let a = st.next_version("18ab-3f-1", "ch1");
+        assert_eq!((a.set_id.as_str(), a.version), ("18ab-3f-1", 1));
+        st.mark_published("18ab-3f-1", a);
+        assert_eq!(st.next_version("18ab-3f-1", "ch1").version, 2);
+        // Publishing the same setlist to another choir starts over.
+        assert_eq!(st.next_version("18ab-3f-1", "ch2").version, 1);
+        assert_eq!(st.next_version("../..", "ch1").set_id, "set");
+        st.server = "https://h".into();
+        st.api_key = "K".into();
+        st.choirs.push(client::Choir {
+            choir_id: "ch1".into(),
+            name: "Kör".into(),
+            rehearsal_secret: Some("ABC".into()),
+        });
+        st.save(&p).unwrap();
+        let back = ConductorState::load(&p);
+        assert!(back.registered());
+        assert_eq!(back.choir("ch1").unwrap().name, "Kör");
+        assert_eq!(back, st);
+    }
+
+    #[test]
+    fn cond_05_suggested_passwords_are_three_words_and_digits() {
+        let a = suggest_password().unwrap();
+        let parts: Vec<&str> = a.split('-').collect();
+        assert_eq!(parts.len(), 4, "{a}");
+        assert!(parts[..3].iter().all(|w| WORDS.contains(w)));
+        assert_eq!(parts[3].len(), 2);
+        let many: std::collections::BTreeSet<String> =
+            (0..8).map(|_| suggest_password().unwrap()).collect();
+        assert!(many.len() > 1, "passwords vary");
+    }
+}

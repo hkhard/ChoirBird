@@ -1,0 +1,448 @@
+<script lang="ts">
+  // COND-04..08: the choir dialog. ChoirBird: join a choir from the emailed
+  // link plus the password or rehearsal code, see joined choirs, fetch new
+  // sets, leave. ConductorBird: register, create choirs, show the rehearsal
+  // code, invite members (email with the link), manage members, set the
+  // shared Dropbox / Google Drive folder.
+  import { api, type ConductorInfo, type Membership, type Roster } from './api'
+  import { isConductor, appName } from './edition.svelte'
+  import { t, i18n } from './i18n.svelte'
+  import { confirmBox } from './prompts.svelte'
+  import { invoke } from '@tauri-apps/api/core'
+
+  let { onclose, onsynced }: { onclose: () => void; onsynced?: (setlists: string[]) => void } = $props()
+
+  let msg = $state('')
+  let busy = $state(false)
+
+  async function run(f: () => Promise<void>) {
+    busy = true
+    msg = ''
+    try {
+      await f()
+    } catch (e) {
+      msg = t('choir.failed', { e: String(e) })
+    }
+    busy = false
+  }
+
+  // ------------------------------------------------------------- member
+  let memberships: Membership[] = $state([])
+  let link = $state('')
+  let secret = $state('')
+  const refresh = () => api.choirMemberships().then((m) => (memberships = m))
+  refresh().catch(() => {})
+
+  function deviceName() {
+    const ua = navigator.userAgent
+    return /iPad/.test(ua) ? 'iPad' : /iPhone/.test(ua) ? 'iPhone' : /Android/.test(ua) ? 'Android' : /Mac/.test(ua) ? 'Mac' : 'ChoirBird'
+  }
+
+  const join = () =>
+    run(async () => {
+      const m = await api.choirJoin(link.trim(), secret.trim(), deviceName())
+      link = ''
+      secret = ''
+      await refresh()
+      msg = t('choir.joined', { choir: m.choir_name, part: m.part })
+      await sync()
+    })
+
+  async function sync() {
+    const r = await api.choirSync()
+    const parts = []
+    if (r.imported.length) parts.push(t('choir.synced', { sets: r.imported.join(', ') }))
+    else parts.push(t('choir.nothingNew'))
+    if (r.errors.length) parts.push(r.errors.join('; '))
+    msg = parts.join(' ')
+    if (r.setlists.length) onsynced?.(r.setlists)
+    await refresh()
+  }
+
+  const leave = (m: Membership) =>
+    run(async () => {
+      if (!(await confirmBox(t('choir.leaveAsk', { choir: m.choir_name })))) return
+      await api.choirLeave(m.choir_id)
+      await refresh()
+    })
+
+  const setMemberFolder = (m: Membership) =>
+    run(async () => {
+      await api.choirSetFolder(m.choir_id, m.folder ? null : folderInput[m.choir_id] || null)
+      await refresh()
+    })
+  let folderInput: Record<string, string> = $state({})
+
+  // ----------------------------------------------------------- conductor
+  let info: ConductorInfo | null = $state(null)
+  let reg = $state({ server: 'https://', code: '', name: '', email: '' })
+  let newChoir = $state('')
+  let current = $state('')
+  let roster: Roster | null = $state(null)
+  let code: { code: string; seconds_left: number } | null = $state(null)
+  let showCode = $state(false)
+  let inv = $state({ name: '', part: '', email: '', method: 'password' as 'password' | 'code', password: '' })
+  let made: { link: string; mailto: string; password: string | null; name: string } | null = $state(null)
+  let folder = $state('')
+
+  async function loadInfo() {
+    info = await api.conductorInfo()
+    if (!current && info.choirs.length) current = info.choirs[0].choir_id
+    folder = info.choirs.find((c) => c.choir_id === current)?.folder ?? ''
+  }
+  if (isConductor()) loadInfo().catch((e) => (msg = String(e)))
+
+  $effect(() => {
+    if (!isConductor() || !current || !info?.registered) return
+    roster = null
+    folder = info.choirs.find((c) => c.choir_id === current)?.folder ?? ''
+    api
+      .conductorRoster(current)
+      .then((r) => (roster = r))
+      .catch((e) => (msg = t('choir.failed', { e: String(e) })))
+  })
+
+  // The rehearsal code ticks while shown.
+  $effect(() => {
+    if (!showCode || !current) return
+    let stop = false
+    const tick = async () => {
+      if (stop) return
+      try {
+        code = await api.conductorRehearsalCode(current)
+      } catch (e) {
+        msg = String(e)
+      }
+      setTimeout(tick, 1000)
+    }
+    tick()
+    return () => (stop = true)
+  })
+
+  const register = () =>
+    run(async () => {
+      info = await api.conductorRegister(reg.server.trim(), reg.code.trim(), reg.name.trim(), reg.email.trim())
+      msg = t('cond.registered')
+    })
+
+  const createChoir = () =>
+    run(async () => {
+      if (!newChoir.trim()) return
+      const c = await api.conductorCreateChoir(newChoir.trim())
+      newChoir = ''
+      await loadInfo()
+      current = c.choir_id
+    })
+
+  const suggest = () =>
+    run(async () => {
+      inv.password = await api.conductorSuggestPassword()
+    })
+
+  const invite = () =>
+    run(async () => {
+      if (!inv.name.trim() || !inv.email.trim()) {
+        msg = t('cond.needNameEmail')
+        return
+      }
+      if (inv.method === 'password' && !inv.password.trim()) inv.password = await api.conductorSuggestPassword()
+      const r = await api.conductorInvite(
+        current,
+        inv.name.trim(),
+        inv.part.trim(),
+        inv.email.trim(),
+        inv.method,
+        inv.method === 'password' ? inv.password.trim() : null,
+        i18n.lang === 'sv',
+      )
+      made = { link: r.link, mailto: r.mailto, password: inv.method === 'password' ? inv.password.trim() : null, name: inv.name.trim() }
+      inv = { name: '', part: '', email: '', method: inv.method, password: '' }
+      roster = await api.conductorRoster(current)
+    })
+
+  const openMail = () =>
+    run(async () => {
+      if (made) await invoke('conductor_open_mail', { url: made.mailto })
+    })
+
+  async function copy(text: string) {
+    try {
+      await navigator.clipboard.writeText(text)
+      msg = t('cond.copied')
+    } catch {
+      msg = text
+    }
+  }
+
+  const revoke = (id: string, name: string) =>
+    run(async () => {
+      if (!(await confirmBox(t('cond.revokeAsk', { name })))) return
+      await api.conductorRevoke(current, id)
+      roster = await api.conductorRoster(current)
+    })
+
+  const dropInvite = (id: string) =>
+    run(async () => {
+      await api.conductorDeleteInvite(current, id)
+      roster = await api.conductorRoster(current)
+    })
+
+  const saveFolder = () =>
+    run(async () => {
+      await api.conductorSetFolder(current, folder.trim() || null)
+      await loadInfo()
+      msg = folder.trim() ? t('cond.folderSet') : t('cond.folderOff')
+    })
+</script>
+
+<div class="sheetbg" role="presentation" onclick={onclose}></div>
+<div class="choir glass" role="dialog" aria-label={t('choir.title')}>
+  <h3>{isConductor() ? t('cond.title') : t('choir.title')}</h3>
+
+  {#if isConductor()}
+    {#if info && !info.registered}
+      <p>{t('cond.registerIntro')}</p>
+      <label>{t('cond.server')} <input bind:value={reg.server} autocomplete="url" /></label>
+      <label>{t('cond.code')} <input bind:value={reg.code} type="password" autocomplete="off" /></label>
+      <label>{t('cond.name')} <input bind:value={reg.name} autocomplete="name" /></label>
+      <label>{t('cond.email')} <input bind:value={reg.email} type="email" autocomplete="email" /></label>
+      <div class="row"><button class="primary" disabled={busy} onclick={register}>{t('cond.register')}</button></div>
+    {:else if info}
+      <p class="hint">{t('cond.signedIn', { name: info.name, server: info.server })}</p>
+      <div class="row">
+        <label
+          >{t('cond.choir')}
+          <select bind:value={current} aria-label={t('cond.choir')}>
+            {#each info.choirs as c (c.choir_id)}<option value={c.choir_id}>{c.name}</option>{/each}
+          </select>
+        </label>
+        <input bind:value={newChoir} placeholder={t('cond.newChoirPh')} aria-label={t('cond.newChoir')} />
+        <button disabled={busy || !newChoir.trim()} onclick={createChoir}>{t('cond.newChoir')}</button>
+      </div>
+
+      {#if current}
+        <h4>{t('cond.codeTitle')}</h4>
+        <p class="hint">{t('cond.codeHint')}</p>
+        <div class="row">
+          <button aria-pressed={showCode} onclick={() => (showCode = !showCode)}>{showCode ? t('cond.hideCode') : t('cond.showCode')}</button>
+        </div>
+        {#if showCode && code}
+          <p class="bigcode" aria-live="polite" aria-label={t('cond.codeNow', { code: code.code.split('').join(' ') })}>
+            {code.code.slice(0, 3)}&nbsp;{code.code.slice(3)}
+          </p>
+          <p class="hint">{t('cond.codeLeft', { n: code.seconds_left })}</p>
+        {/if}
+
+        <h4>{t('cond.invite')}</h4>
+        <div class="grid">
+          <label>{t('cond.memberName')} <input bind:value={inv.name} /></label>
+          <label>{t('cond.part')} <input bind:value={inv.part} placeholder="Alt 1" /></label>
+          <label>{t('cond.email')} <input bind:value={inv.email} type="email" /></label>
+          <fieldset>
+            <legend>{t('cond.factor')}</legend>
+            <label><input type="radio" bind:group={inv.method} value="password" /> {t('cond.byPassword')}</label>
+            <label><input type="radio" bind:group={inv.method} value="code" /> {t('cond.byCode')}</label>
+          </fieldset>
+          {#if inv.method === 'password'}
+            <label
+              >{t('cond.password')} <input bind:value={inv.password} autocomplete="off" />
+              <button onclick={suggest} disabled={busy}>{t('cond.suggest')}</button></label
+            >
+          {/if}
+        </div>
+        <div class="row"><button class="primary" disabled={busy} onclick={invite}>{t('cond.makeInvite')}</button></div>
+        {#if made}
+          <div class="made glass" role="status">
+            <p>{t('cond.inviteMade', { name: made.name })}</p>
+            {#if made.password}<p>{t('cond.tellPassword')} <b class="pw">{made.password}</b></p>{/if}
+            <div class="row">
+              <button onclick={openMail}>{t('cond.openMail')}</button>
+              <button onclick={() => copy(made!.link)}>{t('cond.copyLink')}</button>
+            </div>
+          </div>
+        {/if}
+
+        <h4>{t('cond.members')}</h4>
+        {#if roster}
+          {#if roster.members.length}
+            <ul class="people">
+              {#each roster.members as m (m.member_id)}
+                <li>
+                  <span><b>{m.name}</b> · {m.part || '–'} · {m.device_name}{m.revoked ? ` · ${t('cond.revoked')}` : ''}</span>
+                  {#if !m.revoked}<button onclick={() => revoke(m.member_id, m.name)} aria-label={t('cond.revokeOne', { name: m.name })}
+                      >{t('cond.revoke')}</button
+                    >{/if}
+                </li>
+              {/each}
+            </ul>
+          {:else}<p class="hint">{t('cond.noMembers')}</p>{/if}
+          {#if roster.invites.some((i) => !i.used)}
+            <h4>{t('cond.pending')}</h4>
+            <ul class="people">
+              {#each roster.invites.filter((i) => !i.used) as i (i.invite_id)}
+                <li>
+                  <span>{i.name} · {i.email} · {i.method === 'code' ? t('cond.byCode') : t('cond.byPassword')}{i.locked ? ` · ${t('cond.locked')}` : ''}</span>
+                  <button onclick={() => dropInvite(i.invite_id)} aria-label={t('cond.dropInvite', { name: i.name })}>{t('common.delete')}</button>
+                </li>
+              {/each}
+            </ul>
+          {/if}
+        {/if}
+
+        <h4>{t('cond.folder')}</h4>
+        <p class="hint">{t('cond.folderHint')}</p>
+        <div class="row">
+          <input bind:value={folder} placeholder="~/Dropbox/Kören" aria-label={t('cond.folder')} class="wide" />
+          <button onclick={saveFolder} disabled={busy}>{t('common.save')}</button>
+        </div>
+      {/if}
+    {/if}
+  {:else}
+    <p class="hint">{t('choir.intro', { app: appName() })}</p>
+    {#each memberships as m (m.choir_id)}
+      <div class="member glass">
+        <p><b>{m.choir_name}</b> · {t('choir.conductor', { name: m.conductor_name })}</p>
+        <p class="hint">{t('choir.you', { name: m.name, part: m.part || '–' })}</p>
+        {#if m.folder}<p class="hint">{t('choir.folder', { folder: m.folder })}</p>{/if}
+        <div class="row">
+          <input bind:value={folderInput[m.choir_id]} placeholder={t('choir.folderPh')} aria-label={t('choir.folderLabel')} />
+          <button onclick={() => setMemberFolder(m)} disabled={busy}>{m.folder ? t('choir.folderOff') : t('choir.folderOn')}</button>
+          <button onclick={() => leave(m)} disabled={busy}>{t('choir.leave')}</button>
+        </div>
+      </div>
+    {/each}
+    {#if memberships.length}
+      <div class="row"><button class="primary" disabled={busy} onclick={() => run(sync)}>{t('choir.syncNow')}</button></div>
+    {/if}
+    <h4>{t('choir.join')}</h4>
+    <label class="col"
+      >{t('choir.link')}
+      <textarea bind:value={link} rows="2" placeholder="https://…/j/…#…"></textarea>
+    </label>
+    <label>{t('choir.secret')} <input bind:value={secret} autocomplete="one-time-code" /></label>
+    <p class="hint">{t('choir.secretHint')}</p>
+    <div class="row"><button class="primary" disabled={busy || !link.trim() || !secret.trim()} onclick={join}>{t('choir.joinBtn')}</button></div>
+  {/if}
+
+  {#if msg}<p role="status" class="msg">{msg}</p>{/if}
+  <button class="close" onclick={onclose}>{t('common.close')}</button>
+</div>
+
+<style>
+  .sheetbg {
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.25);
+    z-index: 40;
+  }
+  .choir {
+    position: fixed;
+    z-index: 41;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    width: min(40rem, 92vw);
+    max-height: 88vh;
+    overflow: auto;
+    padding: 1.25rem 1.375rem;
+    border-radius: 1.125rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+  }
+  h3,
+  h4 {
+    margin: 0.25rem 0 0;
+  }
+  p {
+    margin: 0;
+  }
+  label {
+    display: flex;
+    gap: 0.5rem;
+    align-items: center;
+    flex-wrap: wrap;
+  }
+  label.col {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  input,
+  select,
+  textarea {
+    font: inherit;
+  }
+  .wide {
+    flex: 1;
+    min-width: 12rem;
+  }
+  .row {
+    display: flex;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+    align-items: center;
+  }
+  .grid {
+    display: flex;
+    flex-direction: column;
+    gap: 0.375rem;
+  }
+  fieldset {
+    border: none;
+    padding: 0;
+    margin: 0;
+    display: flex;
+    gap: 1rem;
+    flex-wrap: wrap;
+  }
+  legend {
+    padding: 0;
+    margin-bottom: 0.25rem;
+  }
+  .hint {
+    font-size: 0.8125rem;
+    color: var(--ink-muted);
+  }
+  .bigcode {
+    font-size: 4rem;
+    font-weight: 700;
+    letter-spacing: 0.1em;
+    font-variant-numeric: tabular-nums;
+    color: var(--accent);
+  }
+  .made,
+  .member {
+    padding: 0.625rem 0.75rem;
+    border-radius: 0.75rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.375rem;
+  }
+  .pw {
+    font-family: ui-monospace, monospace;
+  }
+  .people {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+  }
+  .people li {
+    display: flex;
+    gap: 0.5rem;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .msg {
+    font-size: 0.875rem;
+  }
+  button.primary {
+    background: var(--accent);
+    color: var(--accent-ink);
+  }
+  .close {
+    align-self: flex-end;
+  }
+</style>

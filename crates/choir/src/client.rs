@@ -1,0 +1,729 @@
+//! COND-04..08: the clearinghouse client. Protocol only: the HTTP itself
+//! goes through [`Transport`], which the app implements (ureq) and the
+//! tests fake. API: `docs/conductorbird.md`.
+
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+
+/// One HTTP exchange.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Request {
+    pub method: &'static str,
+    /// Full URL.
+    pub url: String,
+    pub bearer: Option<String>,
+    pub headers: Vec<(String, String)>,
+    pub body: Vec<u8>,
+    pub content_type: Option<&'static str>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Response {
+    pub status: u16,
+    pub body: Vec<u8>,
+}
+
+/// Sends requests. Network errors are `Err(message)`; HTTP errors are a
+/// [`Response`] with that status.
+pub trait Transport {
+    fn send(&self, req: Request) -> Result<Response, String>;
+}
+
+/// A failed call: `status` 0 means the network, else the HTTP status with
+/// the server's error code and message.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ApiError {
+    pub status: u16,
+    pub code: String,
+    pub message: String,
+}
+
+impl std::fmt::Display for ApiError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.status == 0 {
+            write!(f, "no connection: {}", self.message)
+        } else {
+            write!(f, "{} ({})", self.message, self.status)
+        }
+    }
+}
+
+/// Times come as Unix seconds (the worker) or text; keep them as text.
+fn str_or_num<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    Ok(match serde_json::Value::deserialize(d)? {
+        serde_json::Value::String(s) => s,
+        serde_json::Value::Null => String::new(),
+        v => v.to_string(),
+    })
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Registered {
+    pub conductor_id: String,
+    pub key: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Choir {
+    pub choir_id: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rehearsal_secret: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemberInfo {
+    pub member_id: String,
+    pub name: String,
+    pub part: String,
+    #[serde(default)]
+    pub device_name: String,
+    #[serde(default, deserialize_with = "str_or_num")]
+    pub joined: String,
+    #[serde(default)]
+    pub revoked: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InviteInfo {
+    pub invite_id: String,
+    pub name: String,
+    pub part: String,
+    #[serde(default)]
+    pub email: String,
+    pub method: String,
+    #[serde(default, deserialize_with = "str_or_num")]
+    pub expires: String,
+    #[serde(default)]
+    pub used: bool,
+    #[serde(default)]
+    pub locked: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Roster {
+    pub members: Vec<MemberInfo>,
+    pub invites: Vec<InviteInfo>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewInvite {
+    pub name: String,
+    pub part: String,
+    pub email: String,
+    /// `"password"` or `"code"`.
+    pub method: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub password: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Invite {
+    pub invite_id: String,
+    pub token: String,
+    pub link: String,
+    #[serde(default, deserialize_with = "str_or_num")]
+    pub expires: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Joined {
+    pub choir_id: String,
+    pub choir_name: String,
+    pub conductor_name: String,
+    pub conductor_key: String,
+    pub member_id: String,
+    pub name: String,
+    pub part: String,
+    pub device_key: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetInfo {
+    pub set_id: String,
+    pub name: String,
+    pub version: u64,
+    #[serde(default)]
+    pub sha256: String,
+    #[serde(default)]
+    pub size: u64,
+    #[serde(default, deserialize_with = "str_or_num")]
+    pub updated: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Published {
+    pub set_id: String,
+    pub version: u64,
+    pub sha256: String,
+    pub size: u64,
+}
+
+/// The clearinghouse at `server` (no trailing slash).
+pub struct Client<'a, T: Transport> {
+    pub server: String,
+    pub transport: &'a T,
+}
+
+/// Is `id` safe in a URL path (letters, digits, `-`, `_`; 1..=64)?
+pub fn valid_id(id: &str) -> bool {
+    (1..=64).contains(&id.len())
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+fn need_id(id: &str) -> Result<(), ApiError> {
+    if valid_id(id) {
+        Ok(())
+    } else {
+        Err(ApiError {
+            status: 400,
+            code: "bad_id".into(),
+            message: format!("invalid id {id:?}"),
+        })
+    }
+}
+
+/// Percent-encode for a header value (UTF-8 names such as "Vår").
+pub fn uri_encode(s: &str) -> String {
+    s.bytes()
+        .map(|b| {
+            if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
+                (b as char).to_string()
+            } else {
+                format!("%{b:02X}")
+            }
+        })
+        .collect()
+}
+
+impl<'a, T: Transport> Client<'a, T> {
+    pub fn new(server: &str, transport: &'a T) -> Self {
+        Client {
+            server: server.trim().trim_end_matches('/').to_string(),
+            transport,
+        }
+    }
+
+    fn call(
+        &self,
+        method: &'static str,
+        path: &str,
+        bearer: Option<&str>,
+        body: Option<Vec<u8>>,
+        content_type: Option<&'static str>,
+        headers: Vec<(String, String)>,
+    ) -> Result<Vec<u8>, ApiError> {
+        let res = self
+            .transport
+            .send(Request {
+                method,
+                url: format!("{}{path}", self.server),
+                bearer: bearer.map(str::to_string),
+                headers,
+                body: body.unwrap_or_default(),
+                content_type,
+            })
+            .map_err(|m| ApiError {
+                status: 0,
+                code: "network".into(),
+                message: m,
+            })?;
+        if (200..300).contains(&res.status) {
+            return Ok(res.body);
+        }
+        #[derive(Deserialize)]
+        struct E {
+            #[serde(default)]
+            error: String,
+            #[serde(default)]
+            message: String,
+        }
+        let e: Option<E> = serde_json::from_slice(&res.body).ok();
+        Err(ApiError {
+            status: res.status,
+            code: e.as_ref().map(|e| e.error.clone()).unwrap_or_default(),
+            message: e
+                .map(|e| e.message)
+                .filter(|m| !m.is_empty())
+                .unwrap_or_else(|| format!("server answered {}", res.status)),
+        })
+    }
+
+    fn json<R: DeserializeOwned>(
+        &self,
+        method: &'static str,
+        path: &str,
+        bearer: Option<&str>,
+        body: Option<serde_json::Value>,
+    ) -> Result<R, ApiError> {
+        let b = body.map(|v| serde_json::to_vec(&v).expect("json"));
+        let ct = b.as_ref().map(|_| "application/json");
+        let out = self.call(method, path, bearer, b, ct, Vec::new())?;
+        serde_json::from_slice(&out).map_err(|e| ApiError {
+            status: 502,
+            code: "bad_response".into(),
+            message: format!("unexpected answer from the server: {e}"),
+        })
+    }
+
+    /// COND-04: register a conductor.
+    pub fn register(
+        &self,
+        registration_code: &str,
+        name: &str,
+        email: &str,
+        public_key: &str,
+    ) -> Result<Registered, ApiError> {
+        self.json(
+            "POST",
+            "/v1/conductors",
+            None,
+            Some(serde_json::json!({
+                "registration_code": registration_code,
+                "name": name,
+                "email": email,
+                "public_key": public_key,
+            })),
+        )
+    }
+
+    pub fn create_choir(&self, key: &str, name: &str) -> Result<Choir, ApiError> {
+        self.json(
+            "POST",
+            "/v1/choirs",
+            Some(key),
+            Some(serde_json::json!({ "name": name })),
+        )
+    }
+
+    pub fn choirs(&self, key: &str) -> Result<Vec<Choir>, ApiError> {
+        self.json("GET", "/v1/choirs", Some(key), None)
+    }
+
+    pub fn roster(&self, key: &str, choir: &str) -> Result<Roster, ApiError> {
+        need_id(choir)?;
+        self.json(
+            "GET",
+            &format!("/v1/choirs/{choir}/members"),
+            Some(key),
+            None,
+        )
+    }
+
+    pub fn invite(&self, key: &str, choir: &str, inv: &NewInvite) -> Result<Invite, ApiError> {
+        need_id(choir)?;
+        self.json(
+            "POST",
+            &format!("/v1/choirs/{choir}/invites"),
+            Some(key),
+            Some(serde_json::to_value(inv).expect("json")),
+        )
+    }
+
+    pub fn delete_invite(&self, key: &str, choir: &str, invite: &str) -> Result<(), ApiError> {
+        need_id(choir)?;
+        need_id(invite)?;
+        self.json::<serde_json::Value>(
+            "DELETE",
+            &format!("/v1/choirs/{choir}/invites/{invite}"),
+            Some(key),
+            None,
+        )
+        .map(|_| ())
+    }
+
+    /// COND-08: revoke a member's device key.
+    pub fn revoke(&self, key: &str, choir: &str, member: &str) -> Result<(), ApiError> {
+        need_id(choir)?;
+        need_id(member)?;
+        self.json::<serde_json::Value>(
+            "DELETE",
+            &format!("/v1/choirs/{choir}/members/{member}"),
+            Some(key),
+            None,
+        )
+        .map(|_| ())
+    }
+
+    /// COND-05: redeem an invite with its token and the second factor.
+    pub fn join(
+        &self,
+        invite: &str,
+        token: &str,
+        secret: &str,
+        device_name: &str,
+    ) -> Result<Joined, ApiError> {
+        need_id(invite)?;
+        self.json(
+            "POST",
+            "/v1/join",
+            None,
+            Some(serde_json::json!({
+                "invite_id": invite,
+                "token": token,
+                "secret": secret.trim(),
+                "device_name": device_name,
+            })),
+        )
+    }
+
+    /// COND-06: publish a signed bundle as `version` of set `set`.
+    pub fn publish(
+        &self,
+        key: &str,
+        choir: &str,
+        set: &str,
+        name: &str,
+        version: u64,
+        bundle: Vec<u8>,
+    ) -> Result<Published, ApiError> {
+        need_id(choir)?;
+        need_id(set)?;
+        let out = self.call(
+            "PUT",
+            &format!("/v1/choirs/{choir}/sets/{set}"),
+            Some(key),
+            Some(bundle),
+            Some("application/zip"),
+            vec![
+                ("X-Set-Name".into(), uri_encode(name)),
+                ("X-Set-Version".into(), version.to_string()),
+            ],
+        )?;
+        serde_json::from_slice(&out).map_err(|e| ApiError {
+            status: 502,
+            code: "bad_response".into(),
+            message: e.to_string(),
+        })
+    }
+
+    pub fn sets(&self, key: &str, choir: &str) -> Result<Vec<SetInfo>, ApiError> {
+        need_id(choir)?;
+        self.json("GET", &format!("/v1/choirs/{choir}/sets"), Some(key), None)
+    }
+
+    pub fn download(&self, key: &str, choir: &str, set: &str) -> Result<Vec<u8>, ApiError> {
+        need_id(choir)?;
+        need_id(set)?;
+        self.call(
+            "GET",
+            &format!("/v1/choirs/{choir}/sets/{set}"),
+            Some(key),
+            None,
+            None,
+            Vec::new(),
+        )
+    }
+
+    pub fn delete_set(&self, key: &str, choir: &str, set: &str) -> Result<(), ApiError> {
+        need_id(choir)?;
+        need_id(set)?;
+        self.json::<serde_json::Value>(
+            "DELETE",
+            &format!("/v1/choirs/{choir}/sets/{set}"),
+            Some(key),
+            None,
+        )
+        .map(|_| ())
+    }
+}
+
+/// An invite link taken apart: `https://<server>/j/<invite>#<token>` or
+/// `choirbird://join?server=<url>&invite=<id>&token=<token>`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct InviteLink {
+    pub server: String,
+    pub invite: String,
+    pub token: String,
+}
+
+fn query_param(q: &str, key: &str) -> Option<String> {
+    q.split('&').find_map(|kv| {
+        let (k, v) = kv.split_once('=')?;
+        (k == key).then(|| percent_decode(v))
+    })
+}
+
+fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let Some(v) = std::str::from_utf8(&b[i + 1..i + 3])
+                .ok()
+                .and_then(|h| u8::from_str_radix(h, 16).ok())
+            {
+                out.push(v);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(if b[i] == b'+' { b' ' } else { b[i] });
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Parse a pasted or opened invite link. Whitespace (mail programs wrap
+/// lines) is removed.
+pub fn parse_invite_link(s: &str) -> Option<InviteLink> {
+    let s: String = s.chars().filter(|c| !c.is_whitespace()).collect();
+    let s = s.trim_matches(|c| c == '<' || c == '>');
+    let link = if let Some(q) = s.strip_prefix("choirbird://join?") {
+        InviteLink {
+            server: query_param(q, "server")?,
+            invite: query_param(q, "invite")?,
+            token: query_param(q, "token")?,
+        }
+    } else {
+        let (base, token) = s.split_once('#')?;
+        let (server, invite) = base.rsplit_once("/j/")?;
+        InviteLink {
+            server: server.to_string(),
+            invite: invite.trim_end_matches('/').to_string(),
+            token: token.to_string(),
+        }
+    };
+    let server_ok = link.server.starts_with("https://")
+        || link.server.starts_with("http://localhost")
+        || link.server.starts_with("http://127.0.0.1");
+    (server_ok && valid_id(&link.invite) && !link.token.is_empty() && link.token.len() <= 128)
+        .then_some(link)
+}
+
+/// The invite email (subject, body). The password is never in it.
+pub fn invite_email(
+    choir: &str,
+    conductor: &str,
+    member: &str,
+    link: &str,
+    method: &str,
+    swedish: bool,
+) -> (String, String) {
+    if swedish {
+        let how = if method == "code" {
+            "När du öppnar länken frågar ChoirBird efter repetitionskoden. Den visas på min skärm när vi repeterar."
+        } else {
+            "När du öppnar länken frågar ChoirBird efter ett lösenord. Det får du av mig på annat sätt."
+        };
+        (
+            format!("Välkommen till {choir} i ChoirBird"),
+            format!(
+                "Hej {member}!\n\nJag lägger ut noter, repetitionsanteckningar och instruktioner för {choir} i ChoirBird.\n\n1. Installera ChoirBird (App Store eller Google Play).\n2. Öppna länken på din telefon eller surfplatta:\n{link}\n\n{how}\nLänken gäller i 14 dagar och fungerar en gång.\n\nHälsningar\n{conductor}\n"
+            ),
+        )
+    } else {
+        let how = if method == "code" {
+            "When you open the link, ChoirBird asks for the rehearsal code. It is shown on my screen at rehearsal."
+        } else {
+            "When you open the link, ChoirBird asks for a password. I will give it to you separately."
+        };
+        (
+            format!("Welcome to {choir} in ChoirBird"),
+            format!(
+                "Hi {member},\n\nI share scores, rehearsal notes and instructions for {choir} in ChoirBird.\n\n1. Install ChoirBird (App Store or Google Play).\n2. Open this link on your phone or tablet:\n{link}\n\n{how}\nThe link works once, for 14 days.\n\nBest wishes,\n{conductor}\n"
+            ),
+        )
+    }
+}
+
+/// `mailto:` URL for the invite email.
+pub fn mailto(to: &str, subject: &str, body: &str) -> String {
+    format!(
+        "mailto:{}?subject={}&body={}",
+        uri_encode(to).replace("%40", "@"),
+        uri_encode(subject),
+        uri_encode(body)
+    )
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use std::cell::RefCell;
+
+    /// Replays canned answers and records requests.
+    pub struct Fake {
+        pub answers: RefCell<Vec<Result<Response, String>>>,
+        pub sent: RefCell<Vec<Request>>,
+    }
+    impl Fake {
+        pub fn new(answers: Vec<Result<Response, String>>) -> Fake {
+            Fake {
+                answers: RefCell::new(answers.into_iter().rev().collect()),
+                sent: RefCell::new(Vec::new()),
+            }
+        }
+    }
+    impl Transport for Fake {
+        fn send(&self, req: Request) -> Result<Response, String> {
+            self.sent.borrow_mut().push(req);
+            self.answers.borrow_mut().pop().expect("an answer")
+        }
+    }
+    pub fn ok(json: &str) -> Result<Response, String> {
+        Ok(Response {
+            status: 200,
+            body: json.as_bytes().to_vec(),
+        })
+    }
+
+    #[test]
+    fn cond_05_invite_links_parse_from_https_and_the_app_scheme() {
+        let l = parse_invite_link("https://ch.example.workers.dev/j/inv_1#tok-123").unwrap();
+        assert_eq!(
+            l,
+            InviteLink {
+                server: "https://ch.example.workers.dev".into(),
+                invite: "inv_1".into(),
+                token: "tok-123".into()
+            }
+        );
+        // A mail program wrapped it and added angle brackets.
+        let w = parse_invite_link("<https://ch.example.workers.dev/j/\n inv_1#tok-123>").unwrap();
+        assert_eq!(w, l);
+        let s = parse_invite_link(
+            "choirbird://join?server=https%3A%2F%2Fch.example.workers.dev&invite=inv_1&token=tok-123",
+        )
+        .unwrap();
+        assert_eq!(s, l);
+        for bad in [
+            "",
+            "https://x/j/inv_1",
+            "http://evil.example/j/inv_1#t",
+            "https://x/j/../etc#t",
+            "choirbird://join?invite=a&token=b",
+            "ftp://x/j/a#b",
+        ] {
+            assert!(parse_invite_link(bad).is_none(), "{bad}");
+        }
+        assert!(parse_invite_link("http://localhost:8787/j/a#b").is_some());
+    }
+
+    #[test]
+    fn cond_04_client_sends_the_contract_and_maps_errors() {
+        let f = Fake::new(vec![
+            ok(r#"{"conductor_id":"c1","key":"K"}"#),
+            ok(r#"{"choir_id":"ch1","name":"Kör","rehearsal_secret":"ABC"}"#),
+            Ok(Response {
+                status: 403,
+                body: br#"{"error":"forbidden","message":"not your choir"}"#.to_vec(),
+            }),
+            Ok(Response {
+                status: 500,
+                body: b"oops".to_vec(),
+            }),
+            Err("offline".into()),
+            ok("not json"),
+        ]);
+        let c = Client::new("https://h.example/", &f);
+        assert_eq!(c.register("RC", "Hans", "h@x", "PK").unwrap().key, "K");
+        assert_eq!(c.create_choir("K", "Kör").unwrap().choir_id, "ch1");
+        let e = c.roster("K", "other").unwrap_err();
+        assert_eq!((e.status, e.code.as_str()), (403, "forbidden"));
+        assert_eq!(e.to_string(), "not your choir (403)");
+        assert_eq!(c.choirs("K").unwrap_err().message, "server answered 500");
+        let e = c.choirs("K").unwrap_err();
+        assert_eq!(e.status, 0);
+        assert!(e.to_string().contains("no connection"));
+        assert_eq!(c.choirs("K").unwrap_err().code, "bad_response");
+        let sent = f.sent.borrow();
+        assert_eq!(sent[0].url, "https://h.example/v1/conductors");
+        assert_eq!(sent[0].bearer, None);
+        let body: serde_json::Value = serde_json::from_slice(&sent[0].body).unwrap();
+        assert_eq!(body["public_key"], "PK");
+        assert_eq!(sent[1].bearer.as_deref(), Some("K"));
+        assert_eq!(sent[2].url, "https://h.example/v1/choirs/other/members");
+        // Bad ids never leave the client.
+        assert_eq!(c.roster("K", "../x").unwrap_err().code, "bad_id");
+    }
+
+    #[test]
+    fn cond_06_publish_sends_bytes_name_and_version() {
+        let f = Fake::new(vec![
+            ok(r#"{"set_id":"s1","version":2,"sha256":"ab","size":3}"#),
+            ok(r#"[{"set_id":"s1","name":"Vår","version":2}]"#),
+            Ok(Response {
+                status: 200,
+                body: vec![1, 2, 3],
+            }),
+            ok(r#"{"ok":true}"#),
+        ]);
+        let c = Client::new("https://h.example", &f);
+        let p = c
+            .publish("K", "ch1", "s1", "Vår konsert", 2, vec![1, 2, 3])
+            .unwrap();
+        assert_eq!(p.version, 2);
+        assert_eq!(c.sets("D", "ch1").unwrap()[0].name, "Vår");
+        assert_eq!(c.download("D", "ch1", "s1").unwrap(), vec![1, 2, 3]);
+        c.delete_set("K", "ch1", "s1").unwrap();
+        let sent = f.sent.borrow();
+        assert_eq!(sent[0].method, "PUT");
+        assert_eq!(sent[0].body, vec![1, 2, 3]);
+        assert_eq!(sent[0].content_type, Some("application/zip"));
+        assert!(sent[0]
+            .headers
+            .contains(&("X-Set-Name".into(), "V%C3%A5r%20konsert".into())));
+        assert!(sent[0]
+            .headers
+            .contains(&("X-Set-Version".into(), "2".into())));
+        assert_eq!(sent[3].method, "DELETE");
+    }
+
+    #[test]
+    fn cond_08_join_invite_and_revoke_calls() {
+        let f = Fake::new(vec![
+            ok(
+                r#"{"invite_id":"i1","token":"t","link":"https://h/j/i1#t","expires":"2026-12-14"}"#,
+            ),
+            ok(r#"{"members":[{"member_id":"m1","name":"Anna","part":"Alt 1"}],"invites":[]}"#),
+            ok(r#"{"ok":true}"#),
+            ok(r#"{"ok":true}"#),
+            ok(
+                r#"{"choir_id":"ch1","choir_name":"Kör","conductor_name":"Hans","conductor_key":"PK","member_id":"m1","name":"Anna","part":"Alt 1","device_key":"D"}"#,
+            ),
+        ]);
+        let c = Client::new("https://h", &f);
+        let inv = c
+            .invite(
+                "K",
+                "ch1",
+                &NewInvite {
+                    name: "Anna".into(),
+                    part: "Alt 1".into(),
+                    email: "a@x".into(),
+                    method: "password".into(),
+                    password: Some("tre ord här".into()),
+                },
+            )
+            .unwrap();
+        assert_eq!(inv.invite_id, "i1");
+        assert_eq!(c.roster("K", "ch1").unwrap().members[0].name, "Anna");
+        c.revoke("K", "ch1", "m1").unwrap();
+        c.delete_invite("K", "ch1", "i1").unwrap();
+        let j = c.join("i1", "t", " 123456 ", "iPad").unwrap();
+        assert_eq!(j.device_key, "D");
+        let sent = f.sent.borrow();
+        assert_eq!(sent[2].url, "https://h/v1/choirs/ch1/members/m1");
+        let body: serde_json::Value = serde_json::from_slice(&sent[4].body).unwrap();
+        assert_eq!(body["secret"], "123456");
+        assert!(c.revoke("K", "ch1", "").is_err());
+    }
+
+    #[test]
+    fn cond_05_invite_email_has_the_link_but_never_a_password() {
+        for sv in [true, false] {
+            for m in ["password", "code"] {
+                let (subj, body) = invite_email("Kören", "Hans", "Anna", "https://h/j/i#t", m, sv);
+                assert!(subj.contains("Kören"));
+                assert!(body.contains("https://h/j/i#t"));
+                assert!(body.contains("Anna") && body.contains("Hans"));
+            }
+        }
+        let url = mailto("anna@x.se", "Hej å", "a b\nc");
+        assert_eq!(url, "mailto:anna@x.se?subject=Hej%20%C3%A5&body=a%20b%0Ac");
+    }
+}

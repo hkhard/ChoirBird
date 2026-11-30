@@ -4,10 +4,13 @@ import App from './App.svelte'
 import { initSkins } from './lib/skins'
 import { applyTextSize } from './lib/i18n.svelte'
 import { initInsets } from './lib/insets'
+import { loadEdition } from './lib/edition.svelte'
 
 // Apply the skin before first paint so there is no light/dark flash.
 initSkins()
 initInsets()
+// COND-02: ChoirBird or ConductorBird (reactive; the UI follows when known).
+void loadEdition()
 applyTextSize()
 // Dynamic Type changes while the app runs arrive as a resize/visibility change.
 document.addEventListener('visibilitychange', applyTextSize)

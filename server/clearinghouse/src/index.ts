@@ -22,9 +22,11 @@ export interface Env {
   MAX_BUNDLE_BYTES?: string;
 }
 
-export const INVITE_DAYS = 14;
-export const MAX_FAILURES = 5;
-export const MAX_BUNDLE_BYTES = 100 * 1024 * 1024;
+// Not exported: the Workers runtime refuses named exports from the main
+// module that are not handlers (wrangler dev failed to start).
+const INVITE_DAYS = 14;
+const MAX_FAILURES = 5;
+const MAX_BUNDLE_BYTES = 100 * 1024 * 1024;
 
 const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 

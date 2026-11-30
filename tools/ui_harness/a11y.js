@@ -116,11 +116,27 @@ const SCREENS = [
   }],
   ['setlist-received', async (p) => {
     await p.evaluate(() => {
-      window.__store.setlists = [{ id: 'rx', name: 'Vår', instructions: 'Samling **17.30**.', items: [{ kind: 'score', score: '1:Lacrymosa', start_page: null, note: 'Börja i t. 9' }] }]
+      // COND-02: ChoirBird shows them for a set signed by the conductor.
+      const origin = { choir_id: 'ch1', choir_name: 'Kören', conductor_name: 'Hans', set_id: 'rx', version: 1 }
+      window.__store.setlists = [{ id: 'rx', name: 'Vår', origin, rehearsal: [{ id: 'n1', date: '2026-11-30', title: 'Genrep', text: 'Tenorer: t. 12', parts: ['Tenor 1'] }], instructions: 'Samling **17.30**.', items: [{ kind: 'score', score: '1:Lacrymosa', start_page: null, note: 'Börja i t. 9' }] }]
       window.__store.receivedSet = 'rx'
     })
     await p.reload()
     await p.waitForSelector('.setins')
+  }],
+  // COND: the choir dialog for a member and for the conductor.
+  ['choir-member', async (p) => {
+    await p.click('header button[aria-label="My choir"], header button[aria-label="Min kör"]')
+    await p.waitForSelector('.choir textarea')
+  }],
+  ['choir-conductor', async (p) => {
+    await p.evaluate(() => {
+      window.__store.conductor = { registered: true, server: 'https://ch.example', name: 'Hans', email: 'h@example.org', public_key: 'PK', choirs: [{ choir_id: 'ch1', name: 'Kören', folder: null }] }
+      window.__store.roster = { members: [{ member_id: 'm1', name: 'Bo', part: 'Tenor 1', device_name: 'iPad', joined: '2026-11-30', revoked: false }], invites: [] }
+    })
+    await p.click('header button.choirpill')
+    await p.click('.choir button[aria-pressed]')
+    await p.waitForSelector('.choir .bigcode')
   }],
   // Phase P first run: empty library and the one-time reader hint.
   ['first-run', async (p) => {
@@ -151,6 +167,8 @@ const SCREENS = [
           localStorage.setItem('cantor.skin', skin)
           localStorage.setItem('cantor.lang', lang)
         }, [skin, lang])
+        // Instructions are edited in ConductorBird (COND-02).
+        if (/^reader-instructions|^choir-conductor/.test(name)) await page.addInitScript(() => sessionStorage.setItem('__edition', 'conductor'))
         await page.goto((process.env.CANTOR_UI_URL || 'http://localhost:5173/'))
         await page.waitForSelector('ul.scores > li')
     await page.waitForSelector('.splash', { state: 'detached', timeout: 5000 })

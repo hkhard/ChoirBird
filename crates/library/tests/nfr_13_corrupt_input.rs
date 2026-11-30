@@ -238,7 +238,7 @@ fn sample_bundle() -> Vec<u8> {
             start_page: None,
             note: String::new(),
         }],
-        instructions: String::new(),
+        ..Default::default()
     };
     let sc = vec![bundle::BundleScore {
         id: "1:Que".into(),
@@ -296,7 +296,7 @@ fn nfr_13_crash_mid_write_keeps_library_json_intact() {
         id: "a".into(),
         name: "Vår".into(),
         items: Vec::new(),
-        instructions: String::new(),
+        ..Default::default()
     });
     st.save().unwrap();
     // A crash while writing leaves a half temp file next to the store.

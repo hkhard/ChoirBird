@@ -28,6 +28,9 @@ cantor-library = { path = "../../crates/library" }
 cantor-annotations = { path = "../../crates/annotations" }
 cantor-sync = { path = "../../crates/sync" }
 cantor-ocr = { path = "../../crates/ocr" }
+# COND: choir membership and ConductorBird (signed sets, clearinghouse).
+cantor-choir = { path = "../../crates/choir" }
+ureq = { version = "3", default-features = false, features = ["rustls"] }
 cpal = "0.18"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
@@ -76,3 +79,6 @@ homr = ["dep:cantor-homr", "dep:libc"]
 # Mac builds and tests: download a host ONNX Runtime (iOS links the
 # xcframework from ORT_IOS_XCFWK_PATH instead, see tools/ipad.sh).
 homr-host = ["homr", "cantor-homr/download"]
+# COND: the ConductorBird edition (conductor panels and editors; see
+# docs/conductorbird.md). Default is ChoirBird.
+conductor = []

@@ -106,7 +106,77 @@ exports.setup = async function setup(page, dir) {
       const defSettings = () => ({ my_part: null, strips: [], tempo_percent: 100, view: 'pdf', choir: 'auto', presets: [], transpose: 0, hidden_parts: [] })
       let pos = 0
       let playing = false
+      // COND: edition (sessionStorage '__edition' = 'conductor' for ConductorBird).
+      const edition = () => sessionStorage.getItem('__edition') || 'choir'
+      const visible = (id) =>
+        edition() === 'conductor' || store.setlists.some((sl) => sl.origin && sl.items.some((it) => it.kind === 'score' && it.score === id))
       const handlers = {
+        edition: () => edition(),
+        choir_memberships: () => store.memberships ?? [],
+        choir_join: ({ link, secret }) => {
+          if (!/\/j\/[A-Za-z0-9_-]+#/.test(link)) throw 'not a ChoirBird invite link'
+          if (secret !== 'viola-lark-motet-42' && secret !== '123456') throw 'wrong password or code (401)'
+          const m = { choir_id: 'ch1', choir_name: 'Kammarkören', conductor_name: 'Hans', name: 'Bo', part: 'Tenor 1', server: 'https://ch.example', folder: null, sets: 0 }
+          store.memberships = [m]
+          return m
+        },
+        choir_leave: ({ choir }) => {
+          store.memberships = (store.memberships ?? []).filter((m) => m.choir_id !== choir)
+        },
+        choir_set_folder: ({ choir, folder }) => {
+          const m = (store.memberships ?? []).find((x) => x.choir_id === choir)
+          if (m) m.folder = folder
+        },
+        choir_sync: () => {
+          const incoming = store.choirIncoming ?? []
+          store.choirIncoming = []
+          for (const sl of incoming) {
+            store.setlists = store.setlists.filter((x) => !(x.origin && x.origin.set_id === sl.origin.set_id))
+            store.setlists.push(sl)
+          }
+          return { imported: incoming.map((s) => s.name), errors: [], setlists: incoming.map((s) => s.id) }
+        },
+        conductor_info: () =>
+          store.conductor ?? { registered: false, server: '', name: '', email: '', public_key: 'PK', choirs: [] },
+        conductor_register: ({ server, code, name, email }) => {
+          if (code !== 'rc') throw 'wrong registration code (401)'
+          store.conductor = { registered: true, server, name, email, public_key: 'PK', choirs: [] }
+          return store.conductor
+        },
+        conductor_create_choir: ({ name }) => {
+          const c = { choir_id: 'ch' + (store.conductor.choirs.length + 1), name, folder: null }
+          store.conductor.choirs.push(c)
+          return c
+        },
+        conductor_rehearsal_code: () => ({ code: '482913', seconds_left: 17 }),
+        conductor_roster: () => store.roster ?? { members: [], invites: [] },
+        conductor_suggest_password: () => 'viola-lark-motet-42',
+        conductor_invite: ({ name, part, email, method }) => {
+          store.roster = store.roster ?? { members: [], invites: [] }
+          store.roster.invites.push({ invite_id: 'i' + store.roster.invites.length, name, part, email, method, expires: '', used: false, locked: false })
+          return { invite_id: 'i1', link: 'https://ch.example/j/i1#tok', expires: '', mailto: 'mailto:' + email }
+        },
+        conductor_revoke: ({ member }) => {
+          const m = store.roster.members.find((x) => x.member_id === member)
+          if (m) m.revoked = true
+        },
+        conductor_delete_invite: ({ invite }) => {
+          store.roster.invites = store.roster.invites.filter((i) => i.invite_id !== invite)
+        },
+        conductor_set_folder: ({ choir, folder }) => {
+          const c = store.conductor.choirs.find((x) => x.choir_id === choir)
+          if (c) c.folder = folder
+        },
+        conductor_open_mail: ({ url }) => {
+          store.mailOpened = url
+        },
+        conductor_publish: ({ setlist, choir }) => {
+          const sl = store.setlists.find((s) => s.id === setlist)
+          const prev = (store.published ?? {})[setlist] ?? 0
+          store.published = { ...(store.published ?? {}), [setlist]: prev + 1 }
+          sl.origin = { choir_id: choir, choir_name: store.conductor.choirs.find((c) => c.choir_id === choir).name, conductor_name: store.conductor.name, set_id: setlist, version: prev + 1 }
+          return { set_id: setlist, version: prev + 1, uploaded: true, folder_file: null }
+        },
         list_scores: () => {
           const pos = (id) => {
             const i = store.scoreOrder.indexOf(id)
@@ -182,13 +252,15 @@ exports.setup = async function setup(page, dir) {
         },
         // SET-03/04: instructions, part hints, member, received set, practice.
         score_instructions: ({ id }) => {
-          const ins = (store.instructions ?? {})[id] ?? { text: '', parts: [] }
+          // COND-02: like the backend, ChoirBird hides unverified conductor content.
+          const ins = visible(id) ? ((store.instructions ?? {})[id] ?? { text: '', parts: [] }) : { text: '', parts: [] }
           const member = store.member ?? ''
           const hint = ins.parts.find((h) => member && h.who.toLowerCase() === member.toLowerCase())
           const practice = ((store.practice ?? {})[id] ?? []).map((part) => ({ part, url: `practice/x/${part}.m4a` }))
           return { text: ins.text, parts: ins.parts, member, member_part: hint ? hint.part : null, practice }
         },
         set_instructions: ({ id, instructions }) => {
+          if (edition() !== 'conductor') throw 'instructions are written in ConductorBird'
           store.instructions = { ...(store.instructions ?? {}), [id]: { text: instructions.text, parts: instructions.parts.filter((h) => h.who.trim() && h.part.trim()) } }
         },
         set_member: ({ name }) => {
@@ -220,6 +292,11 @@ exports.setup = async function setup(page, dir) {
         },
         save_setlist: ({ setlist, name }) => {
           if (setlist) {
+            // COND-02: ChoirBird keeps the stored conductor content.
+            if (edition() !== 'conductor') {
+              const old = store.setlists.find((s) => s.id === setlist.id) ?? {}
+              setlist = { ...setlist, instructions: old.instructions, rehearsal: old.rehearsal, origin: old.origin }
+            }
             store.setlists = store.setlists.map((s) => (s.id === setlist.id ? setlist : s))
             return setlist.id
           }

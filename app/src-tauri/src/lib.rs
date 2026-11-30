@@ -13,6 +13,7 @@ mod android_assets;
 #[cfg(target_os = "android")]
 mod android_pdf;
 mod audio;
+mod choir;
 mod convert;
 mod folder;
 mod guard;
@@ -37,6 +38,7 @@ use tauri::{Manager, State};
 /// the user's library (files received from the share sheet, Files or the
 /// import button). On iOS the user library is the app's Documents folder, so
 /// it also shows in the Files app under "On My iPad > Cantor".
+#[derive(Clone)]
 struct Paths {
     scores: PathBuf,
     user: PathBuf,
@@ -145,12 +147,8 @@ fn import_path(paths: &Paths, path: &std::path::Path) -> Vec<String> {
             return Vec::new();
         };
         let mut st = store(paths);
-        return match cantor_library::bundle::import_bundle(
-            &paths.user,
-            &mut st,
-            &paths.user.join("Annotations"),
-            &bytes,
-        ) {
+        // COND-02/03: signed by a joined conductor, it gets its origin.
+        return match choir::import_received_bundle(paths, &mut st, &bytes) {
             Ok(b) => {
                 if let Err(e) = st.save() {
                     log::warn!("bundle store save: {e:?}");
@@ -337,7 +335,12 @@ struct InstructionsData {
 #[tauri::command]
 fn score_instructions(id: String, paths: State<'_, Paths>) -> InstructionsData {
     let st = store(&paths);
-    let ins = st.instructions(&id).cloned().unwrap_or_default();
+    // COND-02: in ChoirBird only a verified conductor's set shows these.
+    let ins = if choir::conductor_content_visible(&st, &id) {
+        st.instructions(&id).cloned().unwrap_or_default()
+    } else {
+        Default::default()
+    };
     let safe = cantor_library::bundle::safe_id(&id);
     InstructionsData {
         member_part: st.member_part(&id).map(str::to_string),
@@ -361,6 +364,10 @@ fn set_instructions(
     instructions: cantor_library::store::ScoreInstructions,
     paths: State<'_, Paths>,
 ) -> Result<(), String> {
+    // COND-02: instructions are written in ConductorBird only.
+    if !choir::is_conductor() {
+        return Err("instructions are written in ConductorBird".into());
+    }
     let mut st = store(&paths);
     st.set_instructions(&id, instructions);
     save_store(&st)
@@ -399,8 +406,16 @@ fn save_setlist(
 ) -> Result<String, String> {
     let mut st = store(&paths);
     let id = match setlist {
-        Some(sl) => {
+        Some(mut sl) => {
             let id = sl.id.clone();
+            // COND-02: ChoirBird cannot write or forge conductor content:
+            // instructions, rehearsal notes and origin stay as stored.
+            if !choir::is_conductor() {
+                let old = st.setlist(&id).cloned().unwrap_or_default();
+                sl.instructions = old.instructions;
+                sl.rehearsal = old.rehearsal;
+                sl.origin = old.origin;
+            }
             st.put_setlist(sl);
             id
         }
@@ -2241,46 +2256,7 @@ async fn export_item(kind: String, id: String, app: tauri::AppHandle) -> Result<
                     cantor_library::forscore::write_4ss(&sl.name, &items),
                 )
             } else {
-                let mut scores = Vec::new();
-                for sid in &ids {
-                    let Ok(e) = paths.entry(sid) else { continue };
-                    let mut files = Vec::new();
-                    let measures = format!("{}.measures.json", e.stem);
-                    for f in [e.score_file.clone(), e.pdf_file.clone(), Some(measures)]
-                        .into_iter()
-                        .flatten()
-                    {
-                        if let Ok(b) = std::fs::read(e.dir.join(&f)) {
-                            files.push((f, b));
-                        }
-                    }
-                    scores.push(cantor_library::bundle::BundleScore {
-                        id: sid.clone(),
-                        title: title_of(sid),
-                        files,
-                        annotations_json: std::fs::read_to_string(annotations_path(&paths, sid))
-                            .ok(),
-                        metadata: st.metadata(sid).cloned(),
-                        settings: st.settings(sid).cloned(),
-                        // SET-03/04: instructions, hints and practice tracks.
-                        instructions: st.instructions(sid).cloned(),
-                        practice: practice_tracks(&paths, sid)
-                            .into_iter()
-                            .filter_map(|(part, f)| {
-                                let b = std::fs::read(practice_dir(&paths, sid).join(&f)).ok()?;
-                                Some((part, f, b))
-                            })
-                            .collect(),
-                    });
-                }
-                (
-                    format!(
-                        "{}.{}",
-                        file_safe(&sl.name),
-                        cantor_library::bundle::BUNDLE_EXT
-                    ),
-                    cantor_library::bundle::export_bundle(&sl, &scores)?,
-                )
+                setlist_bundle(&paths, &id)?
             }
         }
         _ => return Err(format!("unknown export {kind}")),
@@ -2289,6 +2265,68 @@ async fn export_item(kind: String, id: String, app: tauri::AppHandle) -> Result<
     std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
     share_on_main(&app, vec![path])?;
     Ok(name)
+}
+
+/// SET-02/04, COND-06: a setlist as a `.cantorset` (file name, bytes): its
+/// scores' files, annotations, metadata, settings, instructions and
+/// practice tracks.
+fn setlist_bundle(paths: &Paths, id: &str) -> Result<(String, Vec<u8>), String> {
+    let st = store(paths);
+    let sl = st.setlist(id).ok_or("listan finns inte")?.clone();
+    let title_of = |sid: &str| -> String {
+        st.metadata(sid)
+            .map(|m| m.title.clone())
+            .filter(|t| !t.is_empty())
+            .or_else(|| paths.entry(sid).ok().map(|e| e.title))
+            .unwrap_or_else(|| sid.to_string())
+    };
+    let ids: Vec<String> = sl
+        .items
+        .iter()
+        .filter_map(|it| match it {
+            cantor_library::store::SetItem::Score { score, .. } => Some(score.clone()),
+            _ => None,
+        })
+        .collect();
+    let mut scores = Vec::new();
+    for sid in &ids {
+        let Ok(e) = paths.entry(sid) else { continue };
+        let mut files = Vec::new();
+        let measures = format!("{}.measures.json", e.stem);
+        for f in [e.score_file.clone(), e.pdf_file.clone(), Some(measures)]
+            .into_iter()
+            .flatten()
+        {
+            if let Ok(b) = std::fs::read(e.dir.join(&f)) {
+                files.push((f, b));
+            }
+        }
+        scores.push(cantor_library::bundle::BundleScore {
+            id: sid.clone(),
+            title: title_of(sid),
+            files,
+            annotations_json: std::fs::read_to_string(annotations_path(paths, sid)).ok(),
+            metadata: st.metadata(sid).cloned(),
+            settings: st.settings(sid).cloned(),
+            // SET-03/04: instructions, hints and practice tracks.
+            instructions: st.instructions(sid).cloned(),
+            practice: practice_tracks(paths, sid)
+                .into_iter()
+                .filter_map(|(part, f)| {
+                    let b = std::fs::read(practice_dir(paths, sid).join(&f)).ok()?;
+                    Some((part, f, b))
+                })
+                .collect(),
+        });
+    }
+    Ok((
+        format!(
+            "{}.{}",
+            file_safe(&sl.name),
+            cantor_library::bundle::BUNDLE_EXT
+        ),
+        cantor_library::bundle::export_bundle(&sl, &scores)?,
+    ))
 }
 
 /// Annotations of the open score (ANN-01..04), edited through the crate's
@@ -3141,7 +3179,26 @@ pub fn run() {
             pair_suggestions,
             combine_scores,
             pdf_url_of,
-            read_title_page
+            read_title_page,
+            choir::edition,
+            choir::choir_memberships,
+            choir::choir_parse_link,
+            choir::choir_join,
+            choir::choir_leave,
+            choir::choir_set_folder,
+            choir::choir_sync,
+            choir::conductor_info,
+            choir::conductor_register,
+            choir::conductor_create_choir,
+            choir::conductor_rehearsal_code,
+            choir::conductor_roster,
+            choir::conductor_suggest_password,
+            choir::conductor_invite,
+            choir::conductor_revoke,
+            choir::conductor_delete_invite,
+            choir::conductor_set_folder,
+            choir::conductor_publish,
+            choir::conductor_open_mail
         ]))
         .build(tauri::generate_context!())
         .expect("error while building ChoirBird")

@@ -18,6 +18,7 @@
   import { swipe } from './lib/swipe'
   import Splash from './lib/Splash.svelte'
   import InstructionsPanel from './lib/InstructionsPanel.svelte'
+  import { conductorContentVisible } from './lib/edition.svelte'
   import type { InstructionsData } from './lib/api'
 
   let scores: ScoreEntry[] = $state([])
@@ -480,7 +481,7 @@
       insOpen =
         !phone &&
         !!ins &&
-        (!!ins.text.trim() || (it?.kind === 'score' && !!it.note?.trim()) || (!!set?.list.instructions?.trim() && set.index === set.list.items.findIndex((x) => x.kind === 'score')))
+        (!!ins.text.trim() || (it?.kind === 'score' && !!it.note?.trim()) || (conductorContentVisible(set?.list) && !!set?.list.instructions?.trim() && set!.index === set.list.items.findIndex((x) => x.kind === 'score')))
       strips = opened.channels.map(() => ({ volume_db: 0, mute: false, solo: false }))
       mine = null
       view = opened.pdf_url ? 'pdf' : 'notation'
@@ -1234,7 +1235,7 @@
         file={currentEntry.file}
         parts={opened.channels.map((c) => c.label)}
         setName={setCtx?.list.name ?? ''}
-        setText={setCtx?.list.instructions ?? ''}
+        setText={conductorContentVisible(setCtx?.list) ? (setCtx?.list.instructions ?? '') : ''}
         note={setNote}
         data={ins}
         onbar={goBar}

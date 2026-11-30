@@ -70,7 +70,7 @@ pub enum SetItem {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Setlist {
     pub id: String,
     pub name: String,
@@ -79,6 +79,69 @@ pub struct Setlist {
     /// text, see [`ScoreInstructions::text`]).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub instructions: String,
+    /// COND-01: the conductor's rehearsal notes for this set.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rehearsal: Vec<RehearsalNote>,
+    /// COND-02: set when the setlist came from a conductor whose signature
+    /// was verified (ChoirBird) or was published by this ConductorBird.
+    /// ChoirBird shows instructions and rehearsal notes only when present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<SetOrigin>,
+}
+
+/// COND-01: one rehearsal note. `date` is `YYYY-MM-DD`; `text` uses the
+/// SET-03 markup; `score` and `parts` narrow who it is for (empty = all).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RehearsalNote {
+    pub id: String,
+    pub date: String,
+    pub title: String,
+    pub text: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub score: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<String>,
+}
+
+/// COND-02/03: where a conductor's setlist came from.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SetOrigin {
+    pub choir_id: String,
+    pub choir_name: String,
+    pub conductor_name: String,
+    /// The conductor's set id (stable across versions).
+    pub set_id: String,
+    pub version: u64,
+}
+
+impl Setlist {
+    /// COND-01: notes newest first (by date, then title).
+    pub fn rehearsal_sorted(&self) -> Vec<&RehearsalNote> {
+        let mut v: Vec<&RehearsalNote> = self.rehearsal.iter().collect();
+        v.sort_by(|a, b| b.date.cmp(&a.date).then(a.title.cmp(&b.title)));
+        v
+    }
+    /// COND-01: add or replace (by id) a note; an empty id gets a new one.
+    /// Returns the note id.
+    pub fn put_note(&mut self, mut n: RehearsalNote) -> String {
+        if n.id.is_empty() {
+            n.id = new_id();
+        }
+        let id = n.id.clone();
+        match self.rehearsal.iter_mut().find(|x| x.id == id) {
+            Some(x) => *x = n,
+            None => self.rehearsal.push(n),
+        }
+        id
+    }
+    /// COND-01: remove a note; false if there was none.
+    pub fn remove_note(&mut self, id: &str) -> bool {
+        let before = self.rehearsal.len();
+        self.rehearsal.retain(|x| x.id != id);
+        self.rehearsal.len() != before
+    }
 }
 
 /// SET-03: who sings what. `who` is a member or a group ("Anna", "Tenor 1
@@ -778,8 +841,7 @@ impl Store {
         self.data.setlists.push(Setlist {
             id: id.clone(),
             name: name.to_string(),
-            items: Vec::new(),
-            instructions: String::new(),
+            ..Default::default()
         });
         id
     }
@@ -1022,6 +1084,6 @@ pub fn setlist_from_forscore(
         id: new_id(),
         name: name.to_string(),
         items,
-        instructions: String::new(),
+        ..Default::default()
     }
 }

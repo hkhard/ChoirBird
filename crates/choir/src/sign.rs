@@ -1,0 +1,292 @@
+//! COND-03: signed set bundles. ConductorBird signs a `.cantorset` with
+//! the conductor's Ed25519 key; ChoirBird accepts conductor content only
+//! from bundles signed by a key it got when joining that conductor's choir.
+//!
+//! `signature.json` in the zip holds the public key, choir, set, version,
+//! the sha256 of `manifest.json` and the signature over
+//! `cantorset-sig-v1\n<choir>\n<set>\n<version>\n<manifest sha256>`. The
+//! manifest lists every file's sha256 and carries the instructions and
+//! notes, so it covers the whole bundle.
+
+use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
+use base64::Engine;
+use cantor_library::bundle::{manifest_sha256, read_entry, with_entry};
+use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
+use serde::{Deserialize, Serialize};
+
+/// Zip entry that carries the signature.
+pub const SIGNATURE_ENTRY: &str = "signature.json";
+
+/// What `signature.json` holds.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SignatureFile {
+    pub alg: String,
+    /// Public key, base64url.
+    pub key: String,
+    pub choir: String,
+    pub set: String,
+    pub version: u64,
+    pub manifest_sha256: String,
+    /// Signature, base64url.
+    pub sig: String,
+}
+
+/// A verified bundle's claims.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Verified {
+    pub key: String,
+    pub choir: String,
+    pub set: String,
+    pub version: u64,
+}
+
+/// The conductor's signing key.
+#[derive(Clone)]
+pub struct ConductorKey(SigningKey);
+
+impl std::fmt::Debug for ConductorKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "ConductorKey({})", self.public())
+    }
+}
+
+fn message(choir: &str, set: &str, version: u64, manifest: &str) -> Vec<u8> {
+    format!("cantorset-sig-v1\n{choir}\n{set}\n{version}\n{manifest}").into_bytes()
+}
+
+impl ConductorKey {
+    /// A new random key.
+    pub fn generate() -> Result<ConductorKey, String> {
+        Ok(ConductorKey(
+            SigningKey::from_bytes(&crate::random::<32>()?),
+        ))
+    }
+    /// From the 32-byte seed in base64url (as saved by [`Self::seed`]).
+    pub fn from_seed(seed_b64: &str) -> Result<ConductorKey, String> {
+        let b: [u8; 32] = B64
+            .decode(seed_b64.trim())
+            .ok()
+            .and_then(|v| v.try_into().ok())
+            .ok_or("conductor key: not a 32-byte base64url seed")?;
+        Ok(ConductorKey(SigningKey::from_bytes(&b)))
+    }
+    /// The seed, base64url. Keep it secret.
+    pub fn seed(&self) -> String {
+        B64.encode(self.0.to_bytes())
+    }
+    /// The public key, base64url.
+    pub fn public(&self) -> String {
+        B64.encode(self.0.verifying_key().to_bytes())
+    }
+    /// The bundle with `signature.json` added (or replaced).
+    pub fn sign_bundle(
+        &self,
+        bundle: &[u8],
+        choir: &str,
+        set: &str,
+        version: u64,
+    ) -> Result<Vec<u8>, String> {
+        let manifest = manifest_sha256(bundle)?;
+        let sig = self.0.sign(&message(choir, set, version, &manifest));
+        let file = SignatureFile {
+            alg: "ed25519".into(),
+            key: self.public(),
+            choir: choir.into(),
+            set: set.into(),
+            version,
+            manifest_sha256: manifest,
+            sig: B64.encode(sig.to_bytes()),
+        };
+        let json = serde_json::to_vec_pretty(&file).map_err(|e| e.to_string())?;
+        with_entry(bundle, SIGNATURE_ENTRY, &json)
+    }
+}
+
+/// Why a bundle is not trusted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VerifyError {
+    Unsigned,
+    UnknownKey,
+    Bad(String),
+}
+
+impl std::fmt::Display for VerifyError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            VerifyError::Unsigned => write!(f, "the set is not signed by a conductor"),
+            VerifyError::UnknownKey => {
+                write!(f, "the set is signed by a conductor you have not joined")
+            }
+            VerifyError::Bad(m) => write!(f, "the signature does not match: {m}"),
+        }
+    }
+}
+
+/// Check `bundle` against the trusted public keys (base64url). On success
+/// returns the signed claims; the caller still checks that the choir is the
+/// one that key belongs to.
+pub fn verify_bundle(bundle: &[u8], trusted: &[&str]) -> Result<Verified, VerifyError> {
+    let raw = read_entry(bundle, SIGNATURE_ENTRY).ok_or(VerifyError::Unsigned)?;
+    let f: SignatureFile =
+        serde_json::from_slice(&raw).map_err(|e| VerifyError::Bad(e.to_string()))?;
+    if f.alg != "ed25519" {
+        return Err(VerifyError::Bad(format!("algorithm {}", f.alg)));
+    }
+    if !trusted.contains(&f.key.as_str()) {
+        return Err(VerifyError::UnknownKey);
+    }
+    let key: [u8; 32] = B64
+        .decode(&f.key)
+        .ok()
+        .and_then(|v| v.try_into().ok())
+        .ok_or_else(|| VerifyError::Bad("key".into()))?;
+    let key = VerifyingKey::from_bytes(&key).map_err(|e| VerifyError::Bad(e.to_string()))?;
+    let sig: [u8; 64] = B64
+        .decode(&f.sig)
+        .ok()
+        .and_then(|v| v.try_into().ok())
+        .ok_or_else(|| VerifyError::Bad("signature".into()))?;
+    let manifest = manifest_sha256(bundle).map_err(VerifyError::Bad)?;
+    if manifest != f.manifest_sha256 {
+        return Err(VerifyError::Bad("the bundle was changed".into()));
+    }
+    key.verify(
+        &message(&f.choir, &f.set, f.version, &manifest),
+        &Signature::from_bytes(&sig),
+    )
+    .map_err(|_| VerifyError::Bad("signature".into()))?;
+    Ok(Verified {
+        key: f.key,
+        choir: f.choir,
+        set: f.set,
+        version: f.version,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cantor_library::bundle::{export_bundle, BundleScore};
+    use cantor_library::store::Setlist;
+    use std::io::Write;
+
+    pub(crate) fn bundle(instructions: &str) -> Vec<u8> {
+        let sl = Setlist {
+            name: "Konsert".into(),
+            instructions: instructions.into(),
+            ..Default::default()
+        };
+        let sc = vec![BundleScore {
+            id: "1:A".into(),
+            title: "A".into(),
+            files: vec![("A.pdf".into(), b"%PDF-1.4 a".to_vec())],
+            ..Default::default()
+        }];
+        export_bundle(&sl, &sc).unwrap()
+    }
+
+    #[test]
+    fn cond_03_signed_bundle_verifies_with_the_right_key() {
+        let k = ConductorKey::generate().unwrap();
+        let signed = k
+            .sign_bundle(&bundle("Sjung mjukt"), "ch", "s1", 3)
+            .unwrap();
+        let v = verify_bundle(&signed, &[&k.public()]).unwrap();
+        assert_eq!(
+            (v.choir.as_str(), v.set.as_str(), v.version),
+            ("ch", "s1", 3)
+        );
+        // The seed round-trips to the same key.
+        let k2 = ConductorKey::from_seed(&k.seed()).unwrap();
+        assert_eq!(k2.public(), k.public());
+        assert!(ConductorKey::from_seed("short").is_err());
+    }
+
+    #[test]
+    fn cond_03_unsigned_other_key_and_changed_bundles_fail() {
+        let k = ConductorKey::generate().unwrap();
+        let other = ConductorKey::generate().unwrap();
+        let plain = bundle("x");
+        assert_eq!(
+            verify_bundle(&plain, &[&k.public()]),
+            Err(VerifyError::Unsigned)
+        );
+        let signed = k.sign_bundle(&plain, "ch", "s1", 1).unwrap();
+        assert_eq!(
+            verify_bundle(&signed, &[&other.public()]),
+            Err(VerifyError::UnknownKey)
+        );
+        // Signed by `other` but claiming to be `k`: the key in the file is
+        // trusted, the signature is not.
+        let forged = other.sign_bundle(&plain, "ch", "s1", 1).unwrap();
+        let mut f: SignatureFile =
+            serde_json::from_slice(&read_entry(&forged, SIGNATURE_ENTRY).unwrap()).unwrap();
+        f.key = k.public();
+        let forged =
+            with_entry(&forged, SIGNATURE_ENTRY, &serde_json::to_vec(&f).unwrap()).unwrap();
+        assert!(matches!(
+            verify_bundle(&forged, &[&k.public()]),
+            Err(VerifyError::Bad(_))
+        ));
+        // A higher version claimed after signing fails.
+        let mut f: SignatureFile =
+            serde_json::from_slice(&read_entry(&signed, SIGNATURE_ENTRY).unwrap()).unwrap();
+        f.version = 9;
+        let bumped =
+            with_entry(&signed, SIGNATURE_ENTRY, &serde_json::to_vec(&f).unwrap()).unwrap();
+        assert!(matches!(
+            verify_bundle(&bumped, &[&k.public()]),
+            Err(VerifyError::Bad(_))
+        ));
+        // Other instructions with the old signature file: the manifest
+        // changed.
+        let sig = read_entry(&signed, SIGNATURE_ENTRY).unwrap();
+        let swapped = with_entry(&bundle("Sjung högt"), SIGNATURE_ENTRY, &sig).unwrap();
+        assert!(matches!(
+            verify_bundle(&swapped, &[&k.public()]),
+            Err(VerifyError::Bad(_))
+        ));
+        // Garbage signature file.
+        let junk = with_entry(&plain, SIGNATURE_ENTRY, b"nope").unwrap();
+        assert!(matches!(
+            verify_bundle(&junk, &[&k.public()]),
+            Err(VerifyError::Bad(_))
+        ));
+        assert!(!VerifyError::UnknownKey.to_string().is_empty());
+    }
+
+    #[test]
+    fn cond_03_a_changed_score_file_fails() {
+        let k = ConductorKey::generate().unwrap();
+        let signed = k.sign_bundle(&bundle("x"), "ch", "s1", 1).unwrap();
+        // Rewrite the zip with one score byte changed and the original
+        // manifest and signature kept.
+        let mut zr = zip::ZipArchive::new(std::io::Cursor::new(&signed[..])).unwrap();
+        let mut zw = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        for i in 0..zr.len() {
+            let mut f = zr.by_index(i).unwrap();
+            let name = f.name().unwrap().to_string();
+            let mut b = Vec::new();
+            std::io::Read::read_to_end(&mut f, &mut b).unwrap();
+            if name.ends_with(".pdf") {
+                b[0] ^= 1;
+            }
+            zw.start_file(name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            zw.write_all(&b).unwrap();
+        }
+        let tampered = zw.finish().unwrap().into_inner();
+        // The signature still matches the manifest, but importing checks
+        // every file against it, so the change is caught there.
+        assert!(verify_bundle(&tampered, &[&k.public()]).is_ok());
+        let dir = std::env::temp_dir().join(format!(
+            "cantor-choir-t-{}",
+            cantor_library::store::new_id()
+        ));
+        let mut store = cantor_library::store::Store::open(&dir);
+        let err =
+            cantor_library::bundle::import_bundle(&dir, &mut store, &dir.join("a"), &tampered)
+                .unwrap_err();
+        assert!(err.contains("checksum"), "{err}");
+    }
+}

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { isConductor } from './edition.svelte'
   // SET-03/04/05 in the reader: the director's instructions for this piece
   // (and for the set and this item when opened from a setlist), who sings
   // what, the member's own part, and the practice tracks that came with a
@@ -73,7 +74,8 @@
 <section class="inspanel glass" aria-label={t('ins.title')} onkeydown={key}>
   <header>
     <h3>{t('ins.title')}</h3>
-    {#if !editing}<button class="chip" onclick={edit}>{t('ins.edit')}</button>{/if}
+    <!-- COND-02: instructions are written in ConductorBird only. -->
+    {#if !editing && isConductor()}<button class="chip" onclick={edit}>{t('ins.edit')}</button>{/if}
     <button class="chip" onclick={onclose} aria-label={t('common.close')}>×</button>
   </header>
 

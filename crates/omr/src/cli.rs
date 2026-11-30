@@ -417,7 +417,7 @@ fn write_set(name: &str, pieces: &[Piece], dir: &Path) -> Result<PathBuf, String
                 note: String::new(),
             })
             .collect(),
-        instructions: String::new(),
+        ..Default::default()
     };
     let bytes = export_bundle(&setlist, &scores)?;
     let path = dir.join(format!("{}.{BUNDLE_EXT}", safe_name(name)));

@@ -34,10 +34,13 @@ music with the camera. It runs on the device in Google Play services.
 | anyhow | 1.0.104 | MIT OR Apache-2.0 | crates.io |
 | atomic-waker | 1.1.2 | Apache-2.0 OR MIT | crates.io |
 | base64 | 0.21.7 | MIT OR Apache-2.0 | crates.io |
+| base64 | 0.22.1 | MIT OR Apache-2.0 | crates.io |
 | base64 | 0.23.1 | MIT OR Apache-2.0 | crates.io |
+| base64ct | 1.8.3 | Apache-2.0 OR MIT | crates.io |
 | bit-set | 0.8.0 | Apache-2.0 OR MIT | crates.io |
 | bit-vec | 0.8.0 | Apache-2.0 OR MIT | crates.io |
 | bitflags | 2.13.2 | MIT OR Apache-2.0 | crates.io |
+| block-buffer | 0.10.4 | MIT OR Apache-2.0 | crates.io |
 | block-buffer | 0.12.1 | MIT OR Apache-2.0 | crates.io |
 | block-padding | 0.4.2 | MIT OR Apache-2.0 | crates.io |
 | block2 | 0.6.2 | MIT | crates.io |
@@ -60,6 +63,7 @@ music with the camera. It runs on the device in Google Play services.
 | chrono | 0.4.45 | MIT OR Apache-2.0 | crates.io |
 | cipher | 0.5.2 | MIT OR Apache-2.0 | crates.io |
 | const-oid | 0.10.3 | Apache-2.0 OR MIT | crates.io |
+| const-oid | 0.9.6 | Apache-2.0 OR MIT | crates.io |
 | constant_time_eq | 0.6.1 | CC0-1.0 OR MIT-0 OR Apache-2.0 | crates.io |
 | cookie | 0.18.2 | MIT OR Apache-2.0 | crates.io |
 | core-foundation | 0.10.1 | MIT OR Apache-2.0 | crates.io |
@@ -69,23 +73,28 @@ music with the camera. It runs on the device in Google Play services.
 | coreaudio-rs | 0.14.2 | MIT/Apache-2.0 | crates.io |
 | cpal | 0.18.2 | Apache-2.0 | crates.io |
 | cpubits | 0.1.1 | MIT OR Apache-2.0 | crates.io |
+| cpufeatures | 0.2.17 | MIT OR Apache-2.0 | crates.io |
 | cpufeatures | 0.3.1 | MIT OR Apache-2.0 | crates.io |
 | crc32fast | 1.5.5 | MIT OR Apache-2.0 | crates.io |
 | crossbeam-channel | 0.5.17 | MIT OR Apache-2.0 | crates.io |
 | crossbeam-deque | 0.8.8 | MIT OR Apache-2.0 | crates.io |
 | crossbeam-epoch | 0.9.21 | MIT OR Apache-2.0 | crates.io |
 | crossbeam-utils | 0.8.23 | MIT OR Apache-2.0 | crates.io |
+| crypto-common | 0.1.7 | MIT OR Apache-2.0 | crates.io |
 | crypto-common | 0.2.2 | MIT OR Apache-2.0 | crates.io |
 | cssparser | 0.37.0 | MPL-2.0 | crates.io |
 | cssparser-macros | 0.7.1 | MPL-2.0 | crates.io |
 | ctor | 1.0.14 | Apache-2.0 OR MIT | crates.io |
+| curve25519-dalek | 4.1.3 | BSD-3-Clause | crates.io |
 | darling | 0.24.1 | MIT | crates.io |
 | darling_core | 0.24.1 | MIT | crates.io |
 | darling_macro | 0.24.1 | MIT | crates.io |
 | dasp_sample | 0.11.0 | MIT OR Apache-2.0 | crates.io |
+| der | 0.7.10 | Apache-2.0 OR MIT | crates.io |
 | deranged | 0.5.9 | MIT OR Apache-2.0 | crates.io |
 | derive_more | 2.1.1 | MIT | crates.io |
 | derive_more-impl | 2.1.1 | MIT | crates.io |
+| digest | 0.10.7 | MIT OR Apache-2.0 | crates.io |
 | digest | 0.11.3 | MIT OR Apache-2.0 | crates.io |
 | dirs | 7.0.0 | MIT OR Apache-2.0 | crates.io |
 | dirs-sys | 0.5.0 | MIT OR Apache-2.0 | crates.io |
@@ -98,6 +107,8 @@ music with the camera. It runs on the device in Google Play services.
 | dunce | 1.0.5 | CC0-1.0 OR MIT-0 OR Apache-2.0 | crates.io |
 | dyn-clone | 1.0.20 | MIT OR Apache-2.0 | crates.io |
 | ecb | 0.2.1 | MIT OR Apache-2.0 | crates.io |
+| ed25519 | 2.2.3 | Apache-2.0 OR MIT | crates.io |
+| ed25519-dalek | 2.2.0 | BSD-3-Clause | crates.io |
 | either | 1.19.0 | MIT OR Apache-2.0 | crates.io |
 | embed_plist | 1.2.2 | MIT OR Apache-2.0 | crates.io |
 | encoding_rs | 0.8.44 | (Apache-2.0 OR MIT) AND BSD-3-Clause | crates.io |
@@ -121,6 +132,8 @@ music with the camera. It runs on the device in Google Play services.
 | futures-sink | 0.3.34 | MIT OR Apache-2.0 | crates.io |
 | futures-task | 0.3.34 | MIT OR Apache-2.0 | crates.io |
 | futures-util | 0.3.34 | MIT OR Apache-2.0 | crates.io |
+| generic-array | 0.14.7 | MIT | crates.io |
+| getrandom | 0.2.17 | MIT OR Apache-2.0 | crates.io |
 | getrandom | 0.3.4 | MIT OR Apache-2.0 | crates.io |
 | getrandom | 0.4.3 | MIT OR Apache-2.0 | crates.io |
 | glob | 0.3.4 | MIT OR Apache-2.0 | crates.io |
@@ -128,6 +141,7 @@ music with the camera. It runs on the device in Google Play services.
 | hashbrown | 0.17.2 | MIT OR Apache-2.0 | crates.io |
 | heck | 0.5.0 | MIT OR Apache-2.0 | crates.io |
 | hex | 0.4.3 | MIT OR Apache-2.0 | crates.io |
+| hmac | 0.12.1 | MIT OR Apache-2.0 | crates.io |
 | html5ever | 0.39.0 | MIT OR Apache-2.0 | crates.io |
 | http | 1.5.0 | MIT OR Apache-2.0 | crates.io |
 | http-body | 1.1.0 | MIT | crates.io |
@@ -222,6 +236,7 @@ music with the camera. It runs on the device in Google Play services.
 | phf_macros | 0.13.1 | MIT | crates.io |
 | phf_shared | 0.13.1 | MIT | crates.io |
 | pin-project-lite | 0.2.18 | Apache-2.0 OR MIT | crates.io |
+| pkcs8 | 0.10.2 | Apache-2.0 OR MIT | crates.io |
 | plist | 1.10.4 | MIT | crates.io |
 | png | 0.18.1 | MIT OR Apache-2.0 | crates.io |
 | potential_utf | 0.1.6 | Unicode-3.0 | crates.io |
@@ -234,6 +249,7 @@ music with the camera. It runs on the device in Google Play services.
 | quote | 1.0.47 | MIT OR Apache-2.0 | crates.io |
 | rand | 0.10.4 | MIT OR Apache-2.0 | crates.io |
 | rand_core | 0.10.1 | MIT OR Apache-2.0 | crates.io |
+| rand_core | 0.6.4 | MIT OR Apache-2.0 | crates.io |
 | rangemap | 1.8.0 | MIT/Apache-2.0 | crates.io |
 | raw-window-handle | 0.6.2 | MIT OR Apache-2.0 OR Zlib | crates.io |
 | rayon | 1.12.0 | MIT OR Apache-2.0 | crates.io |
@@ -245,7 +261,11 @@ music with the camera. It runs on the device in Google Play services.
 | regex-lite | 0.1.9 | MIT OR Apache-2.0 | crates.io |
 | regex-syntax | 0.8.12 | MIT OR Apache-2.0 | crates.io |
 | reqwest | 0.13.5 | MIT OR Apache-2.0 | crates.io |
+| ring | 0.17.14 | Apache-2.0 AND ISC | crates.io |
 | rustc-hash | 2.1.3 | Apache-2.0 OR MIT | crates.io |
+| rustls | 0.23.46 | Apache-2.0 OR ISC OR MIT | crates.io |
+| rustls-pki-types | 1.16.0 | MIT OR Apache-2.0 | crates.io |
+| rustls-webpki | 0.103.17 | ISC | crates.io |
 | rustysynth | 1.3.8 | MIT | crates.io |
 | same-file | 1.0.6 | Unlicense/MIT | crates.io |
 | schemars | 0.8.22 | MIT | crates.io |
@@ -268,17 +288,22 @@ music with the camera. It runs on the device in Google Play services.
 | serialize-to-javascript | 0.1.2 | MIT OR Apache-2.0 | crates.io |
 | serialize-to-javascript-impl | 0.1.2 | MIT OR Apache-2.0 | crates.io |
 | servo_arc | 0.4.3 | MIT OR Apache-2.0 | crates.io |
+| sha1 | 0.10.7 | MIT OR Apache-2.0 | crates.io |
+| sha2 | 0.10.9 | MIT OR Apache-2.0 | crates.io |
 | sha2 | 0.11.1 | MIT OR Apache-2.0 | crates.io |
+| signature | 2.2.0 | Apache-2.0 OR MIT | crates.io |
 | simd-adler32 | 0.3.10 | MIT | crates.io |
 | simdutf8 | 0.1.5 | MIT OR Apache-2.0 | crates.io |
 | siphasher | 1.0.4 | MIT OR Apache-2.0 | crates.io |
 | slab | 0.4.12 | MIT | crates.io |
 | smallvec | 1.16.6 | MIT OR Apache-2.0 | crates.io |
 | socket2 | 0.6.5 | MIT OR Apache-2.0 | crates.io |
+| spki | 0.7.3 | Apache-2.0 OR MIT | crates.io |
 | stable_deref_trait | 1.2.1 | MIT OR Apache-2.0 | crates.io |
 | string_cache | 0.9.0 | MIT OR Apache-2.0 | crates.io |
 | stringprep | 0.1.5 | MIT/Apache-2.0 | crates.io |
 | strsim | 0.11.1 | MIT | crates.io |
+| subtle | 2.6.1 | BSD-3-Clause | crates.io |
 | swift-rs | 1.0.9 | MIT OR Apache-2.0 | crates.io |
 | symphonia | 0.6.1 | MPL-2.0 | crates.io |
 | symphonia-bundle-flac | 0.6.1 | MPL-2.0 | crates.io |
@@ -331,8 +356,12 @@ music with the camera. It runs on the device in Google Play services.
 | unicode-ident | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 | crates.io |
 | unicode-normalization | 0.1.26 | (MIT OR Apache-2.0) AND Unicode-3.0 | crates.io |
 | unicode-properties | 0.1.5 | (MIT OR Apache-2.0) AND Unicode-3.0 | crates.io |
+| untrusted | 0.9.0 | ISC | crates.io |
+| ureq | 3.5.2 | MIT OR Apache-2.0 | crates.io |
+| ureq-proto | 0.7.1 | MIT OR Apache-2.0 | crates.io |
 | url | 2.5.9 | MIT OR Apache-2.0 | crates.io |
 | urlpattern | 0.6.0 | MIT | crates.io |
+| utf8-zero | 0.8.1 | MIT OR Apache-2.0 | crates.io |
 | utf8_iter | 1.1.0 | Apache-2.0 OR MIT | crates.io |
 | utf_types | 1.0.0 | Apache-2.0 OR MIT | crates.io |
 | uuid | 1.29.3 | Apache-2.0 OR MIT | crates.io |
@@ -340,6 +369,7 @@ music with the camera. It runs on the device in Google Play services.
 | want | 0.3.2 | MIT | crates.io |
 | web-time | 1.1.0 | MIT OR Apache-2.0 | crates.io |
 | web_atoms | 0.2.6 | MIT OR Apache-2.0 | crates.io |
+| webpki-roots | 1.0.12 | CDLA-Permissive-2.0 | crates.io |
 | weezl | 0.2.1 | MIT OR Apache-2.0 | crates.io |
 | window-vibrancy | 0.8.1 | Apache-2.0 OR MIT | crates.io |
 | winnow | 1.0.5 | MIT | crates.io |

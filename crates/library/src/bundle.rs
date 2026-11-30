@@ -16,7 +16,9 @@
 //! A bundle newer than [`BUNDLE_VERSION`] is refused with a clear message.
 
 use crate::import::{free_stem, safe_stem};
-use crate::store::{new_id, Metadata, ScoreInstructions, ScoreSettings, SetItem, Setlist, Store};
+use crate::store::{
+    new_id, Metadata, ScoreInstructions, ScoreSettings, SetItem, SetOrigin, Setlist, Store,
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
@@ -238,6 +240,8 @@ pub fn export_bundle(setlist: &Setlist, files: &[BundleScore]) -> Result<Vec<u8>
             name: setlist.name.clone(),
             items,
             instructions: setlist.instructions.clone(),
+            rehearsal: setlist.rehearsal.clone(),
+            origin: setlist.origin.clone(),
         },
         scores: scores.into_iter().map(|(_, e)| e).collect(),
     };
@@ -286,6 +290,45 @@ pub fn content_hash(bundle: &[u8]) -> String {
         .unwrap_or_default()
 }
 
+/// COND-03: sha256 (hex) of the raw `manifest.json` bytes. The manifest
+/// lists every file's sha256 and carries the instructions and notes, so
+/// this one hash covers the whole bundle.
+pub fn manifest_sha256(bundle: &[u8]) -> Result<String, String> {
+    read_entry(bundle, "manifest.json")
+        .map(|b| sha256_hex(&b))
+        .ok_or_else(|| "not a Cantor setlist bundle (no manifest.json)".to_string())
+}
+
+/// One zip entry's bytes (at most 1 MB; for small entries such as
+/// `signature.json`), or `None`.
+pub fn read_entry(bundle: &[u8], name: &str) -> Option<Vec<u8>> {
+    let mut zr = zip::ZipArchive::new(Cursor::new(bundle)).ok()?;
+    let e = zr.by_name(name).ok()?;
+    let mut b = Vec::new();
+    e.take(1 << 20).read_to_end(&mut b).ok()?;
+    Some(b)
+}
+
+/// The bundle with `name` set to `data` (added, or replaced if present).
+/// Other entries are copied unchanged, so `manifest_sha256` stays the same.
+pub fn with_entry(bundle: &[u8], name: &str, data: &[u8]) -> Result<Vec<u8>, String> {
+    let mut zr = zip::ZipArchive::new(Cursor::new(bundle)).map_err(|e| format!("bundle: {e}"))?;
+    let mut zw = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for i in 0..zr.len() {
+        let f = zr.by_index_raw(i).map_err(|e| e.to_string())?;
+        if f.name().is_ok_and(|n| n == name) {
+            continue;
+        }
+        zw.raw_copy_file(f).map_err(|e| e.to_string())?;
+    }
+    let opts = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated)
+        .last_modified_time(zip::DateTime::default());
+    zw.start_file(name, opts).map_err(|e| e.to_string())?;
+    zw.write_all(data).map_err(|e| e.to_string())?;
+    Ok(zw.finish().map_err(|e| e.to_string())?.into_inner())
+}
+
 /// Annotation (and practice dir) name the app uses for a score id.
 pub fn safe_id(id: &str) -> String {
     id.chars()
@@ -308,6 +351,23 @@ pub fn import_bundle(
     store: &mut Store,
     annotations_dir: &Path,
     bytes: &[u8],
+) -> Result<ImportedBundle, String> {
+    import_bundle_with(dir, store, annotations_dir, bytes, None)
+}
+
+/// COND-02/06: import a bundle whose signature the caller has verified.
+/// `origin` is stored on the setlist (instructions and rehearsal notes are
+/// shown only on setlists with an origin in ChoirBird). With an origin, a
+/// setlist already holding the same choir and set id is replaced in place
+/// (a new version), and score files identical to ones already in `dir` are
+/// reused instead of copied again. Without one, the manifest's own `origin`
+/// is dropped: only a verified signature may set it.
+pub fn import_bundle_with(
+    dir: &Path,
+    store: &mut Store,
+    annotations_dir: &Path,
+    bytes: &[u8],
+    origin: Option<SetOrigin>,
 ) -> Result<ImportedBundle, String> {
     let mut zr = zip::ZipArchive::new(Cursor::new(bytes)).map_err(|e| format!("bundle: {e}"))?;
     let m = read_manifest(&mut zr)?;
@@ -350,7 +410,13 @@ pub fn import_bundle(
     let mut ids = Vec::new();
     let mut practice = Vec::new();
     for (s, fs, ann, pr) in loaded {
-        let stem = free_stem(dir, &safe_stem(&format!("{}.x", s.name)));
+        let base = safe_stem(&format!("{}.x", s.name));
+        let same = origin.is_some()
+            && !fs.is_empty()
+            && fs.iter().all(|(ext, data)| {
+                std::fs::read(dir.join(format!("{base}.{ext}"))).is_ok_and(|b| b == *data)
+            });
+        let stem = if same { base } else { free_stem(dir, &base) };
         for (ext, data) in &fs {
             std::fs::write(dir.join(format!("{stem}.{ext}")), data).map_err(|e| e.to_string())?;
         }
@@ -407,12 +473,24 @@ pub fn import_bundle(
             p => p.clone(),
         })
         .collect();
-    let setlist_id = new_id();
+    let setlist_id = origin
+        .as_ref()
+        .and_then(|o| {
+            store.setlists().iter().find(|sl| {
+                sl.origin
+                    .as_ref()
+                    .is_some_and(|x| x.choir_id == o.choir_id && x.set_id == o.set_id)
+            })
+        })
+        .map(|sl| sl.id.clone())
+        .unwrap_or_else(new_id);
     store.put_setlist(Setlist {
         id: setlist_id.clone(),
         name: m.setlist.name.clone(),
         items,
         instructions: m.setlist.instructions.clone(),
+        rehearsal: m.setlist.rehearsal.clone(),
+        origin,
     });
     Ok(ImportedBundle {
         setlist_id,
@@ -485,7 +563,7 @@ mod tests {
                     note: String::new(),
                 },
             ],
-            instructions: String::new(),
+            ..Default::default()
         };
         (sl, scores)
     }
@@ -798,5 +876,114 @@ mod tests {
         let (sl, mut sc) = director_set();
         sc[0].practice = vec![("S".into(), "S.exe".into(), vec![1])];
         assert!(export_bundle(&sl, &sc).unwrap_err().contains("practice"));
+    }
+
+    fn note(date: &str, title: &str) -> crate::store::RehearsalNote {
+        crate::store::RehearsalNote {
+            date: date.into(),
+            title: title.into(),
+            text: "Tenors: t. 12 softer".into(),
+            parts: vec!["Tenor 1".into()],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn cond_01_rehearsal_notes_put_remove_and_sort_newest_first() {
+        let (mut sl, _) = sample();
+        let a = sl.put_note(note("2026-11-02", "B"));
+        sl.put_note(note("2026-12-01", "A"));
+        sl.put_note(note("2026-11-02", "A"));
+        let order: Vec<_> = sl
+            .rehearsal_sorted()
+            .iter()
+            .map(|n| format!("{} {}", n.date, n.title))
+            .collect();
+        assert_eq!(order, ["2026-12-01 A", "2026-11-02 A", "2026-11-02 B"]);
+        let mut edited = sl.rehearsal.iter().find(|n| n.id == a).unwrap().clone();
+        edited.title = "B2".into();
+        assert_eq!(sl.put_note(edited), a);
+        assert_eq!(sl.rehearsal.len(), 3);
+        assert!(sl.remove_note(&a));
+        assert!(!sl.remove_note(&a));
+        assert_eq!(sl.rehearsal.len(), 2);
+    }
+
+    #[test]
+    fn cond_01_rehearsal_notes_travel_in_the_bundle() {
+        let (mut sl, sc) = sample();
+        sl.put_note(note("2026-11-30", "Warm-up"));
+        let bytes = export_bundle(&sl, &sc).unwrap();
+        let (dir, ann) = (tmp("lib"), tmp("ann"));
+        let mut store = Store::open(&dir);
+        let got = import_bundle(&dir, &mut store, &ann, &bytes).unwrap();
+        let set = store.setlist(&got.setlist_id).unwrap();
+        assert_eq!(set.rehearsal, sl.rehearsal);
+    }
+
+    fn origin(version: u64) -> SetOrigin {
+        SetOrigin {
+            choir_id: "ch1".into(),
+            choir_name: "Kammarkören".into(),
+            conductor_name: "Hans".into(),
+            set_id: "set1".into(),
+            version,
+        }
+    }
+
+    #[test]
+    fn cond_02_only_a_verified_origin_is_stored() {
+        // A bundle whose manifest claims an origin, imported without a
+        // verified signature, gets none.
+        let (mut sl, sc) = sample();
+        sl.origin = Some(origin(1));
+        let bytes = export_bundle(&sl, &sc).unwrap();
+        let (dir, ann) = (tmp("lib"), tmp("ann"));
+        let mut store = Store::open(&dir);
+        let got = import_bundle(&dir, &mut store, &ann, &bytes).unwrap();
+        assert_eq!(store.setlist(&got.setlist_id).unwrap().origin, None);
+        let got = import_bundle_with(&dir, &mut store, &ann, &bytes, Some(origin(1))).unwrap();
+        assert_eq!(
+            store.setlist(&got.setlist_id).unwrap().origin,
+            Some(origin(1))
+        );
+    }
+
+    #[test]
+    fn cond_06_a_new_version_replaces_the_set_and_reuses_identical_files() {
+        let (mut sl, sc) = sample();
+        let (dir, ann) = (tmp("lib"), tmp("ann"));
+        let mut store = Store::open(&dir);
+        let v1 = export_bundle(&sl, &sc).unwrap();
+        let a = import_bundle_with(&dir, &mut store, &ann, &v1, Some(origin(1))).unwrap();
+        sl.put_note(note("2026-12-01", "New"));
+        let v2 = export_bundle(&sl, &sc).unwrap();
+        let b = import_bundle_with(&dir, &mut store, &ann, &v2, Some(origin(2))).unwrap();
+        assert_eq!(a.setlist_id, b.setlist_id);
+        assert_eq!(
+            a.score_ids, b.score_ids,
+            "identical files are not copied again"
+        );
+        assert_eq!(store.setlists().len(), 1);
+        let set = store.setlist(&b.setlist_id).unwrap();
+        assert_eq!(set.origin.as_ref().unwrap().version, 2);
+        assert_eq!(set.rehearsal.len(), 1);
+    }
+
+    #[test]
+    fn cond_03_signature_entry_keeps_the_manifest_hash() {
+        let (sl, sc) = sample();
+        let bytes = export_bundle(&sl, &sc).unwrap();
+        let h = manifest_sha256(&bytes).unwrap();
+        let signed = with_entry(&bytes, "signature.json", b"{}").unwrap();
+        assert_eq!(manifest_sha256(&signed).unwrap(), h);
+        assert_eq!(read_entry(&signed, "signature.json").unwrap(), b"{}");
+        let again = with_entry(&signed, "signature.json", b"{\"x\":1}").unwrap();
+        assert_eq!(read_entry(&again, "signature.json").unwrap(), b"{\"x\":1}");
+        assert_eq!(content_hash(&again), content_hash(&bytes));
+        // Still imports.
+        let (dir, ann) = (tmp("lib"), tmp("ann"));
+        import_bundle(&dir, &mut Store::open(&dir), &ann, &again).unwrap();
+        assert!(manifest_sha256(b"not a zip").is_err());
     }
 }

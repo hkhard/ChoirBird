@@ -22,6 +22,9 @@
   import { ask, choose, confirmBox, primeKeyboard } from './prompts.svelte'
   import { sortable } from './reorder'
   import Instructions from './Instructions.svelte'
+  import RehearsalNotes from './RehearsalNotes.svelte'
+  import Choir from './Choir.svelte'
+  import { isConductor, conductorContentVisible, appName } from './edition.svelte'
 
   interface Props {
     scores: ScoreEntry[]
@@ -154,6 +157,8 @@
   let editing: ScoreEntry | null = $state(null)
   let addTo: ScoreEntry | null = $state(null)
   let aboutOpen = $state(false)
+  // COND-04..08: the choir dialog (join in ChoirBird, members in ConductorBird).
+  let choirOpen = $state(false)
   let importing = $state(false)
   let fileInput: HTMLInputElement | undefined = $state()
 
@@ -484,6 +489,26 @@
   // SET-03: editing the setlist's instructions; SET-04: a set just received.
   let setInsEdit: string | null = $state(null)
   let received = $state(false)
+  /** COND-06: sign and send the setlist to a choir (ConductorBird). */
+  async function publishList(sl: Setlist) {
+    try {
+      const info = await api.conductorInfo()
+      if (!info.registered || !info.choirs.length) {
+        notice = t('set.noChoir')
+        choirOpen = true
+        return
+      }
+      let i: number | null = 0
+      if (info.choirs.length > 1) i = await choose(t('set.publishTo', { name: sl.name }), info.choirs.map((c) => ({ label: c.name })))
+      if (i === null) return
+      const c = info.choirs[i]
+      const r = await api.conductorPublish(sl.id, c.choir_id)
+      notice = t('set.published', { choir: c.name, v: r.version })
+      await reload()
+    } catch (e) {
+      notice = t('choir.failed', { e: String(e) })
+    }
+  }
   async function saveSetInstructions(sl: Setlist) {
     sl.instructions = (setInsEdit ?? '').trim()
     setInsEdit = null
@@ -529,6 +554,9 @@
     const syncThenRefresh = async () => {
       const r = await api.syncNow().catch(() => null)
       if (r?.folder && r.changed) notice = t('sync.done', { sent: r.sent, received: r.received })
+      // COND-06/07: new versions from the conductor (no network unless joined).
+      const c = await api.choirSync().catch(() => null)
+      if (c?.imported.length) notice = t('choir.synced', { sets: c.imported.join(', ') })
       await onrefresh()
       await reload()
     }
@@ -851,6 +879,7 @@
     {#if cur.items.length}
       <button class="chip on" onclick={() => openItem(cur, cur.items.findIndex((i) => i.kind === 'score'))}>{t('set.playlist')}</button>
     {/if}
+    {#if isConductor()}<button class="chip on" onclick={() => publishList(cur)}>{t('set.publish')}</button>{/if}
     <button class="chip" onclick={() => share('setlist', cur.id)}>{t('share.title')}: ChoirBird</button>
     <button class="chip" onclick={() => share('4ss', cur.id)}>forScore</button>
     <button class="chip" onclick={() => renameList(cur)}>{t('set.renameBtn')}</button>
@@ -859,6 +888,11 @@
   {#if received}
     <p class="pending glass" role="status">{t('set.received', { name: cur.name })}</p>
   {/if}
+  {#if cur.origin}
+    <p class="origin">{t('set.from', { conductor: cur.origin.conductor_name, choir: cur.origin.choir_name, v: cur.origin.version })}</p>
+  {/if}
+  <!-- COND-02: conductor content only in ConductorBird or from a verified conductor. -->
+  {#if conductorContentVisible(cur)}
   <section class="setins glass" aria-label={t('ins.forSet', { name: cur.name })}>
     {#if setInsEdit !== null}
       <label class="col"
@@ -873,7 +907,7 @@
     {:else}
       <div class="row">
         <h3>{t('ins.title')}</h3>
-        <button class="chip" onclick={() => (setInsEdit = cur.instructions ?? '')}>{t('ins.edit')}</button>
+        {#if isConductor()}<button class="chip" onclick={() => (setInsEdit = cur.instructions ?? '')}>{t('ins.edit')}</button>{/if}
       </div>
       {#if cur.instructions?.trim()}
         <Instructions text={cur.instructions} />
@@ -882,6 +916,8 @@
       {/if}
     {/if}
   </section>
+  <RehearsalNotes setlist={cur} editable={isConductor()} onsave={saveList} />
+  {/if}
   <ol
     class="scores setlist"
     use:sortable={{
@@ -966,7 +1002,7 @@
   <header>
     <img class="mark" src="/choirbird-mark.svg" alt="" width="64" height="64" />
     <div class="titles">
-      <h1>ChoirBird</h1>
+      <h1>{appName()}</h1>
       <p class="sub">{t('lib.subtitle')}</p>
     </div>
     <!-- LIB-11: layout, colours and About as three pills of one height. -->
@@ -979,7 +1015,8 @@
         {/each}
       </div>
       <Appearance />
-      <button class="aboutpill" onclick={() => (aboutOpen = true)} aria-label={t('lib.about')}>{t('lib.aboutShort')}</button>
+      <button class="aboutpill aboutbtn" onclick={() => (aboutOpen = true)} aria-label={t('lib.about')}>{t('lib.aboutShort')}</button>
+      <button class="aboutpill choirpill" onclick={() => (choirOpen = true)} aria-label={t('choir.title')}>{t('choir.pill')}</button>
     </div>
   </header>
   {#if error}<p class="error">{error}</p>{/if}
@@ -1175,6 +1212,17 @@
     }}
   />
 {/if}
+{#if choirOpen}<Choir
+    onclose={() => (choirOpen = false)}
+    onsynced={async (ids) => {
+      await onrefresh()
+      await reload()
+      if (ids.length) {
+        group = 'setlists'
+        tab = ids[0]
+      }
+    }}
+  />{/if}
 {#if aboutOpen}<About
     onclose={() => (aboutOpen = false)}
     onstarted={async () => {
@@ -1681,6 +1729,11 @@
   .empty {
     opacity: 0.65;
     padding: 12px;
+  }
+  .origin {
+    margin: 0.25rem 0 0;
+    font-size: 0.8125rem;
+    color: var(--ink-muted);
   }
   .setins {
     max-width: 760px;

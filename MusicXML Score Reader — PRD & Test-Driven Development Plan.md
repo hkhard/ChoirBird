@@ -171,6 +171,22 @@ Each requirement has an ID, a priority (P0 = v1 must, P1 = v1 should, P2 = later
 | DATA-02 | P1 | Sync through a user-chosen folder (iCloud Drive, OneDrive, Google Drive) | Two devices converge after concurrent edits (CRDT test) |
 | DATA-03 | P0 | Full backup / restore file | Restore yields identical library hash |
 
+### Conductor and choir (COND), added 2026-11-30
+
+ConductorBird is the desktop edition (Mac first) for the conductor. ChoirBird
+members receive what the conductor publishes. Design: `docs/conductorbird.md`.
+
+| ID | Pri | Requirement | Acceptance criteria |
+| --- | --- | --- | --- |
+| COND-01 | P1 | Rehearsal notes per setlist in ConductorBird: date, title, text (SET-03 markup with bar references), optionally one score and the parts it is for | Added, edited, removed and ordered by date in the store; travel in the bundle; round trip keeps them |
+| COND-02 | P1 | Instructions and rehearsal notes are written only in ConductorBird. ChoirBird (iOS, Android) shows them only for setlists published by a conductor whose key the member got when joining; everything else hides them and offers no editor | A bundle without a valid conductor signature imports with no instructions or notes shown; a signed one shows them; ChoirBird has no edit button (UI scenario) |
+| COND-03 | P1 | Published sets are signed (Ed25519) by the conductor's key; members verify against the key received when joining | A changed byte, another key or an unsigned bundle fails verification; the right key passes |
+| COND-04 | P1 | Clearinghouse (Cloudflare Worker): a conductor registers with a registration code, creates a choir and invites members | API tests: register, create choir, invite, list; wrong or missing keys get 401/403 |
+| COND-05 | P1 | A member joins from an emailed link plus a second factor: a password from the conductor, or the rehearsal code (TOTP, 6 digits, 30 s) shown on the conductor's screen | Right password or current code joins once and returns a device key; wrong ones fail, 5 failures lock the invite; an expired or used invite fails; TOTP matches RFC 6238 test vectors |
+| COND-06 | P1 | Publish a setlist to the choir through the clearinghouse (R2 storage); members' ChoirBird pulls new versions | Publish then pull gives the same content hash; a member cannot publish; a revoked member gets 401 |
+| COND-07 | P2 | Publish through a shared folder (Dropbox, Google Drive, any synced folder): ConductorBird writes signed bundles, ChoirBird imports verified ones from the folder | A signed bundle in the folder imports once (same version not twice); an unsigned one is ignored |
+| COND-08 | P1 | The conductor manages members: list, revoke, delete an invite | A revoked device key gets 401 on its next pull |
+
 ### Band: chord symbols and instrumentalists (BAND)
 
 Groundwork for the future Cantor Band edition, built in the free client. Count-in and click already exist (PLAY-06, PERF-03). None of these are P0, so the v1 gate does not change.
