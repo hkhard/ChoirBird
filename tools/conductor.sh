@@ -20,6 +20,8 @@ configs=(--config tauri.conductor.conf.json)
 if [ "${HOMR:-1}" != 0 ]; then
   features="$features,homr-host"
   configs+=(--config tauri.homr.conf.json)
+  # The models (an Android release build clears them).
+  bash ../../tools/bundle_homr_models.sh >/dev/null
 fi
 
 identity() {
