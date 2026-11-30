@@ -137,7 +137,15 @@ struct Item {
 /// Split a source measure into timed items; attributes, barlines and
 /// prints come back separately.
 fn items(m: &Element) -> (Vec<Item>, Vec<Element>, Vec<Element>, Vec<Element>) {
-    let (mut t, mut last_start) = (0i64, 0i64);
+    // Onsets are counted per voice, one note after the other, not from the
+    // shared cursor: note recognition (homr) writes voices interleaved with
+    // <backup>/<forward> that do not always add up, which put later notes
+    // of a voice beyond the bar (EP 69, iPhone: the song's third eighth at
+    // beat 3 of a 2/4 bar). A voice's own sequence is what was read.
+    let mut t = 0i64;
+    let mut vt: std::collections::HashMap<(u32, u32), (i64, i64)> =
+        std::collections::HashMap::new();
+    let mut last_key: Option<(u32, u32)> = None;
     let mut out = Vec::new();
     let (mut attrs, mut front, mut back) = (Vec::new(), Vec::new(), Vec::new());
     for (seq, c) in m.children.iter().enumerate() {
@@ -146,22 +154,45 @@ fn items(m: &Element) -> (Vec<Item>, Vec<Element>, Vec<Element>, Vec<Element>) {
                 let chord = c.child("chord").is_some();
                 let grace = c.child("grace").is_some();
                 let d = if grace { 0 } else { num(c, "duration") };
-                let start = if chord { last_start } else { t };
+                let staff = num(c, "staff").max(1) as u32;
+                let voice = num(c, "voice").max(1) as u32;
+                let key = if chord {
+                    last_key.unwrap_or((staff, voice))
+                } else {
+                    (staff, voice)
+                };
+                let cur = vt.entry(key).or_insert((0, 0));
+                let start = if chord { cur.1 } else { cur.0 };
                 if !chord {
-                    last_start = t;
+                    cur.1 = cur.0;
+                    cur.0 += d;
+                    last_key = Some(key);
                     t += d;
                 }
                 out.push(Item {
                     start,
-                    staff: num(c, "staff").max(1) as u32,
-                    lane: 100 + num(c, "voice").max(1) as u32,
+                    staff,
+                    lane: 100 + voice,
                     seq,
                     el: c.clone(),
                     dur: if chord { 0 } else { d },
                 });
             }
             "backup" => t -= num(c, "duration"),
-            "forward" => t += num(c, "duration"),
+            "forward" => {
+                let d = num(c, "duration");
+                t += d;
+                // A rest in the voice it names, else in the voice just read.
+                let key = match (c.child("staff"), c.child("voice")) {
+                    (_, Some(_)) => {
+                        Some((num(c, "staff").max(1) as u32, num(c, "voice").max(1) as u32))
+                    }
+                    _ => last_key,
+                };
+                if let Some(k) = key {
+                    vt.entry(k).or_insert((0, 0)).0 += d;
+                }
+            }
             "direction" | "harmony" | "figured-bass" => out.push(Item {
                 start: t,
                 // 0: no staff given (belongs to the part's first staff).
@@ -195,6 +226,7 @@ fn group_measure(
     index: usize,
     role: &StaffRole,
     first: bool,
+    bar: Option<(i64, i64)>,
 ) -> Element {
     let mut m = Element::new("measure");
     let lead = parts[src[0].0].children("measure").nth(index);
@@ -331,6 +363,9 @@ fn group_measure(
     }
     // Lanes in order, each in time; chord tones stay after their note.
     all.sort_by_key(|i| (i.lane, i.start, i.seq));
+    if let Some((len, div)) = bar {
+        fit_lanes(&mut all, len, div);
+    }
     let mut t = 0i64;
     for it in all {
         if it.start > t {
@@ -349,6 +384,249 @@ fn group_measure(
     }
     m.children.extend(back);
     m
+}
+
+/// Note type and dots for a duration in divisions (`div` per quarter).
+fn note_type(d: i64, div: i64) -> Option<(&'static str, bool)> {
+    let names = [
+        (16, "whole"),
+        (8, "half"),
+        (4, "quarter"),
+        (2, "eighth"),
+        (1, "16th"),
+    ];
+    // In sixteenths of a quarter... use quarters * 4.
+    let q4 = d * 4;
+    for (n, name) in names {
+        if q4 == n * div {
+            return Some((name, false));
+        }
+        if 2 * q4 == 3 * n * div {
+            return Some((name, true));
+        }
+    }
+    if 2 * q4 == div {
+        return Some(("32nd", false));
+    }
+    None
+}
+
+fn set_duration(e: &mut Element, d: i64, div: i64) {
+    set_child_text(e, "duration", &d.to_string());
+    if let Some((name, dot)) = note_type(d, div) {
+        set_child_text(e, "type", name);
+        e.children.retain(|c| c.name != "dot");
+        if dot {
+            // <dot/> right after <type>.
+            let at = e
+                .children
+                .iter()
+                .position(|c| c.name == "type")
+                .map_or(e.children.len(), |i| i + 1);
+            e.children.insert(at, Element::new("dot"));
+        }
+    }
+}
+
+/// LIB-10: make each voice fit its bar. Note recognition sometimes reads a
+/// note too long (an eighth as a quarter), so a voice runs past the bar
+/// line and every later bar starts late. While a voice is too long, its
+/// longest note (the last of equals) is halved, or loses its dot. A voice
+/// that falls short is left as it is.
+fn fit_lanes(all: &mut [Item], len: i64, div: i64) {
+    if len <= 0 || div <= 0 {
+        return;
+    }
+    let lanes: std::collections::BTreeSet<u32> = all
+        .iter()
+        .filter(|i| i.lane >= 100)
+        .map(|i| i.lane)
+        .collect();
+    for lane in lanes {
+        let idx: Vec<usize> = (0..all.len()).filter(|&k| all[k].lane == lane).collect();
+        // Heads advance time; chord tones and grace notes follow their head.
+        for _ in 0..16 {
+            let end = idx
+                .iter()
+                .map(|&k| all[k].start + all[k].dur)
+                .max()
+                .unwrap_or(0);
+            if end <= len {
+                break;
+            }
+            // First close a gap a <forward> left (homr writes forwards that
+            // do not belong to the voice), then shorten notes.
+            let mut heads: Vec<usize> = idx.iter().copied().filter(|&k| all[k].dur > 0).collect();
+            heads.sort_by_key(|&k| all[k].start);
+            let mut pos = 0i64;
+            let mut gap = None;
+            for &k in &heads {
+                if all[k].start > pos {
+                    gap = Some((pos, all[k].start - pos));
+                    break;
+                }
+                pos = pos.max(all[k].start + all[k].dur);
+            }
+            if let Some((at, g)) = gap {
+                let cut = g.min(end - len);
+                for &k in &idx {
+                    if all[k].start > at {
+                        all[k].start -= cut;
+                    }
+                }
+                continue;
+            }
+            let Some(&h) = idx
+                .iter()
+                .filter(|&&k| all[k].dur > 0)
+                .max_by_key(|&&k| (all[k].dur, all[k].start))
+            else {
+                break;
+            };
+            let d = all[h].dur;
+            let dotted = all[h].el.child("dot").is_some() && d % 3 == 0;
+            let nd = if dotted { d * 2 / 3 } else { d / 2 };
+            if nd < 1 {
+                break;
+            }
+            let (start, cut) = (all[h].start, d - nd);
+            for &k in &idx {
+                if all[k].start == start && (k == h || all[k].dur == 0) {
+                    // The head and its chord tones.
+                    if all[k].el.child("grace").is_none() {
+                        set_duration(&mut all[k].el, nd, div);
+                    }
+                    if k == h {
+                        all[k].dur = nd;
+                    }
+                } else if all[k].start > start {
+                    all[k].start -= cut;
+                }
+            }
+        }
+    }
+}
+
+/// LIB-10: a score as note recognition read it, with each voice timed one
+/// note after the other and fitted into its bar (see [`fit_lanes`]). Parts
+/// and staves stay as they are.
+pub fn fit_read_score(xml: &str) -> Result<String, String> {
+    let root = parse(xml)?;
+    let parts: Vec<&Element> = root.children("part").collect();
+    let list = root.child("part-list");
+    let groups: Vec<Group> = parts
+        .iter()
+        .enumerate()
+        .map(|(p, part)| {
+            let id = part.attr("id").unwrap_or("");
+            let sp = list.and_then(|l| {
+                l.children("score-part")
+                    .find(|s| s.attr("id") == Some(id))
+                    .cloned()
+            });
+            Group {
+                role: StaffRole {
+                    name: String::new(),
+                    program: None,
+                    octave_down: false,
+                },
+                staves: (1..=staff_count(part)).map(|s| (p, s)).collect(),
+                keep: sp,
+            }
+        })
+        .collect();
+    Ok(build(&root, &parts, &groups))
+}
+
+struct Group {
+    role: StaffRole,
+    staves: Vec<(usize, u32)>,
+    /// Keep this <score-part> (and the multi-staff attributes as they are).
+    keep: Option<Element>,
+}
+
+/// Bar length and divisions at each measure of a part (time signatures and
+/// divisions carry over).
+fn bars_of(part: &Element) -> Vec<Option<(i64, i64)>> {
+    let (mut div, mut beats, mut beat_type) = (1i64, 0i64, 4i64);
+    part.children("measure")
+        .map(|m| {
+            for a in m.children("attributes") {
+                if let Some(d) = a.child_text("divisions").and_then(|t| t.parse().ok()) {
+                    div = d;
+                }
+                if let Some(t) = a.child("time") {
+                    beats = num(t, "beats");
+                    beat_type = num(t, "beat-type").max(1);
+                }
+            }
+            let implicit = m.attr("implicit") == Some("yes");
+            (beats > 0 && !implicit).then(|| (div * 4 * beats / beat_type, div))
+        })
+        .collect()
+}
+
+fn build(root: &Element, parts: &[&Element], groups: &[Group]) -> String {
+    let measures = parts
+        .iter()
+        .map(|p| p.children("measure").count())
+        .max()
+        .unwrap_or(0);
+    let mut out = Element::new(&root.name);
+    out.attrs = root.attrs.clone();
+    for c in &root.children {
+        if c.name != "part-list" && c.name != "part" {
+            out.children.push(c.clone());
+        }
+    }
+    let mut list = Element::new("part-list");
+    let mut new_parts = Vec::new();
+    for (k, g) in groups.iter().enumerate() {
+        let role = &g.role;
+        let id = match &g.keep {
+            Some(sp) => sp.attr("id").unwrap_or("P").to_string(),
+            None => format!("P{}", k + 1),
+        };
+        let sp = match &g.keep {
+            Some(sp) => sp.clone(),
+            None => {
+                let mut sp = Element::new("score-part");
+                sp.set_attr("id", &id);
+                sp.children
+                    .push(Element::with_text("part-name", &role.name));
+                if let Some(prog) = role.program {
+                    let iid = format!("{id}-I1");
+                    let mut si = Element::new("score-instrument");
+                    si.set_attr("id", &iid);
+                    si.children
+                        .push(Element::with_text("instrument-name", &role.name));
+                    sp.children.push(si);
+                    let mut mi = Element::new("midi-instrument");
+                    mi.set_attr("id", &iid);
+                    mi.children.push(Element::with_text("midi-channel", k + 1));
+                    mi.children
+                        .push(Element::with_text("midi-program", prog as u32 + 1));
+                    sp.children.push(mi);
+                }
+                sp
+            }
+        };
+        list.children.push(sp);
+        let bars = bars_of(parts[g.staves[0].0]);
+        let mut part = Element::new("part");
+        part.set_attr("id", &id);
+        for i in 0..measures {
+            let bar = bars.get(i).copied().flatten();
+            part.children
+                .push(group_measure(&g.staves, parts, i, role, i == 0, bar));
+        }
+        new_parts.push(part);
+    }
+    out.children.push(list);
+    out.children.extend(new_parts);
+    let mut s = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
+    out.write(&mut s);
+    s
 }
 
 /// Rewrite the score so each group of neighbouring staves with the same
@@ -371,62 +649,18 @@ pub fn apply_staff_layout(xml: &str, roles: &[StaffRole]) -> Result<String, Stri
         ));
     }
     // Groups of neighbouring staves with the same role.
-    let mut groups: Vec<(StaffRole, Vec<(usize, u32)>)> = Vec::new();
+    let mut groups: Vec<Group> = Vec::new();
     for (r, s) in roles.iter().zip(&src) {
         match groups.last_mut() {
-            Some((g, v)) if g == r => v.push(*s),
-            _ => groups.push((r.clone(), vec![*s])),
+            Some(g) if &g.role == r => g.staves.push(*s),
+            _ => groups.push(Group {
+                role: r.clone(),
+                staves: vec![*s],
+                keep: None,
+            }),
         }
     }
-    let measures = parts
-        .iter()
-        .map(|p| p.children("measure").count())
-        .max()
-        .unwrap_or(0);
-
-    let mut out = Element::new(&root.name);
-    out.attrs = root.attrs.clone();
-    for c in &root.children {
-        if c.name != "part-list" && c.name != "part" {
-            out.children.push(c.clone());
-        }
-    }
-    let mut list = Element::new("part-list");
-    let mut new_parts = Vec::new();
-    for (k, (role, g)) in groups.iter().enumerate() {
-        let id = format!("P{}", k + 1);
-        let mut sp = Element::new("score-part");
-        sp.set_attr("id", &id);
-        sp.children
-            .push(Element::with_text("part-name", &role.name));
-        if let Some(prog) = role.program {
-            let iid = format!("{id}-I1");
-            let mut si = Element::new("score-instrument");
-            si.set_attr("id", &iid);
-            si.children
-                .push(Element::with_text("instrument-name", &role.name));
-            sp.children.push(si);
-            let mut mi = Element::new("midi-instrument");
-            mi.set_attr("id", &iid);
-            mi.children.push(Element::with_text("midi-channel", k + 1));
-            mi.children
-                .push(Element::with_text("midi-program", prog as u32 + 1));
-            sp.children.push(mi);
-        }
-        list.children.push(sp);
-        let mut part = Element::new("part");
-        part.set_attr("id", &id);
-        for i in 0..measures {
-            part.children
-                .push(group_measure(g, &parts, i, role, i == 0));
-        }
-        new_parts.push(part);
-    }
-    out.children.push(list);
-    out.children.extend(new_parts);
-    let mut s = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
-    out.write(&mut s);
-    Ok(s)
+    Ok(build(&root, &parts, &groups))
 }
 
 #[cfg(test)]
@@ -546,6 +780,61 @@ mod tests {
         all.sort();
         assert_eq!(all, vec![62, 64, 65, 65, 69]);
         assert!(out.contains("<staves>2</staves>"));
+        assert_eq!(staves(&out).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn lib_10_read_voices_are_timed_in_order_and_fit_their_bar() {
+        // EP 69 bar 2 as homr wrote it: the guitar's <forward> moved the
+        // shared cursor, so the song's third eighth landed past the bar.
+        // Bar 1: the song's last D read as a quarter (5 eighths in 2/4).
+        let xml = r#"<score-partwise version="4.0"><part-list><score-part id="P1"><part-name>Piano</part-name></score-part></part-list><part id="P1">
+<measure number="1"><attributes><divisions>2</divisions><staves>2</staves><time><beats>2</beats><beat-type>4</beat-type></time><clef number="1"><sign>G</sign><line>2</line></clef><clef number="2"><sign>G</sign><line>2</line></clef></attributes>
+<note><pitch><step>D</step><octave>4</octave></pitch><duration>1</duration><type>eighth</type><voice>1</voice><staff>1</staff></note>
+<note><pitch><step>F</step><octave>4</octave></pitch><duration>1</duration><type>eighth</type><voice>1</voice><staff>1</staff></note>
+<note><pitch><step>F</step><octave>4</octave></pitch><duration>1</duration><type>eighth</type><voice>1</voice><staff>1</staff></note>
+<note><pitch><step>D</step><octave>4</octave></pitch><duration>2</duration><type>quarter</type><voice>1</voice><staff>1</staff></note>
+<backup><duration>5</duration></backup>
+<note><rest/><duration>4</duration><voice>5</voice><staff>2</staff></note>
+</measure>
+<measure number="2">
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>1</duration><voice>1</voice><staff>1</staff></note>
+<backup><duration>1</duration></backup>
+<note><pitch><step>C</step><octave>5</octave></pitch><duration>1</duration><voice>5</voice><staff>2</staff></note>
+<note><pitch><step>G</step><octave>4</octave></pitch><duration>1</duration><voice>1</voice><staff>1</staff></note>
+<backup><duration>1</duration></backup>
+<note><pitch><step>G</step><octave>4</octave></pitch><duration>1</duration><voice>5</voice><staff>2</staff></note>
+<forward><duration>2</duration></forward>
+<note><pitch><step>G</step><octave>4</octave></pitch><duration>1</duration><voice>1</voice><staff>1</staff></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>1</duration><voice>1</voice><staff>1</staff></note>
+</measure></part></score-partwise>"#;
+        let out = fit_read_score(xml).unwrap();
+        let sc = parse_musicxml(out.as_bytes()).unwrap();
+        assert_eq!(sc.parts.len(), 1);
+        assert_eq!(sc.parts[0].name, "Piano");
+        let song = |m: usize| -> Vec<(u64, i32)> {
+            sc.parts[0].measures[m]
+                .events
+                .iter()
+                .filter(|e| e.staff == 1)
+                .filter_map(|e| e.kind.midi().map(|p| (e.offset, p)))
+                .collect()
+        };
+        let q = crate::PPQ;
+        // Bar 1: the long last note is halved, the bar is 2/4 again.
+        assert_eq!(
+            song(0),
+            vec![(0, 62), (q / 2, 65), (q, 65), (3 * q / 2, 62)]
+        );
+        assert_eq!(sc.parts[0].measures[0].duration, 2 * q);
+        assert!(out.contains("<type>eighth</type>"));
+        // Bar 2: E G G E, one eighth after the other.
+        assert_eq!(
+            song(1),
+            vec![(0, 64), (q / 2, 67), (q, 67), (3 * q / 2, 64)]
+        );
+        assert_eq!(sc.parts[0].measures[1].duration, 2 * q);
+        // Both staves kept in one part.
         assert_eq!(staves(&out).unwrap().len(), 2);
     }
 

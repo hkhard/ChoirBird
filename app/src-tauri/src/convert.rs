@@ -175,6 +175,8 @@ fn run<R: PageRecognizer, P: PdfPages>(
         Ok(x) => x,
         Err(e) => return fail(e),
     };
+    // Each voice in order and inside its bar (LIB-10).
+    let joined = cantor_score::fit_read_score(&joined).unwrap_or(joined);
     let measures = cantor_score::parse_musicxml(joined.as_bytes())
         .map(|s| s.parts.first().map_or(0, |p| p.measures.len()))
         .unwrap_or(0);
