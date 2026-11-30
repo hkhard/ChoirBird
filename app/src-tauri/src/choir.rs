@@ -176,8 +176,11 @@ mod keychain {
 }
 
 fn load_conductor(p: &std::path::Path) -> ConductorState {
-    #[allow(unused_mut)]
     let mut st = ConductorState::load(p);
+    // Folders saved before quotes were stripped ("'/Users/…/ChoirBird/").
+    for f in st.folders.values_mut() {
+        *f = expand_home(f);
+    }
     #[cfg(all(target_os = "macos", not(test)))]
     {
         // "keychain" in the file: the secret is in the Keychain. If the
@@ -417,7 +420,20 @@ pub fn choir_join_folder(
 }
 
 /// `~/Dropbox/Kören` → `/Users/me/Dropbox/Kören` (desktop).
+/// A typed or pasted folder path made usable: spaces and quotes around it
+/// go (Finder's "Copy as Pathname" and Terminal drags add them, and a
+/// stray quote made ConductorBird write into a folder named "Sune'"), and
+/// a leading `~/` becomes the home folder.
 pub fn expand_home(p: &str) -> String {
+    let p = p.trim().trim_matches(|c| {
+        c == '\''
+            || c == '"'
+            || c == '\u{2018}'
+            || c == '\u{2019}'
+            || c == '\u{201C}'
+            || c == '\u{201D}'
+    });
+    let p = p.trim();
     match (p.strip_prefix("~/"), std::env::var("HOME")) {
         (Some(rest), Ok(h)) if !h.is_empty() => format!("{}/{rest}", h.trim_end_matches('/')),
         _ => p.to_string(),
@@ -1028,7 +1044,7 @@ pub fn publish_with<T: Transport>(
     }
     let folder_file = match st.folders.get(choir) {
         Some(f) => Some(
-            cantor_choir::write_to_folder(std::path::Path::new(f), &name, &signed)?
+            cantor_choir::write_to_folder(std::path::Path::new(&expand_home(f)), &name, &signed)?
                 .to_string_lossy()
                 .to_string(),
         ),
@@ -1340,6 +1356,30 @@ mod cond_e2e {
 #[cfg(test)]
 mod link_tests {
     use super::*;
+
+    #[test]
+    fn cond_07_pasted_folder_paths_lose_their_quotes() {
+        for (typed, want) in [
+            (
+                "'/Users/x/My Drive/ChoirBird/'",
+                "/Users/x/My Drive/ChoirBird/",
+            ),
+            (
+                "/Users/x/My Drive/ChoirBird/Sune'",
+                "/Users/x/My Drive/ChoirBird/Sune",
+            ),
+            ("  \"/Users/x/Dropbox/Kör\"  ", "/Users/x/Dropbox/Kör"),
+            ("\u{2018}/a b/c\u{2019}", "/a b/c"),
+            ("/plain", "/plain"),
+        ] {
+            assert_eq!(expand_home(typed), want, "{typed}");
+        }
+        let h = std::env::var("HOME").unwrap();
+        assert_eq!(
+            expand_home("'~/Drive'"),
+            format!("{}/Drive", h.trim_end_matches('/'))
+        );
+    }
 
     #[test]
     fn cond_05_opened_invite_link_waits_for_the_ui_once() {

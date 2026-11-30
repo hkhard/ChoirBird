@@ -2076,6 +2076,12 @@ const H = Number(process.env.H || 1133)
       const about = await p7.locator('.about, [role=dialog]').first().innerText()
       if (/Sync between devices/.test(about)) throw new Error('About offers folder sync on Android')
       if (!/Backup/.test(about)) throw new Error('About lost backup')
+      // The choir dialog offers no folder way on Android (sets come from the server).
+      await p7.reload()
+      await ready()
+      await p7.click('button.choirpill')
+      await p7.waitForSelector('.choir[role=dialog]')
+      if (await p7.locator('.choir summary:has-text("Join through a shared folder")').count()) throw new Error('folder join shown on Android')
       // The pure rule: no own scores, no reminder; new scores a month after a backup, reminder.
       const rule = await p7.evaluate(async () => {
         const n = await import('/src/lib/backupNudge.ts')

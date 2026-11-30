@@ -6,7 +6,7 @@
   // shared Dropbox / Google Drive folder.
   import { api, type ConductorInfo, type Membership, type Roster } from './api'
   import { isConductor, appName } from './edition.svelte'
-  import { t, i18n } from './i18n.svelte'
+  import { t, i18n, android } from './i18n.svelte'
   import { confirmBox } from './prompts.svelte'
   import { invoke } from '@tauri-apps/api/core'
 
@@ -426,7 +426,8 @@
           {#if touchOS}
             <button onclick={() => pickMemberFolder(m)} disabled={busy}>{t('choir.chooseFolder')}</button>
             {#if m.server && m.folder}<button onclick={() => setMemberFolder(m)} disabled={busy}>{t('choir.folderOff')}</button>{/if}
-          {:else if m.server}
+          {:else if m.server && !android}
+            <!-- Android has no folder picker yet and cannot read Drive by path: the server brings the sets. -->
             <input bind:value={folderInput[m.choir_id]} placeholder={t('choir.folderPh')} aria-label={t('choir.folderLabel')} />
             <button onclick={() => setMemberFolder(m)} disabled={busy}>{m.folder ? t('choir.folderOff') : t('choir.folderOn')}</button>
           {/if}
@@ -445,6 +446,7 @@
     <label>{t('choir.secret')} <input bind:value={secret} autocomplete="one-time-code" /></label>
     <p class="hint">{t('choir.secretHint')}</p>
     <div class="row"><button class="primary" disabled={busy || !link.trim() || !secret.trim()} onclick={join}>{t('choir.joinBtn')}</button></div>
+    {#if !android}
     <details>
       <summary>{t('choir.folderJoinTitle')}</summary>
       <p class="hint">{t('choir.folderJoinHint')}</p>
@@ -464,6 +466,7 @@
         <button class="primary" disabled={busy || !fj.folder.trim() || !fj.name.trim()} onclick={joinFolder}>{t('choir.folderJoinBtn')}</button>
       </div>
     </details>
+    {/if}
   {/if}
 
   {#if msg}<p role="status" class="msg">{msg}</p>{/if}
