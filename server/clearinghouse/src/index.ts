@@ -1,0 +1,471 @@
+// ChoirBird clearinghouse (docs/conductorbird.md, API v1). Plain fetch router over D1 and R2.
+import {
+  base32Decode,
+  base32Encode,
+  hashPassword,
+  newId,
+  newToken,
+  pbkdf2,
+  randomBytes,
+  sha256Hex,
+  timingSafeEqual,
+  verifyTotp,
+} from "./crypto";
+import { joinPage } from "./page";
+
+export interface Env {
+  DB: D1Database;
+  BUNDLES: R2Bucket;
+  REGISTRATION_CODE: string;
+  PUBLIC_URL: string;
+  /** Optional override of the 100 MB bundle limit (tests). */
+  MAX_BUNDLE_BYTES?: string;
+}
+
+export const INVITE_DAYS = 14;
+export const MAX_FAILURES = 5;
+export const MAX_BUNDLE_BYTES = 100 * 1024 * 1024;
+
+const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+
+class HttpError extends Error {
+  constructor(
+    public status: number,
+    public code: string,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+const fail = (status: number, code: string, message: string): never => {
+  throw new HttpError(status, code, message);
+};
+
+function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json; charset=utf-8" },
+  });
+}
+
+const now = () => Math.floor(Date.now() / 1000);
+
+function checkId(v: string, what: string): string {
+  if (!ID_RE.test(v)) fail(400, "bad_id", `Invalid ${what} id.`);
+  return v;
+}
+
+async function readJson(req: Request): Promise<Record<string, unknown>> {
+  let body: unknown;
+  try {
+    body = await req.json();
+  } catch {
+    return fail(400, "bad_json", "Body must be JSON.");
+  }
+  if (!body || typeof body !== "object" || Array.isArray(body)) fail(400, "bad_json", "Body must be a JSON object.");
+  return body as Record<string, unknown>;
+}
+
+function str(body: Record<string, unknown>, key: string, max = 200, required = true): string {
+  const v = body[key];
+  if (v === undefined || v === null || v === "") {
+    if (required) fail(400, "missing_field", `Field "${key}" is required.`);
+    return "";
+  }
+  if (typeof v !== "string") return fail(400, "bad_field", `Field "${key}" must be a string.`);
+  const t = v.trim();
+  if (required && !t) fail(400, "missing_field", `Field "${key}" is required.`);
+  if (t.length > max) fail(400, "bad_field", `Field "${key}" is too long.`);
+  return t;
+}
+
+function bearer(req: Request): string {
+  const h = req.headers.get("authorization") ?? "";
+  const m = /^Bearer\s+([A-Za-z0-9_-]{20,100})$/.exec(h);
+  if (!m) fail(401, "unauthorized", "Missing or malformed bearer key.");
+  return m![1];
+}
+
+interface Conductor {
+  id: string;
+  name: string;
+  public_key: string;
+}
+interface Member {
+  id: string;
+  choir_id: string;
+  name: string;
+  part: string;
+}
+type Caller = { kind: "conductor"; conductor: Conductor } | { kind: "member"; member: Member };
+
+async function caller(req: Request, env: Env): Promise<Caller> {
+  const h = await sha256Hex(bearer(req));
+  const c = await env.DB.prepare("SELECT id, name, public_key FROM conductors WHERE key_hash = ?")
+    .bind(h)
+    .first<Conductor>();
+  if (c) return { kind: "conductor", conductor: c };
+  const m = await env.DB.prepare("SELECT id, choir_id, name, part FROM members WHERE key_hash = ? AND revoked = 0")
+    .bind(h)
+    .first<Member>();
+  if (m) return { kind: "member", member: m };
+  return fail(401, "unauthorized", "Unknown or revoked key.");
+}
+
+async function conductorOnly(req: Request, env: Env): Promise<Conductor> {
+  const c = await caller(req, env);
+  if (c.kind !== "conductor") fail(403, "forbidden", "Only the conductor may do this.");
+  return (c as { conductor: Conductor }).conductor;
+}
+
+async function ownChoir(env: Env, conductor: Conductor, choirId: string) {
+  checkId(choirId, "choir");
+  const choir = await env.DB.prepare("SELECT id, conductor_id, name FROM choirs WHERE id = ?")
+    .bind(choirId)
+    .first<{ id: string; conductor_id: string; name: string }>();
+  if (!choir) fail(404, "not_found", "No such choir.");
+  if (choir!.conductor_id !== conductor.id) fail(403, "forbidden", "Not your choir.");
+  return choir!;
+}
+
+/** Conductor owning the choir or member of it. */
+async function choirReader(req: Request, env: Env, choirId: string): Promise<Caller> {
+  checkId(choirId, "choir");
+  const c = await caller(req, env);
+  if (c.kind === "conductor") await ownChoir(env, c.conductor, choirId);
+  else if (c.member.choir_id !== choirId) fail(403, "forbidden", "Not a member of this choir.");
+  return c;
+}
+
+const r2Key = (choir: string, set: string) => `choirs/${choir}/sets/${set}.cantorset`;
+
+async function route(req: Request, env: Env): Promise<Response> {
+  const url = new URL(req.url);
+  const parts = url.pathname.split("/").filter(Boolean);
+  const m = req.method;
+  // Index into the full path: ["v1", "choirs", <choir>, <sub>, <id>].
+  const p = (i: number) => {
+    try {
+      return decodeURIComponent(parts[i] ?? "");
+    } catch {
+      return fail(400, "bad_id", "Invalid path.");
+    }
+  };
+
+  if (parts[0] === "j" && parts.length === 2 && m === "GET") {
+    const invite = checkId(p(1), "invite");
+    return new Response(joinPage(env.PUBLIC_URL, invite), {
+      headers: {
+        "content-type": "text/html; charset=utf-8",
+        "content-security-policy":
+          "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'",
+        "referrer-policy": "no-referrer",
+        "cache-control": "no-store",
+      },
+    });
+  }
+
+  if (parts[0] !== "v1") fail(404, "not_found", "No such route.");
+  const r = parts.slice(1);
+
+  // POST /v1/conductors
+  if (r.length === 1 && r[0] === "conductors" && m === "POST") {
+    const body = await readJson(req);
+    const code = typeof body.registration_code === "string" ? body.registration_code : "";
+    if (!env.REGISTRATION_CODE || !code || !timingSafeEqual(code, env.REGISTRATION_CODE))
+      fail(401, "bad_registration_code", "Wrong registration code.");
+    const name = str(body, "name");
+    const email = str(body, "email", 254);
+    if (!/^[^\s@]+@[^\s@]+$/.test(email)) fail(400, "bad_field", "Invalid email.");
+    const publicKey = str(body, "public_key", 100);
+    if (!/^[A-Za-z0-9_-]{43}$/.test(publicKey)) fail(400, "bad_field", "public_key must be a base64url Ed25519 key.");
+    const id = newId();
+    const key = newToken();
+    await env.DB.prepare(
+      "INSERT INTO conductors (id, name, email, public_key, key_hash, created) VALUES (?, ?, ?, ?, ?, ?)",
+    )
+      .bind(id, name, email, publicKey, await sha256Hex(key), now())
+      .run();
+    return json({ conductor_id: id, key }, 201);
+  }
+
+  // /v1/choirs
+  if (r[0] === "choirs" && r.length === 1) {
+    const c = await conductorOnly(req, env);
+    if (m === "POST") {
+      const body = await readJson(req);
+      const name = str(body, "name");
+      const id = newId();
+      const secret = base32Encode(randomBytes(20));
+      await env.DB.prepare(
+        "INSERT INTO choirs (id, conductor_id, name, rehearsal_secret, created) VALUES (?, ?, ?, ?, ?)",
+      )
+        .bind(id, c.id, name, secret, now())
+        .run();
+      return json({ choir_id: id, name, rehearsal_secret: secret }, 201);
+    }
+    if (m === "GET") {
+      const rows = await env.DB.prepare("SELECT id AS choir_id, name FROM choirs WHERE conductor_id = ? ORDER BY created")
+        .bind(c.id)
+        .all();
+      return json(rows.results);
+    }
+    fail(405, "method_not_allowed", "Method not allowed.");
+  }
+
+  if (r[0] === "choirs" && r.length >= 3) {
+    const choirId = p(2);
+    const sub = r[2];
+
+    if (sub === "members" && r.length === 3 && m === "GET") {
+      const c = await conductorOnly(req, env);
+      await ownChoir(env, c, choirId);
+      const members = await env.DB.prepare(
+        "SELECT id AS member_id, name, part, device_name, joined, revoked FROM members WHERE choir_id = ? ORDER BY joined",
+      )
+        .bind(choirId)
+        .all<Record<string, unknown>>();
+      const invites = await env.DB.prepare(
+        `SELECT id AS invite_id, name, part, email, method, expires, used, failures FROM invites
+         WHERE choir_id = ? ORDER BY created`,
+      )
+        .bind(choirId)
+        .all<Record<string, unknown>>();
+      return json({
+        members: members.results.map((x) => ({ ...x, revoked: !!x.revoked })),
+        invites: invites.results.map(({ failures, ...x }) => ({
+          ...x,
+          used: !!x.used,
+          locked: (failures as number) >= MAX_FAILURES,
+        })),
+      });
+    }
+
+    if (sub === "members" && r.length === 4 && m === "DELETE") {
+      const c = await conductorOnly(req, env);
+      await ownChoir(env, c, choirId);
+      const res = await env.DB.prepare("UPDATE members SET revoked = 1 WHERE id = ? AND choir_id = ?")
+        .bind(checkId(p(4), "member"), choirId)
+        .run();
+      if (!res.meta.changes) fail(404, "not_found", "No such member.");
+      return json({ ok: true });
+    }
+
+    if (sub === "invites" && r.length === 3 && m === "POST") {
+      const c = await conductorOnly(req, env);
+      await ownChoir(env, c, choirId);
+      const body = await readJson(req);
+      const name = str(body, "name");
+      const part = str(body, "part", 100, false);
+      const email = str(body, "email", 254, false);
+      const method = body.method;
+      if (method !== "password" && method !== "code") fail(400, "bad_field", 'method must be "password" or "code".');
+      let salt: string | null = null;
+      let hash: string | null = null;
+      if (method === "password") {
+        const pw = str(body, "password", 200);
+        if (pw.length < 4) fail(400, "bad_field", "Password is too short.");
+        ({ salt, hash } = await hashPassword(pw));
+      }
+      const id = newId();
+      const token = newToken();
+      const expires = now() + INVITE_DAYS * 86400;
+      await env.DB.prepare(
+        `INSERT INTO invites (id, choir_id, name, part, email, method, token_hash, password_salt, password_hash, expires, created)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+        .bind(id, choirId, name, part, email, method, await sha256Hex(token), salt, hash, expires, now())
+        .run();
+      const link = `${env.PUBLIC_URL.replace(/\/+$/, "")}/j/${id}#${token}`;
+      return json({ invite_id: id, token, link, expires }, 201);
+    }
+
+    if (sub === "invites" && r.length === 4 && m === "DELETE") {
+      const c = await conductorOnly(req, env);
+      await ownChoir(env, c, choirId);
+      const res = await env.DB.prepare("DELETE FROM invites WHERE id = ? AND choir_id = ?")
+        .bind(checkId(p(4), "invite"), choirId)
+        .run();
+      if (!res.meta.changes) fail(404, "not_found", "No such invite.");
+      return json({ ok: true });
+    }
+
+    if (sub === "sets" && r.length === 3 && m === "GET") {
+      await choirReader(req, env, choirId);
+      const rows = await env.DB.prepare(
+        "SELECT id AS set_id, name, version, sha256, size, updated FROM sets WHERE choir_id = ? ORDER BY name",
+      )
+        .bind(choirId)
+        .all();
+      return json(rows.results);
+    }
+
+    if (sub === "sets" && r.length === 4) {
+      const setId = p(4);
+      if (m === "GET") {
+        await choirReader(req, env, choirId);
+        checkId(setId, "set");
+        const row = await env.DB.prepare("SELECT version FROM sets WHERE choir_id = ? AND id = ?")
+          .bind(choirId, setId)
+          .first<{ version: number }>();
+        const obj = row && (await env.BUNDLES.get(r2Key(choirId, setId)));
+        if (!row || !obj) fail(404, "not_found", "No such set.");
+        return new Response(obj!.body, {
+          headers: { "content-type": "application/zip", etag: `"${row!.version}"` },
+        });
+      }
+      if (m === "PUT") {
+        const c = await conductorOnly(req, env);
+        await ownChoir(env, c, choirId);
+        checkId(setId, "set");
+        const limit = Number(env.MAX_BUNDLE_BYTES) || MAX_BUNDLE_BYTES;
+        if (Number(req.headers.get("content-length") ?? 0) > limit) fail(413, "too_large", "Bundle is too large.");
+        const vh = req.headers.get("x-set-version") ?? "";
+        if (!/^\d{1,15}$/.test(vh) || Number(vh) < 1) fail(400, "bad_version", "X-Set-Version must be a positive integer.");
+        const version = Number(vh);
+        let name = "";
+        try {
+          name = decodeURIComponent(req.headers.get("x-set-name") ?? "").trim();
+        } catch {
+          fail(400, "bad_name", "X-Set-Name must be URI-encoded.");
+        }
+        if (!name || name.length > 200) fail(400, "bad_name", "X-Set-Name is required (max 200 characters).");
+        const bytes = await req.arrayBuffer();
+        if (bytes.byteLength > limit) fail(413, "too_large", "Bundle is too large.");
+        if (bytes.byteLength === 0) fail(400, "empty_body", "Bundle is empty.");
+        const prev = await env.DB.prepare("SELECT version FROM sets WHERE choir_id = ? AND id = ?")
+          .bind(choirId, setId)
+          .first<{ version: number }>();
+        if (prev && version <= prev.version)
+          fail(409, "version_conflict", `Version must be higher than ${prev.version}.`);
+        const sha = await sha256Hex(bytes);
+        await env.BUNDLES.put(r2Key(choirId, setId), bytes, {
+          httpMetadata: { contentType: "application/zip" },
+          customMetadata: { version: String(version), sha256: sha },
+        });
+        await env.DB.prepare(
+          `INSERT INTO sets (choir_id, id, name, version, sha256, size, updated) VALUES (?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT (choir_id, id) DO UPDATE SET name = excluded.name, version = excluded.version,
+           sha256 = excluded.sha256, size = excluded.size, updated = excluded.updated`,
+        )
+          .bind(choirId, setId, name, version, sha, bytes.byteLength, now())
+          .run();
+        return json({ set_id: setId, version, sha256: sha, size: bytes.byteLength });
+      }
+      if (m === "DELETE") {
+        const c = await conductorOnly(req, env);
+        await ownChoir(env, c, choirId);
+        checkId(setId, "set");
+        const res = await env.DB.prepare("DELETE FROM sets WHERE choir_id = ? AND id = ?").bind(choirId, setId).run();
+        if (!res.meta.changes) fail(404, "not_found", "No such set.");
+        await env.BUNDLES.delete(r2Key(choirId, setId));
+        return json({ ok: true });
+      }
+    }
+  }
+
+  if (r.length === 1 && r[0] === "join" && m === "POST") return join(req, env);
+
+  if (r.length === 1 && r[0] === "me" && m === "GET") {
+    const c = await caller(req, env);
+    if (c.kind !== "member") return fail(403, "forbidden", "Only a member device key may do this.");
+    const choir = await env.DB.prepare("SELECT name FROM choirs WHERE id = ?")
+      .bind(c.member.choir_id)
+      .first<{ name: string }>();
+    return json({
+      choir_id: c.member.choir_id,
+      choir_name: choir?.name ?? "",
+      member_id: c.member.id,
+      name: c.member.name,
+      part: c.member.part,
+    });
+  }
+
+  return fail(404, "not_found", "No such route.");
+}
+
+interface InviteRow {
+  id: string;
+  choir_id: string;
+  name: string;
+  part: string;
+  method: "password" | "code";
+  token_hash: string;
+  password_salt: string | null;
+  password_hash: string | null;
+  expires: number;
+  used: number;
+  failures: number;
+}
+
+async function join(req: Request, env: Env): Promise<Response> {
+  const body = await readJson(req);
+  const inviteId = checkId(str(body, "invite_id", 64), "invite");
+  const token = str(body, "token", 100);
+  const secret = typeof body.secret === "string" ? body.secret.trim() : "";
+  if (!secret) fail(400, "missing_field", 'Field "secret" is required.');
+  if (secret.length > 200) fail(400, "bad_field", 'Field "secret" is too long.');
+  const deviceName = str(body, "device_name", 100, false) || "device";
+
+  const inv = await env.DB.prepare("SELECT * FROM invites WHERE id = ?").bind(inviteId).first<InviteRow>();
+  if (!inv) return fail(404, "not_found", "No such invite.");
+  if (!timingSafeEqual(await sha256Hex(token), inv.token_hash)) fail(401, "bad_token", "The link is not valid.");
+  if (inv.failures >= MAX_FAILURES) fail(423, "locked", "Too many wrong answers. Ask the conductor for a new invite.");
+  if (inv.used) fail(410, "used", "This invite has already been used.");
+  if (inv.expires < now()) fail(410, "expired", "This invite has expired.");
+
+  const choir = await env.DB.prepare(
+    `SELECT ch.id, ch.name, ch.rehearsal_secret, co.name AS conductor_name, co.public_key
+     FROM choirs ch JOIN conductors co ON co.id = ch.conductor_id WHERE ch.id = ?`,
+  )
+    .bind(inv.choir_id)
+    .first<{ id: string; name: string; rehearsal_secret: string; conductor_name: string; public_key: string }>();
+  if (!choir) return fail(404, "not_found", "The choir no longer exists.");
+
+  const ok =
+    inv.method === "password"
+      ? timingSafeEqual(await pbkdf2(secret, inv.password_salt ?? ""), inv.password_hash ?? "")
+      : await verifyTotp(base32Decode(choir.rehearsal_secret), secret.replace(/\s/g, ""), now());
+  if (!ok) {
+    const res = await env.DB.prepare("UPDATE invites SET failures = failures + 1 WHERE id = ? RETURNING failures")
+      .bind(inviteId)
+      .first<{ failures: number }>();
+    if ((res?.failures ?? 0) >= MAX_FAILURES)
+      fail(423, "locked", "Too many wrong answers. Ask the conductor for a new invite.");
+    fail(401, "bad_secret", inv.method === "password" ? "Wrong password." : "Wrong rehearsal code.");
+  }
+
+  const claim = await env.DB.prepare("UPDATE invites SET used = 1 WHERE id = ? AND used = 0").bind(inviteId).run();
+  if (!claim.meta.changes) fail(410, "used", "This invite has already been used.");
+
+  const memberId = newId();
+  const deviceKey = newToken();
+  await env.DB.prepare(
+    "INSERT INTO members (id, choir_id, name, part, device_name, key_hash, joined) VALUES (?, ?, ?, ?, ?, ?, ?)",
+  )
+    .bind(memberId, choir.id, inv.name, inv.part, deviceName, await sha256Hex(deviceKey), now())
+    .run();
+  return json({
+    choir_id: choir.id,
+    choir_name: choir.name,
+    conductor_name: choir.conductor_name,
+    conductor_key: choir.public_key,
+    member_id: memberId,
+    name: inv.name,
+    part: inv.part,
+    device_key: deviceKey,
+  });
+}
+
+export default {
+  async fetch(req: Request, env: Env): Promise<Response> {
+    try {
+      return await route(req, env);
+    } catch (e) {
+      if (e instanceof HttpError) return json({ error: e.code, message: e.message }, e.status);
+      console.error(e);
+      return json({ error: "internal", message: "Internal error." }, 500);
+    }
+  },
+} satisfies ExportedHandler<Env>;

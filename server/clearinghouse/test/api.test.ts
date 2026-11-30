@@ -1,0 +1,429 @@
+// Clearinghouse API tests (docs/conductorbird.md). Named by PRD requirement: COND-04, COND-05, COND-06, COND-08.
+import { SELF } from "cloudflare:test";
+import { env } from "cloudflare:workers";
+import { describe, expect, it } from "vitest";
+import { b64url, base32Decode, hotp, sha256Hex, totp, verifyTotp } from "../src/crypto";
+
+const BASE = "https://ch.example";
+const PUBKEY = b64url(new Uint8Array(32).fill(7));
+
+type Json = Record<string, any>;
+
+async function call(method: string, path: string, opts: { key?: string; body?: unknown; headers?: Record<string, string>; raw?: BodyInit } = {}) {
+  const headers: Record<string, string> = { ...(opts.headers ?? {}) };
+  if (opts.key) headers.authorization = `Bearer ${opts.key}`;
+  let body: BodyInit | undefined = opts.raw;
+  if (opts.body !== undefined) {
+    headers["content-type"] = "application/json";
+    body = typeof opts.body === "string" ? opts.body : JSON.stringify(opts.body);
+  }
+  return SELF.fetch(BASE + path, { method, headers, body });
+}
+
+async function expectError(res: Response, status: number, code?: string) {
+  expect(res.status).toBe(status);
+  const j = (await res.json()) as Json;
+  expect(typeof j.error).toBe("string");
+  expect(typeof j.message).toBe("string");
+  if (code) expect(j.error).toBe(code);
+}
+
+async function register(name = "Anna Dirigent") {
+  const res = await call("POST", "/v1/conductors", {
+    body: { registration_code: "test-registration-code", name, email: "anna@example.org", public_key: PUBKEY },
+  });
+  expect(res.status).toBe(201);
+  return (await res.json()) as { conductor_id: string; key: string };
+}
+
+async function choir(key: string, name = "Kammarkören") {
+  const res = await call("POST", "/v1/choirs", { key, body: { name } });
+  expect(res.status).toBe(201);
+  return (await res.json()) as { choir_id: string; name: string; rehearsal_secret: string };
+}
+
+async function invite(key: string, choirId: string, extra: Json = { method: "password", password: "blue river stone" }) {
+  const res = await call("POST", `/v1/choirs/${choirId}/invites`, {
+    key,
+    body: { name: "Bertil", part: "Tenor 1", email: "bertil@example.org", ...extra },
+  });
+  expect(res.status).toBe(201);
+  return (await res.json()) as { invite_id: string; token: string; link: string; expires: number };
+}
+
+function join(inv: { invite_id: string; token: string }, secret: string) {
+  return call("POST", "/v1/join", { body: { invite_id: inv.invite_id, token: inv.token, secret, device_name: "iPad" } });
+}
+
+/** Conductor, choir and a joined member. */
+async function setup() {
+  const c = await register();
+  const ch = await choir(c.key);
+  const inv = await invite(c.key, ch.choir_id);
+  const res = await join(inv, "blue river stone");
+  expect(res.status).toBe(200);
+  const m = (await res.json()) as Json;
+  return { c, ch, inv, m };
+}
+
+function publish(key: string, choirId: string, setId: string, bytes: Uint8Array, version: number, name = "Vårkonsert") {
+  return call("PUT", `/v1/choirs/${choirId}/sets/${setId}`, {
+    key,
+    raw: bytes,
+    headers: { "content-type": "application/zip", "x-set-version": String(version), "x-set-name": encodeURIComponent(name) },
+  });
+}
+
+const bundle = (n = 300) => Uint8Array.from({ length: n }, (_, i) => (i * 31 + 7) & 255);
+
+describe("COND-04 conductors and choirs", () => {
+  it("cond_04 conductor registers with the code", async () => {
+    const c = await register();
+    expect(c.conductor_id).toMatch(/^[A-Za-z0-9_-]+$/);
+    expect(c.key).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    const row = await env.DB.prepare("SELECT key_hash FROM conductors WHERE id = ?").bind(c.conductor_id).first<Json>();
+    expect(row!.key_hash).toBe(await sha256Hex(c.key));
+  });
+
+  it("cond_04 wrong or missing registration code gets 401", async () => {
+    const body = { name: "X", email: "x@example.org", public_key: PUBKEY };
+    await expectError(await call("POST", "/v1/conductors", { body: { ...body, registration_code: "nope" } }), 401);
+    await expectError(await call("POST", "/v1/conductors", { body }), 401);
+  });
+
+  it("cond_04 registration validates input with 400", async () => {
+    const ok = { registration_code: "test-registration-code", name: "X", email: "x@example.org", public_key: PUBKEY };
+    await expectError(await call("POST", "/v1/conductors", { body: "{not json" }), 400, "bad_json");
+    await expectError(await call("POST", "/v1/conductors", { body: { ...ok, name: "" } }), 400);
+    await expectError(await call("POST", "/v1/conductors", { body: { ...ok, email: "nope" } }), 400);
+    await expectError(await call("POST", "/v1/conductors", { body: { ...ok, public_key: "short" } }), 400);
+  });
+
+  it("cond_04 conductor creates and lists choirs", async () => {
+    const c = await register();
+    const ch = await choir(c.key, "Motettkören");
+    expect(ch.name).toBe("Motettkören");
+    expect(base32Decode(ch.rehearsal_secret).length).toBe(20);
+    const list = (await (await call("GET", "/v1/choirs", { key: c.key })).json()) as Json[];
+    expect(list).toEqual([{ choir_id: ch.choir_id, name: "Motettkören" }]);
+    const other = await register("Other");
+    expect(await (await call("GET", "/v1/choirs", { key: other.key })).json()).toEqual([]);
+  });
+
+  it("cond_04 missing or bad key gets 401", async () => {
+    await expectError(await call("GET", "/v1/choirs"), 401);
+    await expectError(await call("GET", "/v1/choirs", { key: "x".repeat(43) }), 401);
+    await expectError(await call("POST", "/v1/choirs", { body: { name: "A" } }), 401);
+    await expectError(await call("GET", "/v1/me"), 401);
+  });
+
+  it("cond_04 member key or another conductor gets 403", async () => {
+    const { c, ch, m } = await setup();
+    await expectError(await call("GET", "/v1/choirs", { key: m.device_key }), 403);
+    await expectError(await call("POST", "/v1/choirs", { key: m.device_key, body: { name: "A" } }), 403);
+    await expectError(await call("GET", `/v1/choirs/${ch.choir_id}/members`, { key: m.device_key }), 403);
+    await expectError(await call("POST", `/v1/choirs/${ch.choir_id}/invites`, { key: m.device_key, body: {} }), 403);
+    const other = await register("Other");
+    await expectError(await call("GET", `/v1/choirs/${ch.choir_id}/members`, { key: other.key }), 403);
+    await expectError(
+      await call("POST", `/v1/choirs/${ch.choir_id}/invites`, { key: other.key, body: { name: "x", method: "code" } }),
+      403,
+    );
+    await expectError(await call("GET", `/v1/choirs/${ch.choir_id}/sets`, { key: other.key }), 403);
+    await expectError(await call("GET", "/v1/me", { key: c.key }), 403);
+  });
+
+  it("cond_04 conductor invites a member and gets a link", async () => {
+    const c = await register();
+    const ch = await choir(c.key);
+    const inv = await invite(c.key, ch.choir_id);
+    expect(inv.token).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(inv.link).toBe(`https://ch.example/j/${inv.invite_id}#${inv.token}`);
+    const days = (inv.expires - Date.now() / 1000) / 86400;
+    expect(days).toBeGreaterThan(13.99);
+    expect(days).toBeLessThanOrEqual(14);
+    const row = await env.DB.prepare("SELECT * FROM invites WHERE id = ?").bind(inv.invite_id).first<Json>();
+    expect(row!.token_hash).toBe(await sha256Hex(inv.token));
+    expect(row!.password_hash).not.toContain("blue");
+    expect(row!.password_salt).toMatch(/^[0-9a-f]{32}$/);
+  });
+
+  it("cond_04 invite validates input with 400 and unknown choir 404", async () => {
+    const c = await register();
+    const ch = await choir(c.key);
+    const p = `/v1/choirs/${ch.choir_id}/invites`;
+    await expectError(await call("POST", p, { key: c.key, body: { name: "x", method: "sms" } }), 400);
+    await expectError(await call("POST", p, { key: c.key, body: { name: "x", method: "password" } }), 400);
+    await expectError(await call("POST", p, { key: c.key, body: { method: "code" } }), 400);
+    await expectError(await call("POST", "/v1/choirs/nochoir/invites", { key: c.key, body: { name: "x", method: "code" } }), 404);
+    await expectError(await call("POST", "/v1/choirs/bad$id/invites", { key: c.key, body: { name: "x", method: "code" } }), 400);
+  });
+
+  it("cond_04 unknown route gets 404 json", async () => {
+    await expectError(await call("GET", "/v1/nothing"), 404, "not_found");
+    await expectError(await call("GET", "/"), 404);
+  });
+});
+
+describe("COND-05 joining", () => {
+  it("cond_05 right password joins once and returns a device key", async () => {
+    const { c, ch, inv, m } = await setup();
+    expect(m).toMatchObject({
+      choir_id: ch.choir_id,
+      choir_name: "Kammarkören",
+      conductor_name: "Anna Dirigent",
+      conductor_key: PUBKEY,
+      name: "Bertil",
+      part: "Tenor 1",
+    });
+    expect(m.device_key).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    const me = (await (await call("GET", "/v1/me", { key: m.device_key })).json()) as Json;
+    expect(me).toEqual({ choir_id: ch.choir_id, choir_name: "Kammarkören", member_id: m.member_id, name: "Bertil", part: "Tenor 1" });
+    await expectError(await join(inv, "blue river stone"), 410, "used");
+    const list = (await (await call("GET", `/v1/choirs/${ch.choir_id}/members`, { key: c.key })).json()) as Json;
+    expect(list.invites[0]).toMatchObject({ invite_id: inv.invite_id, used: true, locked: false, method: "password" });
+    expect(list.members[0]).toMatchObject({ member_id: m.member_id, name: "Bertil", device_name: "iPad", revoked: false });
+  });
+
+  it("cond_05 wrong password fails with 401", async () => {
+    const c = await register();
+    const ch = await choir(c.key);
+    const inv = await invite(c.key, ch.choir_id);
+    await expectError(await join(inv, "red river stone"), 401, "bad_secret");
+    expect((await join(inv, "blue river stone")).status).toBe(200);
+  });
+
+  it("cond_05 wrong password five times locks the invite", async () => {
+    const c = await register();
+    const ch = await choir(c.key);
+    const inv = await invite(c.key, ch.choir_id);
+    for (let i = 0; i < 4; i++) await expectError(await join(inv, `wrong ${i}`), 401);
+    await expectError(await join(inv, "wrong 5"), 423, "locked");
+    await expectError(await join(inv, "blue river stone"), 423, "locked");
+    const list = (await (await call("GET", `/v1/choirs/${ch.choir_id}/members`, { key: c.key })).json()) as Json;
+    expect(list.invites[0].locked).toBe(true);
+  });
+
+  it("cond_05 current rehearsal code joins", async () => {
+    const c = await register();
+    const ch = await choir(c.key);
+    const inv = await invite(c.key, ch.choir_id, { method: "code" });
+    const code = await totp(base32Decode(ch.rehearsal_secret), Math.floor(Date.now() / 1000));
+    expect((await join(inv, code)).status).toBe(200);
+  });
+
+  it("cond_05 wrong rehearsal code fails", async () => {
+    const c = await register();
+    const ch = await choir(c.key);
+    const inv = await invite(c.key, ch.choir_id, { method: "code" });
+    const secret = base32Decode(ch.rehearsal_secret);
+    const t = Math.floor(Date.now() / 1000);
+    const valid = new Set([await totp(secret, t - 30), await totp(secret, t), await totp(secret, t + 30), await totp(secret, t + 60)]);
+    let wrong = "000000";
+    while (valid.has(wrong)) wrong = String(Number(wrong) + 1).padStart(6, "0");
+    await expectError(await join(inv, wrong), 401, "bad_secret");
+    await expectError(await join(inv, "abc"), 401);
+  });
+
+  it("cond_05 totp allows one step of drift", async () => {
+    const secret = new TextEncoder().encode("12345678901234567890");
+    const t = 1_700_000_015;
+    expect(await verifyTotp(secret, await totp(secret, t - 30), t)).toBe(true);
+    expect(await verifyTotp(secret, await totp(secret, t + 30), t)).toBe(true);
+    expect(await verifyTotp(secret, await totp(secret, t), t)).toBe(true);
+    const far = await totp(secret, t - 90);
+    const near = new Set([await totp(secret, t - 30), await totp(secret, t), await totp(secret, t + 30)]);
+    if (!near.has(far)) expect(await verifyTotp(secret, far, t)).toBe(false);
+  });
+
+  it("cond_05 totp matches rfc 6238 vectors", async () => {
+    const secret = new TextEncoder().encode("12345678901234567890");
+    const vectors: [number, string][] = [
+      [59, "94287082"],
+      [1111111109, "07081804"],
+      [1111111111, "14050471"],
+      [1234567890, "89005924"],
+      [2000000000, "69279037"],
+      [20000000000, "65353130"],
+    ];
+    for (const [t, want] of vectors) {
+      expect(await totp(secret, t, 8)).toBe(want);
+      expect(await totp(secret, t, 6)).toBe(want.slice(2));
+    }
+    expect(await hotp(secret, 1, 6)).toBe("287082");
+  });
+
+  it("cond_05 expired invite fails with 410", async () => {
+    const c = await register();
+    const ch = await choir(c.key);
+    const inv = await invite(c.key, ch.choir_id);
+    await env.DB.prepare("UPDATE invites SET expires = ? WHERE id = ?").bind(Math.floor(Date.now() / 1000) - 1, inv.invite_id).run();
+    await expectError(await join(inv, "blue river stone"), 410, "expired");
+  });
+
+  it("cond_05 wrong token fails with 401 and unknown invite 404", async () => {
+    const c = await register();
+    const ch = await choir(c.key);
+    const inv = await invite(c.key, ch.choir_id);
+    await expectError(await join({ ...inv, token: "y".repeat(43) }, "blue river stone"), 401, "bad_token");
+    await expectError(await join({ ...inv, invite_id: "nosuchinvite" }, "blue river stone"), 404);
+    await expectError(await call("POST", "/v1/join", { body: { invite_id: inv.invite_id, token: inv.token } }), 400);
+    await expectError(await call("POST", "/v1/join", { body: { invite_id: "../x", token: inv.token, secret: "s" } }), 400);
+  });
+
+  it("cond_05 join page offers the app link without external resources", async () => {
+    const res = await call("GET", "/j/abcDEF_123");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toContain("text/html");
+    expect(res.headers.get("content-security-policy")).toContain("default-src 'none'");
+    const html = await res.text();
+    expect(html).toContain('<html lang="en">');
+    expect(html).toContain("choirbird://join?server=");
+    expect(html).toContain("location.hash");
+    expect(html).toContain('"server":"https://ch.example"');
+    expect(html).toContain('"invite":"abcDEF_123"');
+    expect(html).toContain("Copy the link");
+    expect(html).not.toMatch(/(src|href)="https?:/);
+    await expectError(await call("GET", "/j/bad%24id"), 400);
+  });
+});
+
+describe("COND-06 publishing sets", () => {
+  it("cond_06 publish then pull returns identical bytes", async () => {
+    const { c, ch, m } = await setup();
+    const bytes = bundle();
+    const res = await publish(c.key, ch.choir_id, "spring", bytes, 1);
+    expect(res.status).toBe(200);
+    const meta = (await res.json()) as Json;
+    expect(meta).toEqual({ set_id: "spring", version: 1, sha256: await sha256Hex(bytes), size: bytes.length });
+    const obj = await env.BUNDLES.get(`choirs/${ch.choir_id}/sets/spring.cantorset`);
+    expect(obj).not.toBeNull();
+    await obj!.arrayBuffer();
+    for (const key of [m.device_key, c.key]) {
+      const pull = await call("GET", `/v1/choirs/${ch.choir_id}/sets/spring`, { key });
+      expect(pull.status).toBe(200);
+      expect(pull.headers.get("etag")).toBe('"1"');
+      const got = new Uint8Array(await pull.arrayBuffer());
+      expect(await sha256Hex(got)).toBe(meta.sha256);
+      expect(got).toEqual(bytes);
+    }
+    const list = (await (await call("GET", `/v1/choirs/${ch.choir_id}/sets`, { key: m.device_key })).json()) as Json[];
+    expect(list).toHaveLength(1);
+    expect(list[0]).toMatchObject({ set_id: "spring", name: "Vårkonsert", version: 1, sha256: meta.sha256, size: 300 });
+  });
+
+  it("cond_06 newer version replaces and same version gets 409", async () => {
+    const { c, ch, m } = await setup();
+    expect((await publish(c.key, ch.choir_id, "s1", bundle(10), 2)).status).toBe(200);
+    await expectError(await publish(c.key, ch.choir_id, "s1", bundle(11), 2), 409, "version_conflict");
+    await expectError(await publish(c.key, ch.choir_id, "s1", bundle(11), 1), 409);
+    expect((await publish(c.key, ch.choir_id, "s1", bundle(12), 3, "Renamed")).status).toBe(200);
+    const pull = await call("GET", `/v1/choirs/${ch.choir_id}/sets/s1`, { key: m.device_key });
+    expect(pull.headers.get("etag")).toBe('"3"');
+    expect(new Uint8Array(await pull.arrayBuffer())).toEqual(bundle(12));
+  });
+
+  it("cond_06 member cannot publish", async () => {
+    const { ch, m } = await setup();
+    await expectError(await publish(m.device_key, ch.choir_id, "s", bundle(), 1), 403);
+    await expectError(await call("DELETE", `/v1/choirs/${ch.choir_id}/sets/s`, { key: m.device_key }), 403);
+  });
+
+  it("cond_06 too large bundle gets 413", async () => {
+    const { c, ch } = await setup();
+    await expectError(await publish(c.key, ch.choir_id, "big", bundle(2048), 1), 413, "too_large");
+  });
+
+  it("cond_06 publish validates headers and ids with 400", async () => {
+    const { c, ch } = await setup();
+    await expectError(await publish(c.key, ch.choir_id, "s", bundle(), 0), 400);
+    await expectError(
+      await call("PUT", `/v1/choirs/${ch.choir_id}/sets/s`, { key: c.key, raw: bundle(), headers: { "x-set-version": "1" } }),
+      400,
+    );
+    await expectError(
+      await call("PUT", `/v1/choirs/${ch.choir_id}/sets/s`, {
+        key: c.key,
+        raw: bundle(),
+        headers: { "x-set-version": "1", "x-set-name": "%E0%A4%A" },
+      }),
+      400,
+    );
+    await expectError(await publish(c.key, ch.choir_id, "bad.id", bundle(), 1), 400);
+    await expectError(await publish(c.key, ch.choir_id, "s", new Uint8Array(0), 1), 400);
+  });
+
+  it("cond_06 member of another choir gets 403 and missing set 404", async () => {
+    const a = await setup();
+    const b = await setup();
+    expect((await publish(a.c.key, a.ch.choir_id, "s", bundle(), 1)).status).toBe(200);
+    await expectError(await call("GET", `/v1/choirs/${a.ch.choir_id}/sets/s`, { key: b.m.device_key }), 403);
+    await expectError(await call("GET", `/v1/choirs/${a.ch.choir_id}/sets`, { key: b.m.device_key }), 403);
+    await expectError(await call("GET", `/v1/choirs/${a.ch.choir_id}/sets/none`, { key: a.m.device_key }), 404);
+    await expectError(await publish(b.c.key, a.ch.choir_id, "s", bundle(), 5), 403);
+  });
+
+  it("cond_06 conductor deletes a set", async () => {
+    const { c, ch, m } = await setup();
+    expect((await publish(c.key, ch.choir_id, "s", bundle(), 1)).status).toBe(200);
+    const del = await call("DELETE", `/v1/choirs/${ch.choir_id}/sets/s`, { key: c.key });
+    expect(await del.json()).toEqual({ ok: true });
+    expect(await env.BUNDLES.get(`choirs/${ch.choir_id}/sets/s.cantorset`)).toBeNull();
+    await expectError(await call("GET", `/v1/choirs/${ch.choir_id}/sets/s`, { key: m.device_key }), 404);
+    await expectError(await call("DELETE", `/v1/choirs/${ch.choir_id}/sets/s`, { key: c.key }), 404);
+  });
+});
+
+describe("COND-08 member management", () => {
+  it("cond_08 revoked member gets 401", async () => {
+    const { c, ch, m } = await setup();
+    expect((await publish(c.key, ch.choir_id, "s", bundle(), 1)).status).toBe(200);
+    expect((await call("GET", `/v1/choirs/${ch.choir_id}/sets/s`, { key: m.device_key })).status).toBe(200);
+    const del = await call("DELETE", `/v1/choirs/${ch.choir_id}/members/${m.member_id}`, { key: c.key });
+    expect(await del.json()).toEqual({ ok: true });
+    await expectError(await call("GET", `/v1/choirs/${ch.choir_id}/sets/s`, { key: m.device_key }), 401);
+    await expectError(await call("GET", `/v1/choirs/${ch.choir_id}/sets`, { key: m.device_key }), 401);
+    await expectError(await call("GET", "/v1/me", { key: m.device_key }), 401);
+    const list = (await (await call("GET", `/v1/choirs/${ch.choir_id}/members`, { key: c.key })).json()) as Json;
+    expect(list.members[0].revoked).toBe(true);
+  });
+
+  it("cond_08 conductor lists members and invites", async () => {
+    const { c, ch, m } = await setup();
+    const open = await invite(c.key, ch.choir_id, { method: "code", name: "Cecilia", part: "Alt 2" });
+    const list = (await (await call("GET", `/v1/choirs/${ch.choir_id}/members`, { key: c.key })).json()) as Json;
+    expect(list.members).toHaveLength(1);
+    expect(Object.keys(list.members[0]).sort()).toEqual(["device_name", "joined", "member_id", "name", "part", "revoked"]);
+    expect(list.members[0].member_id).toBe(m.member_id);
+    expect(list.invites).toHaveLength(2);
+    const ci = list.invites.find((i: Json) => i.invite_id === open.invite_id);
+    expect(ci).toEqual({
+      invite_id: open.invite_id,
+      name: "Cecilia",
+      part: "Alt 2",
+      email: "bertil@example.org",
+      method: "code",
+      expires: open.expires,
+      used: false,
+      locked: false,
+    });
+  });
+
+  it("cond_08 conductor deletes an invite", async () => {
+    const c = await register();
+    const ch = await choir(c.key);
+    const inv = await invite(c.key, ch.choir_id);
+    const del = await call("DELETE", `/v1/choirs/${ch.choir_id}/invites/${inv.invite_id}`, { key: c.key });
+    expect(await del.json()).toEqual({ ok: true });
+    await expectError(await join(inv, "blue river stone"), 404);
+    await expectError(await call("DELETE", `/v1/choirs/${ch.choir_id}/invites/${inv.invite_id}`, { key: c.key }), 404);
+  });
+
+  it("cond_08 revoking an unknown member gets 404 and other conductor 403", async () => {
+    const { c, ch, m } = await setup();
+    await expectError(await call("DELETE", `/v1/choirs/${ch.choir_id}/members/nobody`, { key: c.key }), 404);
+    const other = await register("Other");
+    await expectError(await call("DELETE", `/v1/choirs/${ch.choir_id}/members/${m.member_id}`, { key: other.key }), 403);
+    await expectError(await call("DELETE", `/v1/choirs/${ch.choir_id}/members/${m.member_id}`, { key: m.device_key }), 403);
+  });
+});

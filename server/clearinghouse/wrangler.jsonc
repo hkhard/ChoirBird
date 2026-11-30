@@ -1,0 +1,16 @@
+{
+  // ChoirBird clearinghouse. Private until the firm decision (README.md).
+  "name": "choirbird-clearinghouse",
+  "main": "src/index.ts",
+  "compatibility_date": "2025-09-01",
+  "vars": { "PUBLIC_URL": "http://localhost:8787" },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "choirbird-clearinghouse",
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "r2_buckets": [{ "binding": "BUNDLES", "bucket_name": "choirbird-bundles" }]
+}
