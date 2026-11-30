@@ -80,6 +80,20 @@ Mozart's Lacrymosa is included so you can try it straight away.
 
 ChoirBird is free software (GNU AGPL-3.0). The source is linked in About ChoirBird › Licence.
 
+## What to Test (build 1.1.2)
+
+Svenska:
+• Nytt: öppna inbjudan direkt. Tryck "Öppna i ChoirBird" på sidan i mejlet; appen öppnas med inbjudan ifylld och du skriver bara lösenordet.
+• Notläsning ur PDF och skanningar är säkrare, och takterna får rätt längd. Efter inläsningen kan du ange vad varje notsystem är (stämma, piano, gitarr …) under ••• › Stämmor.
+• Spelar stycket rätt efter "Läs in noterna"? Stämmer takterna med pappret?
+• Berätta vad som var svårt, gick fel eller saknas (skärmbild i TestFlight).
+
+English:
+• New: open the invitation directly. Tap "Open in ChoirBird" on the page from the email; the app opens with the invitation filled in and you only type the password.
+• Reading notes from PDFs and scans is more accurate, and bars come out the right length. After reading, tell ChoirBird what each staff is (voice, piano, guitar …) under ••• › Staves.
+• Does the piece play right after "Read the notes"? Do the bars match the paper?
+• Tell us what was hard, went wrong or is missing (screenshot in TestFlight).
+
 ## What to Test (build 1.1.1)
 
 Svenska:

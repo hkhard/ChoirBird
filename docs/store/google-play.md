@@ -98,10 +98,10 @@ For Android phones and tablets (Android 8 and later), in English and Swedish.
 
 ```
 • Scanning with the camera works again (it stopped with an error in 1.0.0).
+• Back up your library to Google Drive or Downloads; a reminder tells you when.
 • Join your choir: type the invitation code, or open the invitation link.
 • Reading notes from a PDF or scan is more accurate, and the bars come out the right length.
 • Tell ChoirBird what each staff is (voice, piano, guitar…) after reading.
-• Rename setlists; deleting one can also delete its own scores.
 • Fits better on screen on new phones and tablets.
 ```
 
@@ -173,10 +173,10 @@ För Android-telefoner och surfplattor (Android 8 och senare), på svenska och e
 
 ```
 • Skanning med kameran fungerar igen (den stannade med ett fel i 1.0.0).
+• Säkerhetskopiera biblioteket till Google Drive eller Nedladdningar; en påminnelse säger till.
 • Gå med i din kör: skriv inbjudningskoden eller öppna inbjudningslänken.
 • Notläsning ur PDF eller skanning blir säkrare, och takterna får rätt längd.
 • Ange vad varje notsystem är (stämma, piano, gitarr …) efter inläsningen.
-• Byt namn på spellistor; när du tar bort en kan dess egna noter följa med.
 • Passar skärmen bättre på nya telefoner och surfplattor.
 ```
 
