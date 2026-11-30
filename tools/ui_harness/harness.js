@@ -1568,9 +1568,12 @@ const H = Number(process.env.H || 1133)
     await page.waitForSelector('.choir [role=status] >> text=Conductor plan until')
     await page.click('.choir button:has-text("Connect")')
     await page.waitForSelector('.choir >> text=Hans at https://ch.example')
+    // No server choir yet: the dialog says how to get invitations.
+    await page.waitForSelector('.choir [role=note] >> text=Invitations with a code and password')
     await page.fill('.choir input[aria-label="New choir"]', 'Kammarkören')
     await page.click('.choir button:has-text("New choir")')
     await page.waitForFunction(() => document.querySelector('.choir select[aria-label="Choir"]')?.selectedOptions[0]?.textContent === 'Kammarkören')
+    if (await page.locator('.choir [role=note]').count()) throw new Error('server-choir hint still shown')
     // COND-05: the rehearsal code, big on screen.
     await page.click('.choir button:has-text("Show the code")')
     await page.waitForSelector('.choir .bigcode')

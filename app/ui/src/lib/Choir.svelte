@@ -279,7 +279,7 @@
             <label
               >{t('cond.choir')}
               <select bind:value={current} aria-label={t('cond.choir')}>
-                {#each info.choirs as c (c.choir_id)}<option value={c.choir_id}>{c.name}</option>{/each}
+                {#each info.choirs as c (c.choir_id)}<option value={c.choir_id}>{c.local ? t('cond.choirFolder', { name: c.name }) : c.name}</option>{/each}
               </select>
             </label>
           {/if}
@@ -288,6 +288,10 @@
             <button disabled={busy || !newChoir.trim()} onclick={createChoir}>{t('cond.newChoir')}</button>
           {/if}
         </div>
+        <!-- A folder choir has no invitations; say how to get them. -->
+        {#if info.registered && (!cur || cur.local)}
+          <p class="hint" role="note">{t('cond.serverChoirHint')}</p>
+        {/if}
       {:else}
         <p>{t('cond.startIntro')}</p>
         <label>{t('cond.name')} <input bind:value={myName} autocomplete="name" onblur={() => myName.trim() && myName.trim() !== info?.name && saveName()} /></label>
