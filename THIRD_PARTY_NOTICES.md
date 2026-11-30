@@ -273,6 +273,8 @@ music with the camera. It runs on the device in Google Play services.
 | schemars | 1.2.3 | MIT | crates.io |
 | schemars_derive | 0.8.22 | MIT | crates.io |
 | scopeguard | 1.2.0 | MIT OR Apache-2.0 | crates.io |
+| security-framework | 3.7.0 | MIT OR Apache-2.0 | crates.io |
+| security-framework-sys | 2.17.0 | MIT OR Apache-2.0 | crates.io |
 | selectors | 0.38.0 | MPL-2.0 | crates.io |
 | semver | 1.0.28 | MIT OR Apache-2.0 | crates.io |
 | serde | 1.0.229 | MIT OR Apache-2.0 | crates.io |
@@ -323,6 +325,7 @@ music with the camera. It runs on the device in Google Play services.
 | tauri | 2.12.7 | Apache-2.0 OR MIT | crates.io |
 | tauri-codegen | 2.7.6 | Apache-2.0 OR MIT | crates.io |
 | tauri-macros | 2.7.6 | Apache-2.0 OR MIT | crates.io |
+| tauri-plugin-deep-link | 2.6.3 | Apache-2.0 OR MIT | crates.io |
 | tauri-plugin-log | 2.10.2 | Apache-2.0 OR MIT | crates.io |
 | tauri-runtime | 2.12.4 | Apache-2.0 OR MIT | crates.io |
 | tauri-runtime-wry | 2.12.5 | Apache-2.0 OR MIT | crates.io |
@@ -346,6 +349,7 @@ music with the camera. It runs on the device in Google Play services.
 | tower-layer | 0.3.3 | MIT | crates.io |
 | tower-service | 0.3.3 | MIT | crates.io |
 | tracing | 0.1.44 | MIT | crates.io |
+| tracing-attributes | 0.1.31 | MIT | crates.io |
 | tracing-core | 0.1.36 | MIT | crates.io |
 | tray-icon | 0.25.1 | MIT OR Apache-2.0 | crates.io |
 | try-lock | 0.2.5 | MIT | crates.io |
