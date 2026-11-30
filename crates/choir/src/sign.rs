@@ -78,6 +78,17 @@ impl ConductorKey {
     pub fn public(&self) -> String {
         B64.encode(self.0.verifying_key().to_bytes())
     }
+    /// Is `key` a valid public key (base64url, Ed25519)?
+    pub fn check_public(key: &str) -> Result<(), String> {
+        let k: [u8; 32] = B64
+            .decode(key)
+            .ok()
+            .and_then(|v| v.try_into().ok())
+            .ok_or("not a key")?;
+        VerifyingKey::from_bytes(&k)
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
     /// The bundle with `signature.json` added (or replaced).
     pub fn sign_bundle(
         &self,

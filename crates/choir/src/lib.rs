@@ -67,6 +67,66 @@ fn save_json<T: Serialize>(path: &Path, v: &T) -> Result<(), String> {
     cantor_library::import::write_atomic(path, &b).map_err(|e| e.to_string())
 }
 
+/// COND-07: the file a conductor puts in a shared folder so members can
+/// join without a server. It names the choir and the conductor's public
+/// key; members compare [`fingerprint`] with the one the conductor shows.
+pub const CHOIR_CARD: &str = "ChoirBird choir.json";
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ChoirCard {
+    pub format: u32,
+    pub choir_id: String,
+    pub choir_name: String,
+    pub conductor_name: String,
+    pub conductor_key: String,
+}
+
+/// Write the choir card into `dir`.
+pub fn write_choir_card(dir: &Path, card: &ChoirCard) -> Result<PathBuf, String> {
+    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let p = dir.join(CHOIR_CARD);
+    save_json(&p, card)?;
+    Ok(p)
+}
+
+/// Read the choir card from `dir`.
+pub fn read_choir_card(dir: &Path) -> Result<ChoirCard, String> {
+    let p = dir.join(CHOIR_CARD);
+    let b = std::fs::read(&p).map_err(|_| {
+        format!(
+            "no \"{CHOIR_CARD}\" in {}: is this the choir's shared folder?",
+            dir.display()
+        )
+    })?;
+    let c: ChoirCard =
+        serde_json::from_slice(&b).map_err(|_| format!("{CHOIR_CARD} is damaged"))?;
+    if c.choir_id.is_empty() || c.conductor_key.is_empty() {
+        return Err(format!("{CHOIR_CARD} is incomplete"));
+    }
+    sign::ConductorKey::check_public(&c.conductor_key)
+        .map_err(|_| format!("{CHOIR_CARD} has no valid conductor key"))?;
+    Ok(c)
+}
+
+/// A short code for a conductor key ("K7QM-2XPA"), read aloud or shown so
+/// members can check that the folder's card is really their conductor's.
+pub fn fingerprint(public_key: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let h = Sha256::digest(public_key.as_bytes());
+    let s = totp::base32_encode(&h[..5]);
+    format!("{}-{}", &s[..4], &s[4..8])
+}
+
+/// A new random id for a choir with no server ("local-…").
+pub fn local_choir_id() -> Result<String, String> {
+    use base64::Engine;
+    Ok(format!(
+        "local-{}",
+        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(random::<9>()?)
+    ))
+}
+
 /// One choir this device has joined.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -120,6 +180,24 @@ impl Memberships {
             device_key: j.device_key,
             versions: old.versions,
             folder: old.folder,
+        });
+    }
+    /// COND-07: join through a shared folder (no server): trust the key on
+    /// the folder's choir card. Rejoining keeps the versions seen.
+    pub fn add_folder(&mut self, card: ChoirCard, folder: &str, name: &str, part: &str) {
+        let old = self.get(&card.choir_id).cloned().unwrap_or_default();
+        self.choirs.retain(|m| m.choir_id != card.choir_id);
+        self.choirs.push(Membership {
+            server: String::new(),
+            choir_id: card.choir_id,
+            choir_name: card.choir_name,
+            conductor_name: card.conductor_name,
+            conductor_key: card.conductor_key,
+            name: name.trim().to_string(),
+            part: part.trim().to_string(),
+            versions: old.versions,
+            folder: Some(folder.to_string()),
+            ..Default::default()
         });
     }
     pub fn get(&self, choir: &str) -> Option<&Membership> {
@@ -186,8 +264,12 @@ pub fn pull<T: Transport>(
         code: "not_member".into(),
         message: "not a member of this choir".into(),
     })?;
-    let c = Client::new(&m.server, transport);
     let mut out = Vec::new();
+    // COND-07: a choir joined through a folder has no server.
+    if m.server.is_empty() || m.device_key.is_empty() {
+        return Ok(out);
+    }
+    let c = Client::new(&m.server, transport);
     for s in c.sets(&m.device_key, choir)? {
         if s.version > ms.seen(choir, &s.set_id) {
             let b = c.download(&m.device_key, choir, &s.set_id)?;
@@ -298,6 +380,52 @@ impl ConductorState {
         }
         ConductorKey::from_seed(&self.signing_seed)
     }
+    /// COND-07: create a choir with no server. Its card goes into `folder`.
+    pub fn create_local_choir(
+        &mut self,
+        name: &str,
+        folder: &str,
+    ) -> Result<client::Choir, String> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("the choir needs a name".into());
+        }
+        if folder.trim().is_empty() {
+            return Err("choose the shared folder".into());
+        }
+        let c = client::Choir {
+            choir_id: local_choir_id()?,
+            name: name.to_string(),
+            rehearsal_secret: None,
+            local: true,
+        };
+        self.folders
+            .insert(c.choir_id.clone(), folder.trim().to_string());
+        self.choirs.push(c.clone());
+        if let Err(e) = self.write_card(&c.choir_id) {
+            self.choirs.pop();
+            self.folders.remove(&c.choir_id);
+            return Err(e);
+        }
+        Ok(c)
+    }
+    /// The card for `choir`, written into its shared folder (if it has one).
+    pub fn write_card(&mut self, choir: &str) -> Result<Option<PathBuf>, String> {
+        let Some(dir) = self.folders.get(choir).cloned() else {
+            return Ok(None);
+        };
+        let card = ChoirCard {
+            format: 1,
+            choir_id: choir.to_string(),
+            choir_name: self
+                .choir(choir)
+                .map(|c| c.name.clone())
+                .unwrap_or_default(),
+            conductor_name: self.name.clone(),
+            conductor_key: self.key()?.public(),
+        };
+        write_choir_card(Path::new(&dir), &card).map(Some)
+    }
     pub fn registered(&self) -> bool {
         !self.api_key.is_empty() && !self.server.is_empty()
     }
@@ -383,6 +511,72 @@ mod tests {
             }],
         )
         .unwrap()
+    }
+
+    #[test]
+    fn cond_07_folder_only_choir_card_join_and_sync_without_server() {
+        let dir = tmp("card");
+        let mut st = ConductorState {
+            name: "Hans".into(),
+            ..Default::default()
+        };
+        assert!(st.create_local_choir(" ", dir.to_str().unwrap()).is_err());
+        assert!(st.create_local_choir("Kören", "").is_err());
+        let c = st
+            .create_local_choir(" Kören ", dir.to_str().unwrap())
+            .unwrap();
+        assert!(c.local && c.choir_id.starts_with("local-") && c.name == "Kören");
+        let card = read_choir_card(&dir).unwrap();
+        let key = st.key().unwrap();
+        assert_eq!(card.conductor_key, key.public());
+        assert_eq!(
+            (card.choir_name.as_str(), card.conductor_name.as_str()),
+            ("Kören", "Hans")
+        );
+        let fp = fingerprint(&key.public());
+        assert_eq!(fp.len(), 9);
+        assert_eq!(fp, fingerprint(&card.conductor_key));
+        assert_ne!(fp, fingerprint(&ConductorKey::generate().unwrap().public()));
+        // A member joins from the card and gets the set from the folder.
+        let mut ms = Memberships::default();
+        ms.add_folder(card.clone(), dir.to_str().unwrap(), " Anna ", "Alt 1");
+        let m = ms.get(&c.choir_id).unwrap();
+        assert_eq!((m.name.as_str(), m.server.as_str()), ("Anna", ""));
+        let signed = key
+            .sign_bundle(&set_bundle("Genrep"), &c.choir_id, "s1", 1)
+            .unwrap();
+        write_to_folder(&dir, "Vår", &signed).unwrap();
+        let got = scan_folder(&dir, &ms);
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].2.conductor_name, "Hans");
+        // No server: pull asks nobody and gets nothing.
+        let fake = Fake::new(vec![]);
+        assert!(pull(&fake, &ms, &c.choir_id).unwrap().is_empty());
+        assert!(fake.sent.borrow().is_empty());
+        // Rejoining keeps the versions seen.
+        ms.record(&c.choir_id, "s1", 1);
+        ms.add_folder(card, dir.to_str().unwrap(), "Anna", "Alt 2");
+        assert_eq!(ms.get(&c.choir_id).unwrap().versions["s1"], 1);
+        assert_eq!(ms.choirs.len(), 1);
+    }
+
+    #[test]
+    fn cond_07_bad_choir_cards_are_refused() {
+        let dir = tmp("badcard");
+        assert!(read_choir_card(&dir).unwrap_err().contains("shared folder"));
+        std::fs::write(dir.join(CHOIR_CARD), b"{").unwrap();
+        assert!(read_choir_card(&dir).unwrap_err().contains("damaged"));
+        let mut c = ChoirCard {
+            format: 1,
+            choir_id: "x".into(),
+            conductor_key: "nope".into(),
+            ..Default::default()
+        };
+        write_choir_card(&dir, &c).unwrap();
+        assert!(read_choir_card(&dir).unwrap_err().contains("valid"));
+        c.choir_id.clear();
+        write_choir_card(&dir, &c).unwrap();
+        assert!(read_choir_card(&dir).unwrap_err().contains("incomplete"));
     }
 
     #[test]
@@ -524,6 +718,7 @@ mod tests {
             choir_id: "ch1".into(),
             name: "Kör".into(),
             rehearsal_secret: Some("ABC".into()),
+            local: false,
         });
         st.save(&p).unwrap();
         let back = ConductorState::load(&p);

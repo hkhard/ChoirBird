@@ -131,6 +131,33 @@ appear; on Android through the system folder picker). On each sync
 ChoirBird imports bundles whose signature it trusts and whose version is
 newer than the one it has. Unsigned or unknown-key bundles are ignored.
 
+### Without a server (folder-only choirs)
+
+A conductor can run a choir with no clearinghouse at all (added
+2026-11-30, because no server is deployed yet):
+
+1. ConductorBird: My choir, write your name, "New choir through a shared
+   folder": a choir name and a folder. The choir gets a random id
+   (`local-...`) and ConductorBird writes `ChoirBird choir.json` into the
+   folder: choir id and name, conductor name and the conductor's public
+   key (no secrets).
+2. The conductor shares the folder with the choir in Dropbox or Google
+   Drive. "Send to the choir" writes the signed set there; nothing is
+   uploaded.
+3. ChoirBird: My choir, "Join through a shared folder": the folder, name
+   and part. ChoirBird reads the card and from then on trusts that key
+   for that choir.
+4. **Check code.** Anyone who can write to the folder could swap the card
+   before a member joins. So both apps show a check code (the first 40
+   bits of SHA-256 of the key, base32, `K7QM-2XPA`); the conductor reads
+   theirs aloud at rehearsal and members compare. This is trust on first
+   use plus a fingerprint, the same idea as SSH host keys.
+
+What folder-only choirs cannot do: invitations by email, the rehearsal
+code, the member list and removing a member (anyone with the folder can
+read the sets; stop sharing the folder to remove someone). A choir can
+later move to a server by creating a server choir.
+
 Direct Dropbox and Google Drive API access (OAuth) is not built: it needs
 app registrations with those companies, which wait for the firm.
 

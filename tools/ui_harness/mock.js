@@ -116,9 +116,28 @@ exports.setup = async function setup(page, dir) {
         choir_join: ({ link, secret }) => {
           if (!/\/j\/[A-Za-z0-9_-]+#/.test(link)) throw 'not a ChoirBird invite link'
           if (secret !== 'viola-lark-motet-42' && secret !== '123456') throw 'wrong password or code (401)'
-          const m = { choir_id: 'ch1', choir_name: 'Kammarkören', conductor_name: 'Hans', name: 'Bo', part: 'Tenor 1', server: 'https://ch.example', folder: null, sets: 0 }
+          const m = { choir_id: 'ch1', choir_name: 'Kammarkören', conductor_name: 'Hans', name: 'Bo', part: 'Tenor 1', server: 'https://ch.example', folder: null, sets: 0, fingerprint: 'K7QM-2XPA' }
           store.memberships = [m]
           return m
+        },
+        choir_join_folder: ({ folder, name, part }) => {
+          if (!store.choirCards?.[folder]) throw `no "ChoirBird choir.json" in ${folder}: is this the choir's shared folder?`
+          const c = store.choirCards[folder]
+          const m = { choir_id: c.choir_id, choir_name: c.choir_name, conductor_name: c.conductor_name, name, part, server: '', folder, sets: 0, fingerprint: 'K7QM-2XPA' }
+          store.memberships = [...(store.memberships ?? []).filter((x) => x.choir_id !== c.choir_id), m]
+          return m
+        },
+        conductor_set_name: ({ name }) => {
+          store.conductor = { ...handlers.conductor_info(), name }
+          return store.conductor
+        },
+        conductor_create_local_choir: ({ name, folder }) => {
+          const info = handlers.conductor_info()
+          if (!info.name) throw 'write your name first'
+          const c = { choir_id: 'local-' + (info.choirs.length + 1), name, folder, local: true }
+          store.conductor = { ...info, choirs: [...info.choirs, c] }
+          store.choirCards = { ...(store.choirCards ?? {}), [folder]: { choir_id: c.choir_id, choir_name: name, conductor_name: info.name } }
+          return c
         },
         choir_leave: ({ choir }) => {
           store.memberships = (store.memberships ?? []).filter((m) => m.choir_id !== choir)
@@ -137,14 +156,14 @@ exports.setup = async function setup(page, dir) {
           return { imported: incoming.map((s) => s.name), errors: [], setlists: incoming.map((s) => s.id) }
         },
         conductor_info: () =>
-          store.conductor ?? { registered: false, server: '', name: '', email: '', public_key: 'PK', choirs: [] },
+          store.conductor ?? { registered: false, server: '', name: '', email: '', public_key: 'PK', fingerprint: 'K7QM-2XPA', choirs: [] },
         conductor_register: ({ server, code, name, email }) => {
           if (code !== 'rc') throw 'wrong registration code (401)'
-          store.conductor = { registered: true, server, name, email, public_key: 'PK', choirs: [] }
+          store.conductor = { registered: true, server, name, email, public_key: 'PK', fingerprint: 'K7QM-2XPA', choirs: [] }
           return store.conductor
         },
         conductor_create_choir: ({ name }) => {
-          const c = { choir_id: 'ch' + (store.conductor.choirs.length + 1), name, folder: null }
+          const c = { choir_id: 'ch' + (store.conductor.choirs.length + 1), name, folder: null, local: false }
           store.conductor.choirs.push(c)
           return c
         },

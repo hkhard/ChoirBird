@@ -133,6 +133,8 @@ export interface Membership {
   server: string
   folder: string | null
   sets: number
+  /** COND-07: the conductor key's check code ("K7QM-2XPA"). */
+  fingerprint: string
 }
 
 export interface ChoirSyncReport {
@@ -145,6 +147,8 @@ export interface ConductorChoir {
   choir_id: string
   name: string
   folder: string | null
+  /** COND-07: no server, shared only through the folder. */
+  local: boolean
 }
 
 export interface ConductorInfo {
@@ -153,6 +157,7 @@ export interface ConductorInfo {
   name: string
   email: string
   public_key: string
+  fingerprint: string
   choirs: ConductorChoir[]
 }
 
@@ -212,6 +217,11 @@ export const api = {
   conductorRegister: (server: string, code: string, name: string, email: string) =>
     invoke<ConductorInfo>('conductor_register', { server, code, name, email }),
   conductorCreateChoir: (name: string) => invoke<ConductorChoir>('conductor_create_choir', { name }),
+  conductorSetName: (name: string) => invoke<ConductorInfo>('conductor_set_name', { name }),
+  conductorCreateLocalChoir: (name: string, folder: string) =>
+    invoke<ConductorChoir>('conductor_create_local_choir', { name, folder }),
+  choirJoinFolder: (folder: string, name: string, part: string) =>
+    invoke<Membership>('choir_join_folder', { folder, name, part }),
   conductorRehearsalCode: (choir: string) => invoke<{ code: string; seconds_left: number }>('conductor_rehearsal_code', { choir }),
   conductorRoster: (choir: string) => invoke<Roster>('conductor_roster', { choir }),
   conductorSuggestPassword: () => invoke<string>('conductor_suggest_password'),

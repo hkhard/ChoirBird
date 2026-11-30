@@ -493,7 +493,7 @@
   async function publishList(sl: Setlist) {
     try {
       const info = await api.conductorInfo()
-      if (!info.registered || !info.choirs.length) {
+      if (!info.choirs.length) {
         notice = t('set.noChoir')
         choirOpen = true
         return

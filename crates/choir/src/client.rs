@@ -69,6 +69,9 @@ pub struct Choir {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rehearsal_secret: Option<String>,
+    /// COND-07: a choir with no server, shared only through a folder.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub local: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

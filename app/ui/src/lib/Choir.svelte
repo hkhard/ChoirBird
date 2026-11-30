@@ -73,6 +73,17 @@
     })
   let folderInput: Record<string, string> = $state({})
 
+  // COND-07: join through the choir's shared folder (no server).
+  let fj = $state({ folder: '', name: '', part: '' })
+  const joinFolder = () =>
+    run(async () => {
+      const m = await api.choirJoinFolder(fj.folder.trim(), fj.name.trim(), fj.part.trim())
+      fj = { folder: '', name: '', part: '' }
+      await refresh()
+      await sync()
+      msg = t('choir.joinedFolder', { choir: m.choir_name, code: m.fingerprint }) + ' ' + msg
+    })
+
   // ----------------------------------------------------------- conductor
   let info: ConductorInfo | null = $state(null)
   let reg = $state({ server: 'https://', code: '', name: '', email: '' })
@@ -87,6 +98,7 @@
 
   async function loadInfo() {
     info = await api.conductorInfo()
+    if (!myName) myName = info.name
     if (!current && info.choirs.length) current = info.choirs[0].choir_id
     folder = info.choirs.find((c) => c.choir_id === current)?.folder ?? ''
   }
@@ -95,6 +107,7 @@
   $effect(() => {
     if (!isConductor() || !current || !info?.registered) return
     roster = null
+    if (info.choirs.find((c) => c.choir_id === current)?.local) return
     folder = info.choirs.find((c) => c.choir_id === current)?.folder ?? ''
     api
       .conductorRoster(current)
@@ -118,6 +131,25 @@
     tick()
     return () => (stop = true)
   })
+
+  // COND-07: no server; choirs shared through a Dropbox/Drive folder.
+  let myName = $state('')
+  let local = $state({ name: '', folder: '' })
+  let showServer = $state(false)
+  const saveName = () =>
+    run(async () => {
+      info = await api.conductorSetName(myName.trim())
+    })
+  const createLocal = () =>
+    run(async () => {
+      if (!info?.name && myName.trim()) info = await api.conductorSetName(myName.trim())
+      const c = await api.conductorCreateLocalChoir(local.name.trim(), local.folder.trim())
+      local = { name: '', folder: '' }
+      await loadInfo()
+      current = c.choir_id
+      msg = t('cond.localMade', { choir: c.name })
+    })
+  const cur = $derived(info?.choirs.find((c) => c.choir_id === current) ?? null)
 
   const register = () =>
     run(async () => {
@@ -200,27 +232,67 @@
   <h3>{isConductor() ? t('cond.title') : t('choir.title')}</h3>
 
   {#if isConductor()}
-    {#if info && !info.registered}
-      <p>{t('cond.registerIntro')}</p>
-      <label>{t('cond.server')} <input bind:value={reg.server} autocomplete="url" /></label>
-      <label>{t('cond.code')} <input bind:value={reg.code} type="password" autocomplete="off" /></label>
-      <label>{t('cond.name')} <input bind:value={reg.name} autocomplete="name" /></label>
-      <label>{t('cond.email')} <input bind:value={reg.email} type="email" autocomplete="email" /></label>
-      <div class="row"><button class="primary" disabled={busy} onclick={register}>{t('cond.register')}</button></div>
-    {:else if info}
-      <p class="hint">{t('cond.signedIn', { name: info.name, server: info.server })}</p>
-      <div class="row">
-        <label
-          >{t('cond.choir')}
-          <select bind:value={current} aria-label={t('cond.choir')}>
-            {#each info.choirs as c (c.choir_id)}<option value={c.choir_id}>{c.name}</option>{/each}
-          </select>
-        </label>
-        <input bind:value={newChoir} placeholder={t('cond.newChoirPh')} aria-label={t('cond.newChoir')} />
-        <button disabled={busy || !newChoir.trim()} onclick={createChoir}>{t('cond.newChoir')}</button>
-      </div>
+    {#if info}
+      {#if info.choirs.length || info.registered}
+        <p class="hint">
+          {info.registered ? t('cond.signedIn', { name: info.name, server: info.server }) : t('cond.noServer', { name: info.name })}
+        </p>
+        <div class="row">
+          {#if info.choirs.length}
+            <label
+              >{t('cond.choir')}
+              <select bind:value={current} aria-label={t('cond.choir')}>
+                {#each info.choirs as c (c.choir_id)}<option value={c.choir_id}>{c.name}</option>{/each}
+              </select>
+            </label>
+          {/if}
+          {#if info.registered}
+            <input bind:value={newChoir} placeholder={t('cond.newChoirPh')} aria-label={t('cond.newChoir')} />
+            <button disabled={busy || !newChoir.trim()} onclick={createChoir}>{t('cond.newChoir')}</button>
+          {/if}
+        </div>
+      {:else}
+        <p>{t('cond.startIntro')}</p>
+        <label>{t('cond.name')} <input bind:value={myName} autocomplete="name" onblur={() => myName.trim() && myName.trim() !== info?.name && saveName()} /></label>
+      {/if}
 
-      {#if current}
+      <details open={!info.choirs.length}>
+        <summary>{t('cond.localTitle')}</summary>
+        <p class="hint">{t('cond.localIntro')}</p>
+        <div class="grid">
+          <label>{t('cond.choirName')} <input bind:value={local.name} /></label>
+          <label>{t('cond.folder')} <input bind:value={local.folder} placeholder="~/Dropbox/Kören" class="wide" /></label>
+        </div>
+        <div class="row">
+          <button class="primary" disabled={busy || !local.name.trim() || !local.folder.trim() || !(info.name || myName.trim())} onclick={createLocal}
+            >{t('cond.localCreate')}</button
+          >
+        </div>
+      </details>
+
+      {#if !info.registered}
+        <details bind:open={showServer}>
+          <summary>{t('cond.serverTitle')}</summary>
+          <p class="hint">{t('cond.registerIntro')}</p>
+          <label>{t('cond.server')} <input bind:value={reg.server} autocomplete="url" /></label>
+          <label>{t('cond.code')} <input bind:value={reg.code} type="password" autocomplete="off" /></label>
+          <label>{t('cond.name')} <input bind:value={reg.name} autocomplete="name" /></label>
+          <label>{t('cond.email')} <input bind:value={reg.email} type="email" autocomplete="email" /></label>
+          <div class="row"><button class="primary" disabled={busy} onclick={register}>{t('cond.register')}</button></div>
+        </details>
+      {/if}
+
+      {#if cur?.local}
+        <h4>{t('cond.localJoinTitle')}</h4>
+        <p class="hint">{t('cond.localJoinHint', { folder: cur.folder ?? '' })}</p>
+        <p class="fp">{t('cond.checkCode')} <b class="pw">{info.fingerprint}</b></p>
+        <h4>{t('cond.folder')}</h4>
+        <div class="row">
+          <input bind:value={folder} aria-label={t('cond.folder')} class="wide" />
+          <button onclick={saveFolder} disabled={busy || !folder.trim()}>{t('common.save')}</button>
+        </div>
+      {/if}
+      {#if current && cur && !cur.local}
         <h4>{t('cond.codeTitle')}</h4>
         <p class="hint">{t('cond.codeHint')}</p>
         <div class="row">
@@ -304,9 +376,12 @@
         <p><b>{m.choir_name}</b> · {t('choir.conductor', { name: m.conductor_name })}</p>
         <p class="hint">{t('choir.you', { name: m.name, part: m.part || '–' })}</p>
         {#if m.folder}<p class="hint">{t('choir.folder', { folder: m.folder })}</p>{/if}
+        <p class="hint">{t('cond.checkCode')} <b>{m.fingerprint}</b></p>
         <div class="row">
-          <input bind:value={folderInput[m.choir_id]} placeholder={t('choir.folderPh')} aria-label={t('choir.folderLabel')} />
-          <button onclick={() => setMemberFolder(m)} disabled={busy}>{m.folder ? t('choir.folderOff') : t('choir.folderOn')}</button>
+          {#if m.server}
+            <input bind:value={folderInput[m.choir_id]} placeholder={t('choir.folderPh')} aria-label={t('choir.folderLabel')} />
+            <button onclick={() => setMemberFolder(m)} disabled={busy}>{m.folder ? t('choir.folderOff') : t('choir.folderOn')}</button>
+          {/if}
           <button onclick={() => leave(m)} disabled={busy}>{t('choir.leave')}</button>
         </div>
       </div>
@@ -322,6 +397,18 @@
     <label>{t('choir.secret')} <input bind:value={secret} autocomplete="one-time-code" /></label>
     <p class="hint">{t('choir.secretHint')}</p>
     <div class="row"><button class="primary" disabled={busy || !link.trim() || !secret.trim()} onclick={join}>{t('choir.joinBtn')}</button></div>
+    <details>
+      <summary>{t('choir.folderJoinTitle')}</summary>
+      <p class="hint">{t('choir.folderJoinHint')}</p>
+      <div class="grid">
+        <label>{t('choir.folderLabel')} <input bind:value={fj.folder} placeholder={t('choir.folderPh')} class="wide" /></label>
+        <label>{t('cond.memberName')} <input bind:value={fj.name} autocomplete="name" /></label>
+        <label>{t('cond.part')} <input bind:value={fj.part} placeholder="Alt 1" /></label>
+      </div>
+      <div class="row">
+        <button class="primary" disabled={busy || !fj.folder.trim() || !fj.name.trim()} onclick={joinFolder}>{t('choir.folderJoinBtn')}</button>
+      </div>
+    </details>
   {/if}
 
   {#if msg}<p role="status" class="msg">{msg}</p>{/if}
@@ -402,6 +489,21 @@
   .hint {
     font-size: 0.8125rem;
     color: var(--ink-muted);
+  }
+  details {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+  }
+  summary {
+    cursor: pointer;
+    font-weight: 600;
+    min-height: 2.75rem;
+    display: flex;
+    align-items: center;
+  }
+  .fp {
+    font-size: 1.125rem;
   }
   .bigcode {
     font-size: 4rem;

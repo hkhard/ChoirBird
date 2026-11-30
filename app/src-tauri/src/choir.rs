@@ -138,6 +138,8 @@ pub struct MembershipView {
     server: String,
     folder: Option<String>,
     sets: usize,
+    /// COND-07: the conductor key's short code, to compare.
+    fingerprint: String,
 }
 
 fn views(ms: &Memberships) -> Vec<MembershipView> {
@@ -152,6 +154,7 @@ fn views(ms: &Memberships) -> Vec<MembershipView> {
             server: m.server.clone(),
             folder: m.folder.clone(),
             sets: m.versions.len(),
+            fingerprint: cantor_choir::fingerprint(&m.conductor_key),
         })
         .collect()
 }
@@ -210,6 +213,45 @@ pub async fn choir_join(
         .ok_or_else(|| "joined, but not saved".into())
 }
 
+/// COND-07: join through the choir's shared folder (no server). The
+/// folder holds the conductor's choir card; the member then compares its
+/// fingerprint with the one the conductor shows.
+#[tauri::command]
+pub fn choir_join_folder(
+    folder: String,
+    name: String,
+    part: String,
+    paths: State<'_, Paths>,
+) -> Result<MembershipView, String> {
+    let folder = expand_home(folder.trim());
+    if name.trim().is_empty() {
+        return Err("write your name".into());
+    }
+    let card = cantor_choir::read_choir_card(std::path::Path::new(&folder))?;
+    let choir = card.choir_id.clone();
+    let p = memberships_path(&paths);
+    let mut ms = Memberships::load(&p);
+    ms.add_folder(card, &folder, &name, &part);
+    ms.save(&p)?;
+    let mut st = store(&paths);
+    if st.member().is_empty() {
+        st.set_member(name.trim());
+        save_store(&st)?;
+    }
+    views(&ms)
+        .into_iter()
+        .find(|v| v.choir_id == choir)
+        .ok_or_else(|| "joined, but not saved".into())
+}
+
+/// `~/Dropbox/Kören` → `/Users/me/Dropbox/Kören` (desktop).
+pub fn expand_home(p: &str) -> String {
+    match (p.strip_prefix("~/"), std::env::var("HOME")) {
+        (Some(rest), Ok(h)) if !h.is_empty() => format!("{}/{rest}", h.trim_end_matches('/')),
+        _ => p.to_string(),
+    }
+}
+
 #[tauri::command]
 pub fn choir_leave(choir: String, paths: State<'_, Paths>) -> Result<(), String> {
     let p = memberships_path(&paths);
@@ -229,7 +271,12 @@ pub fn choir_set_folder(
     let p = memberships_path(&paths);
     let mut ms = Memberships::load(&p);
     let m = ms.get_mut(&choir).ok_or("not a member of this choir")?;
-    m.folder = folder.filter(|f| !f.trim().is_empty());
+    if m.server.is_empty() && folder.as_deref().is_none_or(|f| f.trim().is_empty()) {
+        return Err("this choir is shared only through its folder".into());
+    }
+    m.folder = folder
+        .filter(|f| !f.trim().is_empty())
+        .map(|f| expand_home(f.trim()));
     ms.save(&p)
 }
 
@@ -318,6 +365,8 @@ pub struct ConductorView {
     name: String,
     email: String,
     public_key: String,
+    /// COND-07: short code of the key, for members to compare.
+    fingerprint: String,
     choirs: Vec<ChoirView>,
 }
 
@@ -326,6 +375,8 @@ pub struct ChoirView {
     choir_id: String,
     name: String,
     folder: Option<String>,
+    /// COND-07: no server; shared only through the folder.
+    local: bool,
 }
 
 fn conductor_view(st: &mut ConductorState) -> Result<ConductorView, String> {
@@ -335,6 +386,7 @@ fn conductor_view(st: &mut ConductorState) -> Result<ConductorView, String> {
         server: st.server.clone(),
         name: st.name.clone(),
         email: st.email.clone(),
+        fingerprint: cantor_choir::fingerprint(&key),
         public_key: key,
         choirs: st
             .choirs
@@ -343,6 +395,7 @@ fn conductor_view(st: &mut ConductorState) -> Result<ConductorView, String> {
                 choir_id: c.choir_id.clone(),
                 name: c.name.clone(),
                 folder: st.folders.get(&c.choir_id).cloned(),
+                local: c.local,
             })
             .collect(),
     })
@@ -387,7 +440,7 @@ pub async fn conductor_register(
         st.server = server;
         st.conductor_id = r.conductor_id;
         st.api_key = r.key;
-        st.name = name;
+        st.name = name.trim().to_string();
         st.email = email;
         st.save(&p)?;
         conductor_view(&mut st)
@@ -396,8 +449,52 @@ pub async fn conductor_register(
     .map_err(|e| e.to_string())?
 }
 
+/// COND-07: the conductor's name without a server (folder-only choirs).
+#[tauri::command]
+pub fn conductor_set_name(name: String, paths: State<'_, Paths>) -> Result<ConductorView, String> {
+    need_conductor()?;
+    if name.trim().is_empty() {
+        return Err("write your name".into());
+    }
+    let p = conductor_path(&paths);
+    let mut st = ConductorState::load(&p);
+    st.name = name.trim().to_string();
+    // The cards carry the name.
+    let ids: Vec<String> = st.folders.keys().cloned().collect();
+    for c in ids {
+        st.write_card(&c)?;
+    }
+    st.save(&p)?;
+    conductor_view(&mut st)
+}
+
+/// COND-07: a choir with no server, shared through `folder` (Dropbox,
+/// Google Drive). Writes the choir card members join with.
+#[tauri::command]
+pub fn conductor_create_local_choir(
+    name: String,
+    folder: String,
+    paths: State<'_, Paths>,
+) -> Result<ChoirView, String> {
+    need_conductor()?;
+    let p = conductor_path(&paths);
+    let mut st = ConductorState::load(&p);
+    if st.name.trim().is_empty() {
+        return Err("write your name first".into());
+    }
+    let c = st.create_local_choir(&name, &expand_home(folder.trim()))?;
+    st.save(&p)?;
+    Ok(ChoirView {
+        folder: st.folders.get(&c.choir_id).cloned(),
+        choir_id: c.choir_id,
+        name: c.name,
+        local: true,
+    })
+}
+
 fn with_conductor<R: Send + 'static>(
     app: &tauri::AppHandle,
+    need_server: bool,
     f: impl FnOnce(&Paths, &mut ConductorState) -> Result<R, String> + Send + 'static,
 ) -> tauri::async_runtime::JoinHandle<Result<R, String>> {
     use tauri::Manager;
@@ -406,8 +503,8 @@ fn with_conductor<R: Send + 'static>(
         need_conductor()?;
         let p = conductor_path(&paths);
         let mut st = ConductorState::load(&p);
-        if !st.registered() {
-            return Err("register ConductorBird first".into());
+        if need_server && !st.registered() {
+            return Err("connect ConductorBird to a server first".into());
         }
         let r = f(&paths, &mut st)?;
         st.save(&p)?;
@@ -426,7 +523,7 @@ pub async fn conductor_create_choir(
     name: String,
     app: tauri::AppHandle,
 ) -> Result<ChoirView, String> {
-    join_conductor(with_conductor(&app, move |_, st| {
+    join_conductor(with_conductor(&app, true, move |_, st| {
         let c = Client::new(&st.server, &Http)
             .create_choir(&st.api_key, name.trim())
             .map_err(err)?;
@@ -434,6 +531,7 @@ pub async fn conductor_create_choir(
             choir_id: c.choir_id.clone(),
             name: c.name.clone(),
             folder: None,
+            local: false,
         };
         st.choirs.push(c);
         Ok(v)
@@ -478,7 +576,7 @@ pub async fn conductor_roster(
     choir: String,
     app: tauri::AppHandle,
 ) -> Result<client::Roster, String> {
-    join_conductor(with_conductor(&app, move |_, st| {
+    join_conductor(with_conductor(&app, true, move |_, st| {
         Client::new(&st.server, &Http)
             .roster(&st.api_key, &choir)
             .map_err(err)
@@ -519,7 +617,7 @@ pub async fn conductor_invite(
     if method == "password" && password.as_deref().map_or(0, |p| p.trim().len()) < 8 {
         return Err("the password needs at least 8 characters".into());
     }
-    join_conductor(with_conductor(&app, move |_, st| {
+    join_conductor(with_conductor(&app, true, move |_, st| {
         let inv = Client::new(&st.server, &Http)
             .invite(
                 &st.api_key,
@@ -552,7 +650,7 @@ pub async fn conductor_revoke(
     member: String,
     app: tauri::AppHandle,
 ) -> Result<(), String> {
-    join_conductor(with_conductor(&app, move |_, st| {
+    join_conductor(with_conductor(&app, true, move |_, st| {
         Client::new(&st.server, &Http)
             .revoke(&st.api_key, &choir, &member)
             .map_err(err)
@@ -566,7 +664,7 @@ pub async fn conductor_delete_invite(
     invite: String,
     app: tauri::AppHandle,
 ) -> Result<(), String> {
-    join_conductor(with_conductor(&app, move |_, st| {
+    join_conductor(with_conductor(&app, true, move |_, st| {
         Client::new(&st.server, &Http)
             .delete_invite(&st.api_key, &choir, &invite)
             .map_err(err)
@@ -584,9 +682,16 @@ pub fn conductor_set_folder(
     need_conductor()?;
     let p = conductor_path(&paths);
     let mut st = ConductorState::load(&p);
+    let local = st.choir(&choir).ok_or("unknown choir")?.local;
     match folder.filter(|f| !f.trim().is_empty()) {
-        Some(f) => st.folders.insert(choir, f),
-        None => st.folders.remove(&choir),
+        Some(f) => {
+            st.folders.insert(choir.clone(), expand_home(f.trim()));
+            st.write_card(&choir)?;
+        }
+        None if local => return Err("this choir is shared only through its folder".into()),
+        None => {
+            st.folders.remove(&choir);
+        }
     };
     st.save(&p)
 }
@@ -613,7 +718,7 @@ pub fn conductor_open_mail(url: String) -> Result<(), String> {
     }
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Debug)]
 pub struct PublishReport {
     set_id: String,
     version: u64,
@@ -631,7 +736,7 @@ pub async fn conductor_publish(
     choir: String,
     app: tauri::AppHandle,
 ) -> Result<PublishReport, String> {
-    join_conductor(with_conductor(&app, move |paths, st| {
+    join_conductor(with_conductor(&app, false, move |paths, st| {
         publish_with(paths, st, &setlist, &choir, &Http)
     }))
     .await
@@ -644,7 +749,16 @@ pub fn publish_with<T: Transport>(
     choir: &str,
     t: &T,
 ) -> Result<PublishReport, String> {
-    let cname = st.choir(choir).ok_or("unknown choir")?.name.clone();
+    let (cname, local) = st
+        .choir(choir)
+        .map(|c| (c.name.clone(), c.local))
+        .ok_or("unknown choir")?;
+    if !local && !st.registered() {
+        return Err("connect ConductorBird to a server first".into());
+    }
+    if local && !st.folders.contains_key(choir) {
+        return Err("choose the choir's shared folder".into());
+    }
     let name = store(paths)
         .setlist(setlist)
         .ok_or("the setlist does not exist")?
@@ -678,20 +792,22 @@ pub fn publish_with<T: Transport>(
         ),
         None => None,
     };
-    Client::new(&st.server, t)
-        .publish(
-            &st.api_key,
-            choir,
-            &next.set_id,
-            &name,
-            next.version,
-            signed,
-        )
-        .map_err(err)?;
+    if !local {
+        Client::new(&st.server, t)
+            .publish(
+                &st.api_key,
+                choir,
+                &next.set_id,
+                &name,
+                next.version,
+                signed,
+            )
+            .map_err(err)?;
+    }
     let rep = PublishReport {
         set_id: next.set_id.clone(),
         version: next.version,
-        uploaded: true,
+        uploaded: !local,
         folder_file,
     };
     st.mark_published(setlist, next);
@@ -714,6 +830,83 @@ mod cond_e2e {
             scores: d.join("bundled"),
             user: d,
             soundfont: PathBuf::new(),
+        }
+    }
+
+    /// Never reached: a folder-only choir must not talk to a server.
+    struct NoNet;
+    impl Transport for NoNet {
+        fn send(&self, r: client::Request) -> Result<client::Response, String> {
+            panic!("network call to {}", r.url)
+        }
+    }
+
+    #[test]
+    fn cond_07_folder_only_publish_and_join_without_a_server() {
+        let cp = paths("fconductor");
+        std::fs::write(cp.user.join("Ave.pdf"), b"%PDF-1.4 ave").unwrap();
+        let mut lib = store(&cp);
+        let sl = lib.create_setlist("Julkonsert");
+        {
+            let s = lib.setlist_mut(&sl).unwrap();
+            s.items.push(SetItem::Score {
+                score: "1:Ave".into(),
+                start_page: None,
+                note: String::new(),
+            });
+            s.put_note(RehearsalNote {
+                date: "2026-12-01".into(),
+                title: "Genrep".into(),
+                ..Default::default()
+            });
+        }
+        save_store(&lib).unwrap();
+        let shared = cp.user.join("Dropbox/Kören");
+        let mut st = ConductorState {
+            name: "Hans".into(),
+            ..Default::default()
+        };
+        let c = st
+            .create_local_choir("Kammarkören", shared.to_str().unwrap())
+            .unwrap();
+        let rep = publish_with(&cp, &mut st, &sl, &c.choir_id, &NoNet).unwrap();
+        assert!(!rep.uploaded);
+        assert!(rep.folder_file.unwrap().ends_with("Julkonsert.cantorset"));
+
+        // The member: joins from the card, syncs, gets the notes.
+        let mp = paths("fmember");
+        let card = cantor_choir::read_choir_card(&shared).unwrap();
+        assert_eq!(
+            cantor_choir::fingerprint(&card.conductor_key),
+            cantor_choir::fingerprint(&st.key().unwrap().public())
+        );
+        let mut ms = Memberships::default();
+        ms.add_folder(card, shared.to_str().unwrap(), "Anna", "Alt 1");
+        ms.save(&memberships_path(&mp)).unwrap();
+        let r = choir_sync_with(&mp, &NoNet);
+        assert_eq!(r.imported, vec!["Julkonsert".to_string()], "{:?}", r.errors);
+        assert!(r.errors.is_empty(), "{:?}", r.errors);
+        let got = store(&mp);
+        let s = got.setlist(&r.setlists[0]).unwrap();
+        assert_eq!(s.origin.as_ref().unwrap().conductor_name, "Hans");
+        assert_eq!(s.rehearsal[0].title, "Genrep");
+        // Nothing new the second time; a new version comes through.
+        assert!(choir_sync_with(&mp, &NoNet).imported.is_empty());
+        publish_with(&cp, &mut st, &sl, &c.choir_id, &NoNet).unwrap();
+        assert_eq!(choir_sync_with(&mp, &NoNet).imported.len(), 1);
+        // A server choir is refused without a server.
+        st.choirs.push(client::Choir {
+            choir_id: "srv".into(),
+            name: "S".into(),
+            rehearsal_secret: None,
+            local: false,
+        });
+        assert!(publish_with(&cp, &mut st, &sl, "srv", &NoNet)
+            .unwrap_err()
+            .contains("server"));
+        assert_eq!(expand_home("/a/b"), "/a/b");
+        if let Ok(h) = std::env::var("HOME") {
+            assert_eq!(expand_home("~/x"), format!("{}/x", h.trim_end_matches('/')));
         }
     }
 
