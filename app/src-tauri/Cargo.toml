@@ -30,6 +30,7 @@ cantor-sync = { path = "../../crates/sync" }
 cantor-ocr = { path = "../../crates/ocr" }
 # COND: choir membership and ConductorBird (signed sets, clearinghouse).
 cantor-choir = { path = "../../crates/choir" }
+base64 = "0.22"
 ureq = { version = "3", default-features = false, features = ["rustls"] }
 cpal = "0.18"
 serde = { version = "1.0", features = ["derive"] }

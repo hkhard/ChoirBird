@@ -71,6 +71,64 @@ fn err(e: ApiError) -> String {
     e.to_string()
 }
 
+/// COND-07: a member's shared folder is kept as a token: a plain path
+/// (desktop, Android) or `bookmark:<base64>` (iOS, a security-scoped
+/// bookmark from the Files folder picker, so Dropbox and Google Drive
+/// folders stay readable across launches).
+pub const BOOKMARK: &str = "bookmark:";
+
+/// The path a folder token points at now (iOS: resolves the bookmark and
+/// starts security-scoped access).
+pub fn resolve_folder(token: &str) -> Option<PathBuf> {
+    use base64::Engine;
+    match token.strip_prefix(BOOKMARK) {
+        Some(b) => {
+            let b = base64::engine::general_purpose::STANDARD.decode(b).ok()?;
+            crate::folder::resolve(&b)
+        }
+        None => Some(PathBuf::from(expand_home(token))),
+    }
+}
+
+/// The name to show for a folder token ("Kören").
+pub fn folder_label(token: &str) -> String {
+    resolve_folder(token)
+        .and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_string()))
+        .unwrap_or_else(|| token.to_string())
+}
+
+/// COND-07: let the member choose the choir's shared folder with the
+/// system picker (iOS: Files, where Dropbox and Google Drive appear).
+/// Returns a folder token, or `None` if cancelled. Desktop: type the path.
+#[tauri::command]
+pub async fn choir_pick_folder(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    #[cfg(target_os = "ios")]
+    {
+        use base64::Engine;
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (etx, erx) = std::sync::mpsc::channel();
+        app.run_on_main_thread(move || {
+            let _ = etx.send(crate::folder::present(tx));
+        })
+        .map_err(|e| e.to_string())?;
+        erx.recv().map_err(|e| e.to_string())??;
+        let b = tauri::async_runtime::spawn_blocking(move || rx.recv().ok().flatten())
+            .await
+            .map_err(|e| e.to_string())?;
+        Ok(b.map(|b| {
+            format!(
+                "{BOOKMARK}{}",
+                base64::engine::general_purpose::STANDARD.encode(b)
+            )
+        }))
+    }
+    #[cfg(not(target_os = "ios"))]
+    {
+        let _ = app;
+        Err("type the folder's path".into())
+    }
+}
+
 pub fn memberships_path(paths: &Paths) -> PathBuf {
     paths.user.join(".choir").join("memberships.json")
 }
@@ -152,7 +210,7 @@ fn views(ms: &Memberships) -> Vec<MembershipView> {
             name: m.name.clone(),
             part: m.part.clone(),
             server: m.server.clone(),
-            folder: m.folder.clone(),
+            folder: m.folder.as_deref().map(folder_label),
             sets: m.versions.len(),
             fingerprint: cantor_choir::fingerprint(&m.conductor_key),
         })
@@ -223,11 +281,19 @@ pub fn choir_join_folder(
     part: String,
     paths: State<'_, Paths>,
 ) -> Result<MembershipView, String> {
-    let folder = expand_home(folder.trim());
+    let folder = folder.trim().to_string();
     if name.trim().is_empty() {
         return Err("write your name".into());
     }
-    let card = cantor_choir::read_choir_card(std::path::Path::new(&folder))?;
+    let dir =
+        resolve_folder(&folder).ok_or("the folder can no longer be opened; choose it again")?;
+    let card = cantor_choir::read_choir_card(&dir)?;
+    // Desktop paths are kept expanded; iOS keeps the bookmark.
+    let folder = if folder.starts_with(BOOKMARK) {
+        folder
+    } else {
+        expand_home(&folder)
+    };
     let choir = card.choir_id.clone();
     let p = memberships_path(&paths);
     let mut ms = Memberships::load(&p);
@@ -274,9 +340,14 @@ pub fn choir_set_folder(
     if m.server.is_empty() && folder.as_deref().is_none_or(|f| f.trim().is_empty()) {
         return Err("this choir is shared only through its folder".into());
     }
-    m.folder = folder
-        .filter(|f| !f.trim().is_empty())
-        .map(|f| expand_home(f.trim()));
+    m.folder = folder.filter(|f| !f.trim().is_empty()).map(|f| {
+        let f = f.trim();
+        if f.starts_with(BOOKMARK) {
+            f.to_string()
+        } else {
+            expand_home(f)
+        }
+    });
     ms.save(&p)
 }
 
@@ -315,7 +386,14 @@ pub fn choir_sync_with<T: Transport>(paths: &Paths, t: &T) -> ChoirSyncReport {
             Err(e) => rep.errors.push(format!("{}: {e}", m.choir_name)),
         }
         if let Some(f) = &m.folder {
-            for (p, b, _) in cantor_choir::scan_folder(std::path::Path::new(f), &ms) {
+            let Some(dir) = resolve_folder(f) else {
+                rep.errors.push(format!(
+                    "{}: the shared folder can no longer be opened; choose it again",
+                    m.choir_name
+                ));
+                continue;
+            };
+            for (p, b, _) in cantor_choir::scan_folder(&dir, &ms) {
                 let name = p
                     .file_stem()
                     .map(|s| s.to_string_lossy().to_string())
@@ -904,6 +982,9 @@ mod cond_e2e {
         assert!(publish_with(&cp, &mut st, &sl, "srv", &NoNet)
             .unwrap_err()
             .contains("server"));
+        assert_eq!(resolve_folder("/a/b"), Some(PathBuf::from("/a/b")));
+        assert_eq!(folder_label(shared.to_str().unwrap()), "Kören");
+        assert_eq!(resolve_folder("bookmark:%%%"), None);
         assert_eq!(expand_home("/a/b"), "/a/b");
         if let Ok(h) = std::env::var("HOME") {
             assert_eq!(expand_home("~/x"), format!("{}/x", h.trim_end_matches('/')));

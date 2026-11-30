@@ -120,6 +120,7 @@ exports.setup = async function setup(page, dir) {
           store.memberships = [m]
           return m
         },
+        choir_pick_folder: () => store.pickFolder ?? null,
         choir_join_folder: ({ folder, name, part }) => {
           if (!store.choirCards?.[folder]) throw `no "ChoirBird choir.json" in ${folder}: is this the choir's shared folder?`
           const c = store.choirCards[folder]

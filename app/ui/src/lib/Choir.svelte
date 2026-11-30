@@ -75,6 +75,26 @@
 
   // COND-07: join through the choir's shared folder (no server).
   let fj = $state({ folder: '', name: '', part: '' })
+  // iOS cannot type paths: the Files picker (Dropbox, Google Drive) instead.
+  const touchOS = /iPad|iPhone/.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent))
+  let fjLabel = $state('')
+  const pickFolder = () =>
+    run(async () => {
+      const tok = await api.choirPickFolder()
+      if (tok) {
+        fj.folder = tok
+        fjLabel = t('choir.folderPicked')
+      }
+    })
+  const pickMemberFolder = (m: Membership) =>
+    run(async () => {
+      const tok = await api.choirPickFolder()
+      if (tok) {
+        await api.choirSetFolder(m.choir_id, tok)
+        await refresh()
+        await sync()
+      }
+    })
   const joinFolder = () =>
     run(async () => {
       const m = await api.choirJoinFolder(fj.folder.trim(), fj.name.trim(), fj.part.trim())
@@ -378,7 +398,10 @@
         {#if m.folder}<p class="hint">{t('choir.folder', { folder: m.folder })}</p>{/if}
         <p class="hint">{t('cond.checkCode')} <b>{m.fingerprint}</b></p>
         <div class="row">
-          {#if m.server}
+          {#if touchOS}
+            <button onclick={() => pickMemberFolder(m)} disabled={busy}>{t('choir.chooseFolder')}</button>
+            {#if m.server && m.folder}<button onclick={() => setMemberFolder(m)} disabled={busy}>{t('choir.folderOff')}</button>{/if}
+          {:else if m.server}
             <input bind:value={folderInput[m.choir_id]} placeholder={t('choir.folderPh')} aria-label={t('choir.folderLabel')} />
             <button onclick={() => setMemberFolder(m)} disabled={busy}>{m.folder ? t('choir.folderOff') : t('choir.folderOn')}</button>
           {/if}
@@ -401,7 +424,14 @@
       <summary>{t('choir.folderJoinTitle')}</summary>
       <p class="hint">{t('choir.folderJoinHint')}</p>
       <div class="grid">
-        <label>{t('choir.folderLabel')} <input bind:value={fj.folder} placeholder={t('choir.folderPh')} class="wide" /></label>
+        {#if touchOS}
+          <div class="row">
+            <button onclick={pickFolder} disabled={busy}>{t('choir.chooseFolder')}</button>
+            {#if fjLabel}<span class="hint">{fjLabel}</span>{/if}
+          </div>
+        {:else}
+          <label>{t('choir.folderLabel')} <input bind:value={fj.folder} placeholder={t('choir.folderPh')} class="wide" /></label>
+        {/if}
         <label>{t('cond.memberName')} <input bind:value={fj.name} autocomplete="name" /></label>
         <label>{t('cond.part')} <input bind:value={fj.part} placeholder="Alt 1" /></label>
       </div>

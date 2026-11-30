@@ -3185,6 +3185,7 @@ pub fn run() {
             choir::choir_parse_link,
             choir::choir_join,
             choir::choir_join_folder,
+            choir::choir_pick_folder,
             choir::conductor_set_name,
             choir::conductor_create_local_choir,
             choir::choir_leave,

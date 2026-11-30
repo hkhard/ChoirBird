@@ -220,6 +220,8 @@ export const api = {
   conductorSetName: (name: string) => invoke<ConductorInfo>('conductor_set_name', { name }),
   conductorCreateLocalChoir: (name: string, folder: string) =>
     invoke<ConductorChoir>('conductor_create_local_choir', { name, folder }),
+  /** COND-07: the system folder picker (iOS); a folder token or null. */
+  choirPickFolder: () => invoke<string | null>('choir_pick_folder'),
   choirJoinFolder: (folder: string, name: string, part: string) =>
     invoke<Membership>('choir_join_folder', { folder, name, part }),
   conductorRehearsalCode: (choir: string) => invoke<{ code: string; seconds_left: number }>('conductor_rehearsal_code', { choir }),
