@@ -174,8 +174,11 @@ exports.setup = async function setup(page, dir) {
         },
         conductor_purchase: ({ email }) => {
           store.plans = [...(store.plans ?? []), email.toLowerCase()]
-          return { plan: 'conductor', source: 'simulated', expires: Math.floor(Date.now() / 1000) + 365 * 86400 }
+          const now = Math.floor(Date.now() / 1000)
+          store.planExpires = Math.max(store.planExpires ?? now, now) + 365 * 86400
+          return { plan: 'conductor', source: 'simulated', expires: store.planExpires }
         },
+        conductor_plan: () => ({ email: store.conductor?.email ?? null, plan: 'conductor', source: 'simulated', expires: store.planExpires ?? null }),
         conductor_create_choir: ({ name }) => {
           const c = { choir_id: 'ch' + (store.conductor.choirs.length + 1), name, folder: null, local: false }
           store.conductor.choirs.push(c)

@@ -127,7 +127,23 @@
     if (!myName) myName = info.name
     if (!current && info.choirs.length) current = info.choirs[0].choir_id
     folder = info.choirs.find((c) => c.choir_id === current)?.folder ?? ''
+    // COND-09: the plan is read from the server; offline it stays unknown.
+    if (info.registered) plan = await api.conductorPlan().catch(() => null)
   }
+
+  type MyPlan = { email: string | null; plan: string | null; source: string; expires: number | null }
+  let plan: MyPlan | null = $state(null)
+  const DAY = 86400
+  const planDays = $derived(plan?.expires == null ? null : Math.floor((plan.expires - Date.now() / 1000) / DAY))
+  const planDate = (s: number) => new Date(s * 1000).toLocaleDateString(i18n.lang)
+  // Renew adds a year to the plan of the connected email (simulated for now).
+  const renew = () =>
+    run(async () => {
+      if (!info) return
+      await api.conductorPurchase(info.server, plan?.email ?? info.email)
+      plan = await api.conductorPlan()
+      msg = plan.expires === null ? t('cond.planForever2') : t('cond.planRenewed', { date: planDate(plan.expires) })
+    })
   if (isConductor()) loadInfo().catch((e) => (msg = String(e)))
 
   $effect(() => {
@@ -180,6 +196,7 @@
   const register = () =>
     run(async () => {
       info = await api.conductorRegister(reg.server.trim(), reg.code.trim(), reg.name.trim(), reg.email.trim())
+      plan = await api.conductorPlan().catch(() => null)
       msg = t('cond.registered')
     })
 
@@ -310,6 +327,27 @@
           >
         </div>
       </details>
+
+      {#if info.registered && plan}
+        <section class="plan" aria-labelledby="plan-h">
+          <h4 id="plan-h">{t('cond.planTitle')}</h4>
+          {#if plan.plan === null}
+            <p class="hint">{t('cond.planByCode')}</p>
+          {:else if plan.expires === null}
+            <p>{t('cond.planNoEnd')}</p>
+          {:else if planDays !== null && planDays < 0}
+            <p role="alert">{t('cond.planExpired', { date: planDate(plan.expires) })}</p>
+          {:else}
+            <p role={planDays !== null && planDays <= 30 ? 'alert' : undefined}>
+              {t(planDays !== null && planDays <= 30 ? 'cond.planEndsSoon' : 'cond.planEnds', { date: planDate(plan.expires), days: String(planDays) })}
+            </p>
+          {/if}
+          {#if plan.plan !== null && plan.expires !== null}
+            <div class="row"><button disabled={busy} onclick={renew}>{t('cond.planRenew')}</button></div>
+            <p class="hint">{t('cond.planTestNote')}</p>
+          {/if}
+        </section>
+      {/if}
 
       {#if !info.registered}
         <details bind:open={showServer}>

@@ -147,6 +147,27 @@ describe("COND-04 conductors and choirs", () => {
     );
   });
 
+  it("cond_09 a conductor sees its plan: from the email's plan, or none when connected by code", async () => {
+    await env.DB.prepare("UPDATE entitlements SET conductor_id = NULL WHERE email = 'hans.hard@gmail.com'").run();
+    const res = await call("POST", "/v1/conductors", {
+      body: { name: "Hans", email: "hans.hard@gmail.com", public_key: PUBKEY },
+    });
+    const { key } = (await res.json()) as { key: string };
+    const mine = await call("GET", "/v1/plan", { key });
+    expect(mine.status).toBe(200);
+    expect(await mine.json()).toEqual({
+      email: "hans.hard@gmail.com",
+      plan: "conductor",
+      source: "owner_free",
+      expires: null,
+    });
+    const c = await register();
+    const coded = (await (await call("GET", "/v1/plan", { key: c.key })).json()) as Record<string, unknown>;
+    expect(coded.plan).toBeNull();
+    expect(coded.source).toBe("code");
+    await expectError(await call("GET", "/v1/plan"), 401);
+  });
+
   it("cond_04 registration validates input with 400", async () => {
     const ok = { registration_code: "test-registration-code", name: "X", email: "x@example.org", public_key: PUBKEY };
     await expectError(await call("POST", "/v1/conductors", { body: "{not json" }), 400, "bad_json");

@@ -637,6 +637,17 @@ pub async fn conductor_purchase(server: String, email: String) -> Result<client:
     .map_err(|e| e.to_string())?
 }
 
+/// COND-09: the connected conductor's plan, read from the server.
+#[tauri::command]
+pub async fn conductor_plan(app: tauri::AppHandle) -> Result<client::MyPlan, String> {
+    join_conductor(with_conductor(&app, true, move |_, st| {
+        Client::new(&st.server, &Http)
+            .my_plan(&st.api_key)
+            .map_err(err)
+    }))
+    .await
+}
+
 #[tauri::command]
 pub async fn conductor_register(
     server: String,

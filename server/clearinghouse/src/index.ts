@@ -268,6 +268,17 @@ async function route(req: Request, env: Env): Promise<Response> {
     return json({ plan: e!.plan, source: e!.source, expires: e!.expires }, 201);
   }
 
+  // GET /v1/plan: the calling conductor's plan. Connected by code: no plan.
+  if (r.length === 1 && r[0] === "plan" && m === "GET") {
+    const c = await conductorOnly(req, env);
+    const e = await env.DB.prepare("SELECT email, plan, source, expires FROM entitlements WHERE conductor_id = ?")
+      .bind(c.id)
+      .first<{ email: string; plan: string; source: string; expires: number | null }>();
+    if (e) return json(e);
+    const me = await env.DB.prepare("SELECT email FROM conductors WHERE id = ?").bind(c.id).first<{ email: string }>();
+    return json({ email: me?.email ?? null, plan: null, source: "code", expires: null });
+  }
+
   // /v1/choirs
   if (r[0] === "choirs" && r.length === 1) {
     const c = await conductorOnly(req, env);

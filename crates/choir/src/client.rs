@@ -311,6 +311,12 @@ impl<'a, T: Transport> Client<'a, T> {
         )
     }
 
+    /// COND-09: the calling conductor's plan (`plan` is `None` when it
+    /// connected with the operator's registration code).
+    pub fn my_plan(&self, key: &str) -> Result<MyPlan, ApiError> {
+        self.json("GET", "/v1/plan", Some(key), None)
+    }
+
     pub fn create_choir(&self, key: &str, name: &str) -> Result<Choir, ApiError> {
         self.json(
             "POST",
@@ -470,6 +476,15 @@ impl<'a, T: Transport> Client<'a, T> {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Plan {
     pub plan: String,
+    pub source: String,
+    pub expires: Option<i64>,
+}
+
+/// COND-09: the plan of a connected conductor.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MyPlan {
+    pub email: Option<String>,
+    pub plan: Option<String>,
     pub source: String,
     pub expires: Option<i64>,
 }
@@ -706,6 +721,24 @@ pub(crate) mod tests {
         assert_eq!(sent[2].url, "https://h.example/v1/choirs/other/members");
         // Bad ids never leave the client.
         assert_eq!(c.roster("K", "../x").unwrap_err().code, "bad_id");
+    }
+
+    #[test]
+    fn cond_09_my_plan_is_read_with_the_key() {
+        let f = Fake::new(vec![
+            ok(r#"{"email":"a@x","plan":"conductor","source":"simulated","expires":1800000000}"#),
+            ok(r#"{"email":"b@x","plan":null,"source":"code","expires":null}"#),
+        ]);
+        let c = Client::new("https://h.example", &f);
+        let p = c.my_plan("K").unwrap();
+        assert_eq!(
+            (p.plan.as_deref(), p.expires),
+            (Some("conductor"), Some(1_800_000_000))
+        );
+        assert_eq!(c.my_plan("K").unwrap().plan, None);
+        let sent = f.sent.borrow();
+        assert_eq!(sent[0].url, "https://h.example/v1/plan");
+        assert_eq!(sent[0].bearer.as_deref(), Some("K"));
     }
 
     #[test]

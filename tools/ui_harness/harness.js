@@ -1568,6 +1568,10 @@ const H = Number(process.env.H || 1133)
     await page.waitForSelector('.choir [role=status] >> text=Conductor plan until')
     await page.click('.choir button:has-text("Connect")')
     await page.waitForSelector('.choir >> text=Hans at https://ch.example')
+    // COND-09: the plan section shows the end date and renews a year.
+    await page.waitForSelector('.choir section.plan >> text=Your conductor plan runs until')
+    await page.click('.choir section.plan button:has-text("Renew for a year")')
+    await page.waitForSelector('.choir [role=status] >> text=Renewed. The plan runs until')
     // No server choir yet: the dialog says how to get invitations.
     await page.waitForSelector('.choir [role=note] >> text=Invitations with a code and password')
     await page.fill('.choir input[aria-label="New choir"]', 'Kammarkören')

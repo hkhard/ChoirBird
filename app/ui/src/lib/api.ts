@@ -223,6 +223,9 @@ export const api = {
   /** COND-09: a conductor plan for the email (simulated purchase for now). */
   conductorPurchase: (server: string, email: string) =>
     invoke<{ plan: string; source: string; expires: number | null }>('conductor_purchase', { server, email }),
+  /** COND-09: the connected conductor's plan (plan null = connected by code). */
+  conductorPlan: () =>
+    invoke<{ email: string | null; plan: string | null; source: string; expires: number | null }>('conductor_plan'),
   conductorCreateChoir: (name: string) => invoke<ConductorChoir>('conductor_create_choir', { name }),
   conductorSetName: (name: string) => invoke<ConductorInfo>('conductor_set_name', { name }),
   conductorCreateLocalChoir: (name: string, folder: string) =>

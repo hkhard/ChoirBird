@@ -3372,6 +3372,7 @@ pub fn run() {
             choir::conductor_info,
             choir::conductor_register,
             choir::conductor_purchase,
+            choir::conductor_plan,
             choir::conductor_create_choir,
             choir::conductor_rehearsal_code,
             choir::conductor_roster,
