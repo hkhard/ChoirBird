@@ -25,6 +25,8 @@ mod homr_recognizer;
 mod m4a;
 mod remote;
 mod scan;
+#[cfg_attr(not(feature = "homr"), allow(dead_code))]
+mod scan_clean;
 mod share;
 
 use cantor_audio::{Engine, Preset, SoundFontSynth};

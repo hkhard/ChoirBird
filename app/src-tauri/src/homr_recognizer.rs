@@ -28,7 +28,16 @@ impl HomrRecognizer {
 impl PageRecognizer for HomrRecognizer {
     fn recognize(&mut self, png: &[u8], progress: &mut dyn FnMut(f32)) -> Result<String, String> {
         let mut p = |_stage: &str, f: f32| progress(f);
-        cantor_homr::recognize_page(&mut self.models, png, &mut p).map_err(|e| e.to_string())
+        // Old scans read far better as clean black on white (scan_clean.rs).
+        // CHOIRBIRD_HOMR_RAW=1 skips it (to compare).
+        let cleaned;
+        let page = if std::env::var_os("CHOIRBIRD_HOMR_RAW").is_some() {
+            png
+        } else {
+            cleaned = crate::scan_clean::clean_png(png, 12)?;
+            &cleaned[..]
+        };
+        cantor_homr::recognize_page(&mut self.models, page, &mut p).map_err(|e| e.to_string())
     }
 }
 
