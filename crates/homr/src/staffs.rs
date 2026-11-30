@@ -127,6 +127,7 @@ pub fn detect(pred: &Predictions, image: &Gray) -> Result<Vec<System>, Error> {
     let ids: Vec<usize> = (0..arena.0.len()).collect();
     let rows = systems::find_braces(&mut arena, &ids, brace);
     let rows = systems::repair_systems(&mut arena, rows);
+    let rows = systems::join_aligned_rows(&arena, rows, &bar_lines, unit);
     Ok(rows
         .iter()
         .map(|r| System {

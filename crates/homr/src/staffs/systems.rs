@@ -759,6 +759,79 @@ pub fn repair_systems(ar: &mut Arena, rows: Vec<Row>) -> Vec<Row> {
     }
 }
 
+/// ChoirBird: one system printed as two rows. A choir bracket above a piano
+/// brace whose joining line was missed comes out as two rows that would
+/// play one after the other ("Have Yourself a Merry Little Christmas",
+/// page 1: piano alone, then TTBB and piano). Neighbouring rows are one
+/// system when their bar lines stand at the same places and they are closer
+/// together than the rows around them. Different systems almost never share
+/// every bar line position *and* sit closer than the page's system gap.
+pub fn join_aligned_rows(
+    ar: &Arena,
+    rows: Vec<Row>,
+    bar_lines: &[AngledBox],
+    unit: f64,
+) -> Vec<Row> {
+    if rows.len() < 3 {
+        return rows;
+    }
+    let span = |r: &Row| {
+        let top = r
+            .staffs
+            .iter()
+            .map(|&s| ar.0[s].min_y)
+            .fold(f64::MAX, f64::min);
+        let bottom = r
+            .staffs
+            .iter()
+            .map(|&s| ar.0[s].max_y)
+            .fold(f64::MIN, f64::max);
+        (top, bottom)
+    };
+    let bars = |r: &Row| {
+        let (top, bottom) = span(r);
+        let mut xs: Vec<f64> = bar_lines
+            .iter()
+            .filter(|b| b.rect.cy >= top - unit && b.rect.cy <= bottom + unit)
+            .map(|b| b.rect.cx)
+            .collect();
+        xs.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        xs.dedup_by(|a, b| (*a - *b).abs() < unit);
+        xs
+    };
+    let aligned = |a: &[f64], b: &[f64]| {
+        let hit = a
+            .iter()
+            .filter(|x| b.iter().any(|y| (*x - y).abs() <= 1.5 * unit))
+            .count();
+        let most = a.len().max(b.len());
+        hit >= 2 && hit as f64 >= 0.75 * most as f64
+    };
+    let spans: Vec<(f64, f64)> = rows.iter().map(span).collect();
+    let gap = |i: usize| spans[i + 1].0 - spans[i].1;
+    let xs: Vec<Vec<f64>> = rows.iter().map(bars).collect();
+    let mut out: Vec<Row> = Vec::new();
+    let mut i = 0;
+    while i < rows.len() {
+        if i + 1 < rows.len() && aligned(&xs[i], &xs[i + 1]) {
+            let around: Vec<f64> = [i.checked_sub(1), (i + 2 < rows.len()).then_some(i + 1)]
+                .into_iter()
+                .flatten()
+                .map(gap)
+                .collect();
+            let near = around.iter().cloned().fold(f64::MAX, f64::min);
+            if !around.is_empty() && gap(i) < 0.8 * near {
+                out.push(rows[i].merge(ar, &rows[i + 1]));
+                i += 2;
+                continue;
+            }
+        }
+        out.push(rows[i].clone());
+        i += 1;
+    }
+    out
+}
+
 #[cfg(test)]
 mod lib_06_layout_changes {
     use super::super::model::Point;
@@ -839,5 +912,56 @@ mod lib_06_layout_changes {
         ];
         let out = repair_systems(&mut ar, rows);
         assert_eq!(shape(&ar, &out), ["s", "s", "s", "s", "s"]);
+    }
+
+    fn bars_at(ar: &Arena, r: &Row, xs: &[i64]) -> Vec<AngledBox> {
+        let top = r
+            .staffs
+            .iter()
+            .map(|&s| ar.0[s].min_y)
+            .fold(f64::MAX, f64::min) as i64;
+        let bottom = r
+            .staffs
+            .iter()
+            .map(|&s| ar.0[s].max_y)
+            .fold(f64::MIN, f64::max) as i64;
+        xs.iter()
+            .map(|&x| AngledBox::axis(x - 2, top, x + 2, bottom, Vec::new(), -1))
+            .collect()
+    }
+
+    /// Two piano systems, then choir and piano of one system as two rows
+    /// (the line joining them missed): their bar lines line up and they sit
+    /// closer than the systems do, so they become one system.
+    #[test]
+    fn lib_06_choir_and_piano_rows_of_one_system_are_joined() {
+        let mut ar = Arena(vec![]);
+        let mut grand = |y: f64| {
+            let (u, l) = (ar.push(staff(y)), ar.push(staff(y + 150.0)));
+            ar.merge(u, l)
+        };
+        let g: Vec<usize> = vec![grand(0.0), grand(500.0), grand(1000.0), grand(1350.0)];
+        let rows: Vec<Row> = g.iter().map(|&s| Row::new(&ar, vec![s], vec![])).collect();
+        let mut bl = bars_at(&ar, &rows[0], &[300, 700, 1000]);
+        bl.extend(bars_at(&ar, &rows[1], &[420, 760, 1000]));
+        bl.extend(bars_at(&ar, &rows[2], &[250, 600, 1000]));
+        bl.extend(bars_at(&ar, &rows[3], &[251, 599, 1000]));
+        let out = join_aligned_rows(&ar, rows.clone(), &bl, 10.0);
+        assert_eq!(shape(&ar, &out), ["G", "G", "GG"]);
+        // The same rows evenly spaced are separate systems.
+        let mut ar2 = Arena(vec![]);
+        let mut grand2 = |y: f64| {
+            let (u, l) = (ar2.push(staff(y)), ar2.push(staff(y + 150.0)));
+            ar2.merge(u, l)
+        };
+        let g2: Vec<usize> = vec![grand2(0.0), grand2(500.0), grand2(1000.0), grand2(1500.0)];
+        let rows2: Vec<Row> = g2
+            .iter()
+            .map(|&s| Row::new(&ar2, vec![s], vec![]))
+            .collect();
+        let mut bl2 = bars_at(&ar2, &rows2[2], &[250, 600, 1000]);
+        bl2.extend(bars_at(&ar2, &rows2[3], &[250, 600, 1000]));
+        let out2 = join_aligned_rows(&ar2, rows2, &bl2, 10.0);
+        assert_eq!(out2.len(), 4, "hymn with equal bars is not joined");
     }
 }

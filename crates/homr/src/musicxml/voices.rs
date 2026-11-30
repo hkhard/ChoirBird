@@ -61,6 +61,11 @@ fn slots_in_layout(row: &[bool], layout: &[bool]) -> Option<Vec<usize>> {
         .collect();
     if matches.len() == 1 {
         matches.into_iter().next()
+    } else if matches.len() > 1 && row.iter().all(|&g| g) {
+        // ChoirBird: grand staffs alone in a system with more grand staffs
+        // (a piano introduction before the choir, also on a grand staff,
+        // comes in): the accompaniment is the lowest, so the bottom slots.
+        matches.into_iter().last()
     } else {
         None
     }
@@ -403,6 +408,17 @@ mod tests {
             Plan::new(&systems).strip_order(),
             vec![(0, 0), (0, 1), (1, 0)]
         );
+    }
+
+    #[test]
+    fn lib_06_piano_introduction_goes_with_the_lowest_grand_staff() {
+        // Have Yourself a Merry Little Christmas, page 1: two piano systems
+        // (a grand staff), then the choir (TTBB as a grand staff) above the
+        // piano. The piano rows are the second part, not read before the choir.
+        let systems = [system(&[true]), system(&[true]), system(&[true, true])];
+        let plan = Plan::new(&systems);
+        assert_eq!(plan.number_of_parts(), 2);
+        assert_eq!(plan.strip_order(), vec![(2, 0), (0, 0), (1, 0), (2, 1)]);
     }
 }
 

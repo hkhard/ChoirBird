@@ -1086,10 +1086,6 @@
           >{correcting ? t('common.done') : t('read.correct')}</button
         >
       {/if}
-      {#if currentEntry?.file.startsWith('1:') && opened.musicxml && opened.pdf_url && !performance}
-        {@const f = currentEntry.file}
-        <button class="icon staves" onclick={() => openStaves(f)}>{t('staves.button')}</button>
-      {/if}
       {#if ann && (view === 'pdf' ? !!opened.pdf_url : !!engraved) && (!phone || annotating)}
         <button class="icon annotate" class:active={annotating} aria-pressed={annotating} onclick={() => (annotating = !annotating)}
           >{annotating ? t('common.done') : t('read.annotate')}</button
@@ -1124,6 +1120,10 @@
             {#if ann && (view === 'pdf' ? !!opened.pdf_url : !!engraved) && !annotating}
               <button onclick={() => { annotating = true; moreOpen = false }}>{t('read.annotate')}</button>
             {/if}
+          {/if}
+          {#if currentEntry?.file.startsWith('1:') && opened.musicxml && opened.pdf_url && !performance}
+            {@const f = currentEntry.file}
+            <button class="staves" onclick={() => { moreOpen = false; openStaves(f) }}>{t('staves.button')}…</button>
           {/if}
           {#if opened.channels.length}
             <label class="row"
