@@ -294,7 +294,7 @@ ChoirBird is a practice app for choir singers (amateur and church choirs, studen
 - Practice controls (bottom bar or the ⌃ sheet on iPhone): tempo, Loop between two bars, Click, Count-in, Pitch (first note).
 - Notation: the ••• menu › Notation shows the re-engraved score.
 - Annotate: Annotate › Pen / Highlighter / Stamp to mark the page.
-- Import: Library › + Import (MusicXML, MXL, PDF, forScore .4sc/.4ss) from Files, or share a file to ChoirBird. Another sample to import: https://github.com/hkhard/Cantor/raw/main/fixtures/scores/mozart-lacrymosa/mozart-lacrymosa-from-requiem-satb-with-piano.pdf
+- Import: Library › + Import (MusicXML, MXL, PDF, forScore .4sc/.4ss) from Files, or share a file to ChoirBird. Another sample to import: https://github.com/hkhard/ChoirBird/raw/main/fixtures/scores/mozart-lacrymosa/mozart-lacrymosa-from-requiem-satb-with-piano.pdf
 - Read the notes: open a PDF that has no notes (for example the imported PDF above) and tap "Read the notes" at the bottom. Recognition runs on the device, about a minute per page; then the score plays.
 - Audio keeps playing with the screen locked on purpose (rehearsing), which is why the app declares the audio background mode.
 
@@ -305,7 +305,7 @@ None. ChoirBird makes no network connections and has no server, accounts, analyt
 The app works the same in every region. The interface is in English and Swedish (chosen from the device language); all features and content are identical everywhere.
 
 5. REGULATED INDUSTRY / THIRD-PARTY MATERIAL
-Not a regulated industry. The bundled sample (Mozart's Lacrymosa, 1791) is in the public domain. Users bring their own scores. No in-app purchases, no paid content, no user accounts and no user-generated content shared with others. The app is free software (GNU AGPL-3.0); source code: https://github.com/hkhard/Cantor
+Not a regulated industry. The bundled sample (Mozart's Lacrymosa, 1791) is in the public domain. Users bring their own scores. No in-app purchases, no paid content, no user accounts and no user-generated content shared with others. The app is free software (GNU AGPL-3.0); source code: https://github.com/hkhard/ChoirBird
 ```
 
 ## Screen recording for App Review

@@ -17,7 +17,7 @@ TestFlight › External Testing › (group) › Public Link, then paste it here:
 **Before turning on the public link** (it gives the app to people outside
 the team):
 
-1. **Source is public (AGPL section 6):** done. `hkhard/Cantor` is public and
+1. **Source is public (AGPL section 6):** done. `hkhard/ChoirBird` is public and
    About › Source points at the tag of the build (build 1.0.0 →
    tag `v1.0.0`).
 2. ***The Anchor Song* fixture:** removed from GitHub and its history

@@ -19,7 +19,7 @@ licences) are in `AGENTS.md`. How the code fits together is in
 
 ```sh
 export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:$PATH"
-git clone https://github.com/hkhard/Cantor && cd Cantor
+git clone https://github.com/hkhard/ChoirBird && cd ChoirBird
 (cd app/ui && npm ci)
 cargo test --workspace
 ```

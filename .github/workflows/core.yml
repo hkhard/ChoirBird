@@ -22,7 +22,7 @@ jobs:
     name: core (self-hosted macOS arm64)
     runs-on: [self-hosted, macOS, ARM64, cantor]
     if: >-
-      github.repository == 'hkhard/Cantor' && github.actor == 'hkhard' &&
+      github.repository == 'hkhard/ChoirBird' && github.actor == 'hkhard' &&
       (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     env:
       CARGO_TERM_COLOR: always
@@ -68,7 +68,7 @@ jobs:
     name: UI acceptance + accessibility (WebKit, iPad mini size)
     runs-on: [self-hosted, macOS, ARM64, cantor]
     if: >-
-      github.repository == 'hkhard/Cantor' && github.actor == 'hkhard' &&
+      github.repository == 'hkhard/ChoirBird' && github.actor == 'hkhard' &&
       (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7

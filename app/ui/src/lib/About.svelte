@@ -77,7 +77,7 @@
   // AGPL-3.0 section 6(d)/13: where the Corresponding Source is. Must point at
   // the public repository (or tag) of the exact version before any release
   // outside the maintainer's own devices (docs/ROADMAP.md, phase 0).
-  const SOURCE_URL = 'https://github.com/hkhard/Cantor'
+  const SOURCE_URL = 'https://github.com/hkhard/ChoirBird'
   // The exact source of this build: a tag (v0.2.0) or a commit.
   const VERSION = __CANTOR_VERSION__
   const SOURCE_REF_URL = `${SOURCE_URL}/tree/${__CANTOR_REF__}`

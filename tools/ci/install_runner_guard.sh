@@ -1,6 +1,6 @@
 #!/bin/bash
 # Install tools/ci/runner_guard.sh into a self-hosted runner:
-#   tools/ci/install_runner_guard.sh ~/dev/cantor-runner hkhard/Cantor
+#   tools/ci/install_runner_guard.sh ~/dev/cantor-runner hkhard/ChoirBird
 # Copies the guard to ~/.config/runner-guard/guard.sh (outside any checkout),
 # points the runner's .env at it and restarts the runner service.
 set -euo pipefail
