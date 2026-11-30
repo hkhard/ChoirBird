@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.INTERNET" />
 
     <!-- Not a TV app: no leanback (avoids Play's Android TV review). -->
@@ -24,6 +25,16 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- ML Kit's scanner trampoline ships portrait-only and fullscreen.
+             Android 16 ignores orientation limits on large screens and Play
+             warns about them; the fullscreen theme uses deprecated window
+             flags. Let it follow the device and draw without them. -->
+        <activity
+            android:name="com.google.mlkit.vision.documentscanner.internal.GmsDocumentScanningDelegateActivity"
+            android:screenOrientation="unspecified"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            tools:replace="android:screenOrientation,android:theme" />
 
         <provider
           android:name="androidx.core.content.FileProvider"

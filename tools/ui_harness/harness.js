@@ -575,7 +575,8 @@ const H = Number(process.env.H || 1133)
       // on every side (the device is the real check).
       const css = await page.evaluate(() => {
         const s = [...document.styleSheets].flatMap((x) => { try { return [...x.cssRules] } catch { return [] } }).map((r) => r.cssText).join('\n')
-        return ['left', 'right'].every((side) => new RegExp(`\\.library[^{]*\\{[^}]*safe-area-inset-${side}`).test(s))
+        return ['left', 'right'].every((side) => new RegExp(`\\.library[^{]*\\{[^}]*(safe-area-inset-${side}|--sai-${side})`).test(s)) &&
+          /--sai-left:\s*env\(safe-area-inset-left/.test(s)
       })
       if (!css) throw new Error('the library does not keep clear of the side safe areas (notch in landscape)')
     } finally {
@@ -1823,6 +1824,49 @@ const H = Number(process.env.H || 1133)
       if (JSON.stringify(iosFmts) !== '["m4a","wav"]') throw new Error('iOS export formats: ' + JSON.stringify(iosFmts))
     } finally {
       await ctx6.close()
+    }
+  })
+
+  await step('and_06 Android insets from the activity reach the page as --sai-* and pad the screens', async () => {
+    const ctx7 = await browser.newContext({ viewport: { width: 412, height: 915 }, deviceScaleFactor: 1, hasTouch: true })
+    const p7 = await ctx7.newPage()
+    await p7.addInitScript(() => {
+      Object.defineProperty(navigator, 'userAgent', { get: () => 'Mozilla/5.0 (Linux; Android 12; SM-G973F) Harness' })
+      // What MainActivity.kt exposes: status bar 24 dp, gesture bar 48 dp.
+      window.ChoirBirdInsets = { get: () => '{"top":24,"right":0,"bottom":48,"left":0}' }
+    })
+    await require('./mock.js').setup(p7, DIR)
+    try {
+      await p7.goto(process.env.CANTOR_UI_URL || 'http://localhost:5173/')
+      await p7.waitForSelector('.splash', { state: 'detached' })
+      const read = () =>
+        p7.evaluate(() => {
+          const cs = getComputedStyle(document.documentElement)
+          const lib = document.querySelector('.library')
+          return {
+            top: cs.getPropertyValue('--sai-top').trim(),
+            bottom: cs.getPropertyValue('--sai-bottom').trim(),
+            pad: lib ? getComputedStyle(lib).paddingTop : null,
+            padB: lib ? getComputedStyle(lib).paddingBottom : null,
+          }
+        })
+      let r = await read()
+      if (r.top !== '24px' || r.bottom !== '48px') throw new Error('initial insets: ' + JSON.stringify(r))
+      // .library: inset + 16px on a phone.
+      if (r.pad !== '40px' || r.padB !== '72px') throw new Error('library padding: ' + JSON.stringify(r))
+      // Rotation / cutout change pushed by the activity.
+      await p7.evaluate(() => window.__choirbirdSetInsets({ top: 0, right: 30, bottom: 20, left: 0 }))
+      r = await read()
+      if (r.top !== '0px' || r.bottom !== '20px' || r.pad !== '16px') throw new Error('pushed insets: ' + JSON.stringify(r))
+      // Garbage is ignored, not applied.
+      await p7.evaluate(() => window.__choirbirdSetInsets({ top: -5, bottom: 'x' }))
+      r = await read()
+      if (r.top !== '0px' || r.bottom !== '20px') throw new Error('bad insets applied: ' + JSON.stringify(r))
+      // Without the bridge (iOS, main page) the variables fall back to env().
+      const ios = await page.evaluate(() => document.documentElement.style.getPropertyValue('--sai-top'))
+      if (ios) throw new Error('iOS got inline insets: ' + ios)
+    } finally {
+      await ctx7.close()
     }
   })
 

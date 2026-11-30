@@ -9,6 +9,11 @@ html {
 }
 
 :root {
+  /* Safe-area insets: env() here; Android sets the real values inline (lib/insets.ts). */
+  --sai-top: env(safe-area-inset-top, 0px);
+  --sai-right: env(safe-area-inset-right, 0px);
+  --sai-bottom: env(safe-area-inset-bottom, 0px);
+  --sai-left: env(safe-area-inset-left, 0px);
   font-family: var(--font-ui);
   color: var(--ink);
   background: var(--bg);
@@ -140,19 +145,19 @@ select {
   overscroll-behavior-x: none;
   touch-action: pan-y;
   /* Clear of the notch / Dynamic Island on either side in landscape. */
-  padding: calc(env(safe-area-inset-top) + 24px) calc(env(safe-area-inset-right) + 32px) calc(env(safe-area-inset-bottom) + 32px)
-    calc(env(safe-area-inset-left) + 32px);
+  padding: calc(var(--sai-top) + 24px) calc(var(--sai-right) + 32px) calc(var(--sai-bottom) + 32px)
+    calc(var(--sai-left) + 32px);
 }
 @media (max-width: 600px) {
   .library {
-    padding: calc(env(safe-area-inset-top) + 16px) calc(env(safe-area-inset-right) + 16px) calc(env(safe-area-inset-bottom) + 24px)
-      calc(env(safe-area-inset-left) + 16px);
+    padding: calc(var(--sai-top) + 16px) calc(var(--sai-right) + 16px) calc(var(--sai-bottom) + 24px)
+      calc(var(--sai-left) + 16px);
   }
 }
 /* iPhone in landscape: the status bar is hidden, so less space on top. */
 @media (max-height: 500px) and (orientation: landscape) {
   .library {
-    padding-top: calc(env(safe-area-inset-top) + 12px);
+    padding-top: calc(var(--sai-top) + 12px);
   }
 }
 .library header {
@@ -231,7 +236,7 @@ select {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: calc(env(safe-area-inset-top) + 6px) 10px calc(env(safe-area-inset-bottom) + 8px);
+  padding: calc(var(--sai-top) + 6px) 10px calc(var(--sai-bottom) + 8px);
 }
 .top {
   position: relative;
@@ -636,7 +641,7 @@ select {
 /* PERF-07: the small performance bar, bottom centre, above the turn zones. */
 .perfbar {
   position: fixed;
-  bottom: calc(env(safe-area-inset-bottom) + 0.5rem);
+  bottom: calc(var(--sai-bottom) + 0.5rem);
   left: 50%;
   transform: translateX(-50%);
   z-index: 31;
@@ -686,7 +691,7 @@ select {
   visibility: hidden;
 }
 .reader.performance .turnzone {
-  bottom: calc(env(safe-area-inset-bottom) + 4rem);
+  bottom: calc(var(--sai-bottom) + 4rem);
 }
 .popover.pedals {
   display: flex;
@@ -1047,7 +1052,7 @@ select {
 /* ---------- VIEW-08 iPhone: the music owns the screen ---------- */
 /* Header, music, one-row player stacked; nothing floats over the notes. */
 .reader.phone {
-  padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
+  padding: var(--sai-top) 0 var(--sai-bottom);
   gap: 0;
 }
 .reader.phone .top {
@@ -1061,10 +1066,10 @@ select {
    in the header would be clipped or run off the screen). */
 .reader.phone .popover.more {
   position: fixed;
-  top: calc(env(safe-area-inset-top) + 3rem);
+  top: calc(var(--sai-top) + 3rem);
   left: 0.5rem;
   right: 0.5rem;
-  max-height: calc(100vh - env(safe-area-inset-top) - 4rem);
+  max-height: calc(100vh - var(--sai-top) - 4rem);
   overflow-y: auto;
   z-index: 45;
   /* Solid: glass over printed music is unreadable. */
@@ -1156,7 +1161,7 @@ select {
   max-height: 72vh;
   z-index: 41;
   border-radius: 1.25rem 1.25rem 0 0;
-  padding: 0.25rem 1rem calc(env(safe-area-inset-bottom) + 1rem);
+  padding: 0.25rem 1rem calc(var(--sai-bottom) + 1rem);
   background: var(--surface);
   overflow-y: auto;
   animation: sheetup 0.22s var(--ease);

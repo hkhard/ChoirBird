@@ -36,6 +36,15 @@ class ScanPlugin(private val activity: Activity) : Plugin(activity) {
 
   @Command
   fun scan(invoke: Invoke) {
+    try {
+      startScan(invoke)
+    } catch (e: Exception) {
+      android.util.Log.e("ChoirBirdScan", "scanner failed to start", e)
+      invoke.reject(e.message ?: e.javaClass.simpleName)
+    }
+  }
+
+  private fun startScan(invoke: Invoke) {
     val options = GmsDocumentScannerOptions.Builder()
       .setGalleryImportAllowed(true)
       .setResultFormats(GmsDocumentScannerOptions.RESULT_FORMAT_JPEG)
@@ -44,9 +53,17 @@ class ScanPlugin(private val activity: Activity) : Plugin(activity) {
     GmsDocumentScanning.getClient(options)
       .getStartScanIntent(activity)
       .addOnSuccessListener { sender ->
-        startIntentSenderForResult(invoke, IntentSenderRequest.Builder(sender).build(), "scanned")
+        try {
+          startIntentSenderForResult(invoke, IntentSenderRequest.Builder(sender).build(), "scanned")
+        } catch (e: Exception) {
+          android.util.Log.e("ChoirBirdScan", "scanner did not open", e)
+          invoke.reject(e.message ?: e.javaClass.simpleName)
+        }
       }
-      .addOnFailureListener { e -> invoke.reject(e.message ?: "scanner unavailable") }
+      .addOnFailureListener { e ->
+        android.util.Log.e("ChoirBirdScan", "scanner unavailable", e)
+        invoke.reject(e.message ?: "scanner unavailable")
+      }
   }
 
   @ActivityCallback

@@ -1538,7 +1538,7 @@
   .convnote {
     position: fixed;
     left: 50%;
-    bottom: calc(env(safe-area-inset-bottom, 0) + 5rem);
+    bottom: calc(var(--sai-bottom) + 5rem);
     transform: translateX(-50%);
     z-index: 60;
     display: flex;
