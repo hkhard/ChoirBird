@@ -267,6 +267,15 @@ exports.setup = async function setup(page, dir) {
         convert_score: ({ file }) => {
           store.converts = [...(store.converts ?? []), file]
         },
+        // LIB-13: staves as recognised (a test sets window.__staves), and the
+        // layout chosen per score.
+        staff_layout: ({ file }) => {
+          const saved = (store.staffLayouts ?? {})[file]
+          return { staves: window.__staves ?? [{ clef: 'G', clef_octave: 0 }, { clef: 'G', clef_octave: 0 }], roles: saved?.roles ?? null, preset: saved?.preset ?? null }
+        },
+        set_staff_layout: ({ file, preset, roles }) => {
+          store.staffLayouts = { ...(store.staffLayouts ?? {}), [file]: { preset, roles } }
+        },
         forget_hints: ({ ids }) => {
           store.hints = store.hints.filter((h) => !ids.includes(h))
         },

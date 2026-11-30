@@ -11,6 +11,8 @@
   import { t, i18n, exportFormats, type Key } from './lib/i18n.svelte'
   import { ask } from './lib/prompts.svelte'
   import Dialog from './lib/Dialog.svelte'
+  import StaffDialog from './lib/StaffDialog.svelte'
+  import { guess, presetKinds, presetName, roles as staffRoles, type Kind, type Preset, type Staff } from './lib/staves'
   import Icon from './lib/Icon.svelte'
   import { listen } from '@tauri-apps/api/event'
   import { openAnnotations, editAnnotations, STAMPS, type AnnDoc, type AnnCommand, type Tool, type Box } from './lib/annot'
@@ -113,7 +115,43 @@
   let exporting = $state('')
   // LIB-10: on-device note reading. busy: score id -> progress text.
   const conv = $state<{ available: boolean; busy: Record<string, string> }>({ available: false, busy: {} })
-  let convNote: { text: string; file?: string } | null = $state(null)
+  let convNote: { text: string; file?: string; staves?: string } | null = $state(null)
+  // LIB-13: the "What are these staves?" dialog, for this score.
+  let stavesFor: { file: string; staves: Staff[]; preset: string | null; kinds: string[] | null } | null = $state(null)
+  async function openStaves(file: string) {
+    try {
+      const l = await api.staffLayout(file)
+      stavesFor = { file, staves: l.staves, preset: l.preset, kinds: l.roles?.map((r) => r.kind) ?? null }
+    } catch (e) {
+      convNote = { text: t('staves.failed', { error: String(e) }) }
+    }
+  }
+  async function applyStaves(file: string, staves: Staff[], preset: Preset, kinds: Kind[]) {
+    await api.setStaffLayout(file, preset, staffRoles(staves, kinds))
+    stavesFor = null
+    scores = await api.listScores()
+    if (opened && currentEntry?.file === file) {
+      const s = scores.find((x) => x.file === file)
+      if (s) await open(s, undefined, setCtx ?? undefined)
+    }
+  }
+  /** After reading: use the layout the clefs make sure of, else ask. */
+  async function layoutAfterReading(file: string): Promise<string | undefined> {
+    try {
+      const l = await api.staffLayout(file)
+      if (l.roles) return undefined
+      const g = guess(l.staves)
+      const kinds = presetKinds(g.preset, l.staves.length)
+      if (g.sure && kinds) {
+        await api.setStaffLayout(file, g.preset, staffRoles(l.staves, kinds))
+        return presetName(g.preset)
+      }
+      stavesFor = { file, staves: l.staves, preset: null, kinds: null }
+    } catch {
+      // The score plays as read; Staves can be chosen later.
+    }
+    return undefined
+  }
   type ConvEvent =
     // convert::JobEvent: serde tag "kind" in snake_case; `page` is 1-based.
     | { kind: 'progress'; id: string; title: string; page: number; pages: number; fraction: number }
@@ -131,12 +169,14 @@
       return
     }
     scores = await api.listScores()
-    convNote = { text: t('conv.done', { title: ev.title }), file: ev.id }
+    const readAs = await layoutAfterReading(ev.id)
+    const done = t('conv.done', { title: ev.title }) + (readAs ? ' ' + t('staves.readAs', { layout: readAs }) : '')
+    convNote = { text: done, file: ev.id, staves: readAs ? ev.id : undefined }
     // The piece is open: reload it so it plays at once.
     if (opened && currentEntry?.file === ev.id) {
       const s = scores.find((x) => x.file === ev.id)
       if (s) await open(s, undefined, setCtx ?? undefined)
-      convNote = { text: t('conv.done', { title: ev.title }) }
+      convNote = { text: done, staves: readAs ? ev.id : undefined }
     }
   }
   async function startConvert() {
@@ -1046,6 +1086,10 @@
           >{correcting ? t('common.done') : t('read.correct')}</button
         >
       {/if}
+      {#if currentEntry?.file.startsWith('1:') && opened.musicxml && opened.pdf_url && !performance}
+        {@const f = currentEntry.file}
+        <button class="icon staves" onclick={() => openStaves(f)}>{t('staves.button')}</button>
+      {/if}
       {#if ann && (view === 'pdf' ? !!opened.pdf_url : !!engraved) && (!phone || annotating)}
         <button class="icon annotate" class:active={annotating} aria-pressed={annotating} onclick={() => (annotating = !annotating)}
           >{annotating ? t('common.done') : t('read.annotate')}</button
@@ -1530,11 +1574,22 @@
   <div class="convnote glass" role="status">
     <span>{convNote.text}</span>
     {#if convNote.file && !opened}<button class="chip" onclick={openConverted}>{t('conv.open')}</button>{/if}
+    {#if convNote.staves}{@const f = convNote.staves}<button class="chip" onclick={() => openStaves(f)}>{t('staves.change')}</button>{/if}
     <button class="icon" onclick={() => (convNote = null)} aria-label={t('conv.dismiss')}>✕</button>
   </div>
 {/if}
 
 <Dialog />
+{#if stavesFor}
+  {@const sf = stavesFor}
+  <StaffDialog
+    staves={sf.staves}
+    preset={sf.preset}
+    kinds={sf.kinds}
+    onapply={(p, k) => applyStaves(sf.file, sf.staves, p, k)}
+    onclose={() => (stavesFor = null)}
+  />
+{/if}
 <Splash ready={started} />
 
 <style>

@@ -6,7 +6,7 @@
 use quick_xml::events::Event as XmlEvent;
 use quick_xml::Reader;
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub(crate) struct Element {
     pub name: String,
     pub attrs: Vec<(String, String)>,
@@ -32,6 +32,63 @@ impl Element {
 
     pub fn child_text(&self, name: &str) -> Option<&str> {
         self.child(name).map(|c| c.text.trim())
+    }
+
+    pub fn new(name: &str) -> Element {
+        Element {
+            name: name.into(),
+            ..Element::default()
+        }
+    }
+
+    pub fn with_text(name: &str, text: impl ToString) -> Element {
+        Element {
+            name: name.into(),
+            text: text.to_string(),
+            ..Element::default()
+        }
+    }
+
+    pub fn set_attr(&mut self, key: &str, value: &str) {
+        self.attrs.retain(|(k, _)| k != key);
+        self.attrs.push((key.into(), value.into()));
+    }
+
+    /// Serialise (text before children; MusicXML has no mixed content).
+    pub fn write(&self, out: &mut String) {
+        out.push('<');
+        out.push_str(&self.name);
+        for (k, v) in &self.attrs {
+            out.push(' ');
+            out.push_str(k);
+            out.push_str("=\"");
+            escape_into(v, out, true);
+            out.push('"');
+        }
+        if self.children.is_empty() && self.text.is_empty() {
+            out.push_str("/>");
+            return;
+        }
+        out.push('>');
+        escape_into(&self.text, out, false);
+        for c in &self.children {
+            c.write(out);
+        }
+        out.push_str("</");
+        out.push_str(&self.name);
+        out.push('>');
+    }
+}
+
+fn escape_into(s: &str, out: &mut String, attr: bool) {
+    for ch in s.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' if attr => out.push_str("&quot;"),
+            c => out.push(c),
+        }
     }
 }
 

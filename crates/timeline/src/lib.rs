@@ -181,10 +181,20 @@ pub fn build_timemap(score: &Score) -> Timemap {
         let mut slur: HashMap<(u32, u32), (i32, Tick, i32)> = HashMap::new();
         // Last note per (staff, voice, pitch), to hold on through a slur.
         let mut last: HashMap<(u32, u32, u8), usize> = HashMap::new();
+        // Onsets where an arc starts, per (staff, voice) (any chord note).
+        let mut arc_starts: std::collections::HashSet<(u32, u32, Tick)> =
+            std::collections::HashSet::new();
         for (visit, &mi) in measure_order.iter().enumerate() {
             let Some(m) = p.measures.get(mi) else {
                 continue;
             };
+            // Onsets in this measure where an arc ends (any chord note).
+            let arc_stops: std::collections::HashSet<(u32, u32, Tick)> = m
+                .events
+                .iter()
+                .filter(|e| e.slur_stop)
+                .map(|e| (e.staff, e.voice, e.offset))
+                .collect();
             // A slur does not carry over a jump (repeat, volta, D.S.).
             if visit > 0 && mi != measure_order[visit - 1] + 1 {
                 slur.clear();
@@ -261,6 +271,9 @@ pub fn build_timemap(score: &Score) -> Timemap {
                 }
                 let st_under = st.0 > 0;
                 st.2 += i32::from(e.slur_start) - i32::from(e.slur_stop);
+                if e.slur_start {
+                    arc_starts.insert((e.staff, e.voice, on));
+                }
                 if e.tie_stop {
                     // This voice's own tie first; else one of the same pitch
                     // from another voice (a tie that moves between voices).
@@ -288,10 +301,16 @@ pub fn build_timemap(score: &Score) -> Timemap {
                 // Product owner, 2026-11-25: an arc between two notes of the
                 // same pitch is one note, tie or slur alike. Under a slur, a
                 // note that follows the same pitch without a gap holds it on.
-                let under_slur = st_under;
+                // Only an arc between these two notes: a long slur over
+                // repeated notes (or a hairpin read as one by note
+                // recognition) strikes each note again.
+                let under_slur = st_under && arc_stops.contains(&(e.staff, e.voice, e.offset));
                 if under_slur && !e.tie_stop {
                     if let Some(&idx) = last.get(&key) {
-                        if notes[idx].tick_off == on && notes[idx].tick_on < on {
+                        if notes[idx].tick_off == on
+                            && notes[idx].tick_on < on
+                            && arc_starts.contains(&(e.staff, e.voice, notes[idx].tick_on))
+                        {
                             notes[idx].tick_off = off;
                             if e.tie_start {
                                 open.insert(key, idx);

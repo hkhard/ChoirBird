@@ -122,6 +122,64 @@ pub fn jpegs_to_pdf(pages: &[Vec<u8>]) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
+/// LIB-10: for each page of a PDF, whether it is a scan: a raster image of
+/// at least 1000 px on both sides and 2 megapixels (a photographed or
+/// scanned page). Engraved pages (vector notes, small logos or banners) are
+/// not. Old scans are cleaned before note recognition; engraved pages must
+/// not be, as thresholding loses their thin grey system lines. Empty when
+/// the PDF cannot be read.
+pub fn scanned_pages(pdf: &[u8]) -> Vec<bool> {
+    let Ok(doc) = lopdf::Document::load_mem(pdf) else {
+        return Vec::new();
+    };
+    let num =
+        |d: &lopdf::Dictionary, k: &[u8]| d.get(k).ok().and_then(|o| o.as_i64().ok()).unwrap_or(0);
+    doc.get_pages()
+        .into_values()
+        .map(|id| {
+            let Ok((own, inherited)) = doc.get_page_resources(id) else {
+                return false;
+            };
+            let mut dicts: Vec<&lopdf::Dictionary> = own.into_iter().collect();
+            for r in &inherited {
+                if let Ok(d) = doc.get_dictionary(*r) {
+                    dicts.push(d);
+                }
+            }
+            dicts.iter().any(|res| {
+                let Ok(xo) = res.get(b"XObject") else {
+                    return false;
+                };
+                let xo = match xo {
+                    lopdf::Object::Reference(r) => match doc.get_dictionary(*r) {
+                        Ok(d) => d,
+                        Err(_) => return false,
+                    },
+                    o => match o.as_dict() {
+                        Ok(d) => d,
+                        Err(_) => return false,
+                    },
+                };
+                xo.iter().any(|(_, v)| {
+                    let Ok(r) = v.as_reference() else {
+                        return false;
+                    };
+                    let Ok(s) = doc.get_object(r).and_then(|o| o.as_stream()) else {
+                        return false;
+                    };
+                    let d = &s.dict;
+                    let image = d
+                        .get(b"Subtype")
+                        .and_then(|o| o.as_name())
+                        .is_ok_and(|n| n == b"Image");
+                    let (w, h) = (num(d, b"Width"), num(d, b"Height"));
+                    image && w.min(h) >= 1000 && w * h >= 2_000_000
+                })
+            })
+        })
+        .collect()
+}
+
 /// The default name of a scan: "Scan 2026-11-26 18.30".
 pub fn default_name(prefix: &str, date: &str, time: &str) -> String {
     format!("{prefix} {date} {}", time.replace(':', "."))
@@ -205,6 +263,26 @@ mod tests {
         let (w, h) = page_size(4032, 3024);
         assert_eq!(w, 842.0);
         assert!((h / w - 0.75).abs() < 1e-9);
+    }
+
+    #[test]
+    fn lib_10_scanned_pages_are_told_from_engraved_ones() {
+        // A camera scan: one big photo per page.
+        let pdf = jpegs_to_pdf(&[jpeg(2480, 3508, 1, 0xC0), jpeg(1600, 372, 1, 0xC0)]).unwrap();
+        assert_eq!(
+            scanned_pages(&pdf),
+            vec![true, false],
+            "a banner image is not a scan"
+        );
+        // Engraved (no images) and broken input.
+        let lac = std::fs::read(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../fixtures/scores/mozart-lacrymosa/mozart-lacrymosa-from-requiem-satb-with-piano.pdf"),
+        )
+        .unwrap();
+        assert!(!scanned_pages(&lac).is_empty());
+        assert!(scanned_pages(&lac).iter().all(|s| !s));
+        assert!(scanned_pages(b"not a pdf").is_empty());
     }
 
     #[test]

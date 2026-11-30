@@ -2429,6 +2429,7 @@ const H = Number(process.env.H || 1133)
     // Back in the library while it runs; the notice offers to open the piece.
     await page.click('.top button[aria-label="Library"]')
     await page.evaluate(() => {
+      window.__staves = [{ clef: 'G', clef_octave: 0 }]
       window.__converted('1:Imported')
       window.__emit('convert', { kind: 'done', id: '1:Imported', title: 'Imported 4sc', measures: 12 })
     })
@@ -2447,6 +2448,57 @@ const H = Number(process.env.H || 1133)
     if (!fail.includes('Could not read the notes in Other: no staves found')) throw new Error('failure: ' + fail)
     await page.click('.convnote button[aria-label="Close"]')
     await page.click('.top button[aria-label="Library"]')
+  })
+
+  await step('lib_13 after reading, staves the clefs do not settle are asked: defaults that fit, or Custom per staff', async () => {
+    await page.setViewportSize({ width: W, height: H })
+    if (await page.locator('.top button[aria-label="Library"]').count()) await page.click('.top button[aria-label="Library"]')
+    await page.waitForSelector('ul.scores')
+    // Two treble staves (EP 69: song and guitar): not sure, so asked.
+    await page.evaluate(() => {
+      window.__addScores([{ file: '1:Epistel', title: 'Epistel 69', playable: false, pdf: true, user: true }])
+      window.__staves = [{ clef: 'G', clef_octave: 0 }, { clef: 'G', clef_octave: 0 }]
+      window.__converted('1:Epistel')
+      window.__emit('convert', { kind: 'done', id: '1:Epistel', title: 'Epistel 69', measures: 26 })
+    })
+    await page.waitForSelector('.stavesheet')
+    const radios = await page.locator('.stavesheet [role="radio"]').allInnerTexts()
+    for (const want of ['Song and guitar', 'Piano', 'Custom']) if (!radios.includes(want)) throw new Error('options: ' + radios)
+    if (radios.includes('Song and piano')) throw new Error('three-staff default offered for two staves: ' + radios)
+    if ((await page.locator('.stavesheet [role="radio"][aria-checked="true"]').innerText()) !== 'Song and guitar') throw new Error('guess not preselected')
+    // Custom: one choice per staff, named by its clef.
+    await page.click('.stavesheet [role="radio"]:has-text("Custom")')
+    if ((await page.locator('.stavesheet select').count()) !== 2) throw new Error('custom rows')
+    const row = (await page.locator('.stavesheet .rows li').first().innerText()).replace(/\s+/g, ' ')
+    if (!row.includes('Staff 1 (treble clef)')) throw new Error('row: ' + row)
+    await shot('72-staves-custom')
+    await page.click('.stavesheet [role="radio"]:has-text("Song and guitar")')
+    await page.click('.stavesheet button.primary')
+    await page.waitForSelector('.stavesheet', { state: 'detached' })
+    const saved = await page.evaluate(() => window.__store.staffLayouts['1:Epistel'])
+    if (saved.preset !== 'song_guitar') throw new Error('preset: ' + JSON.stringify(saved))
+    const r = saved.roles.map((x) => `${x.name}:${x.program}:${x.octave_down}`).join(' ')
+    if (r !== 'Song:null:false Guitar:24:true') throw new Error('roles: ' + r)
+    await page.click('.convnote button[aria-label="Close"]')
+    // Four staves, three treble and a bass: SATB without asking; Change reopens.
+    await page.evaluate(() => {
+      window.__addScores([{ file: '1:Hymn', title: 'Hymn', playable: false, pdf: true, user: true }])
+      window.__staves = [{ clef: 'G', clef_octave: 0 }, { clef: 'G', clef_octave: 0 }, { clef: 'G', clef_octave: -1 }, { clef: 'F', clef_octave: 0 }]
+      window.__converted('1:Hymn')
+      window.__emit('convert', { kind: 'done', id: '1:Hymn', title: 'Hymn', measures: 8 })
+    })
+    await page.waitForSelector('.convnote button.chip:has-text("Change")')
+    if (await page.locator('.stavesheet').count()) throw new Error('asked although the clefs were clear')
+    const note = (await page.locator('.convnote').innerText()).replace(/\s+/g, ' ')
+    if (!note.includes('Read as Choir SATB, four staves.')) throw new Error('note: ' + note)
+    const hy = await page.evaluate(() => window.__store.staffLayouts['1:Hymn'].roles.map((x) => `${x.name}:${x.octave_down}`).join(' '))
+    if (hy !== 'Soprano:false Alto:false Tenor:true Bass:false') throw new Error('satb roles: ' + hy)
+    await page.click('.convnote button.chip:has-text("Change")')
+    await page.waitForSelector('.stavesheet')
+    if ((await page.locator('.stavesheet [role="radio"][aria-checked="true"]').innerText()) !== 'Choir SATB, four staves') throw new Error('earlier choice not shown')
+    await page.click('.stavesheet button:has-text("Cancel")')
+    await page.click('.convnote button[aria-label="Close"]')
+    await page.evaluate(() => (window.__staves = undefined))
   })
 
   await step('nfr_03 the next PDF page is drawn ahead: a page turn renders nothing new', async () => {

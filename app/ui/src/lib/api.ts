@@ -1,5 +1,6 @@
 // Thin typed wrapper over the Tauri commands in app/src-tauri/src/lib.rs.
 import { invoke } from '@tauri-apps/api/core'
+import type { Staff, StaffRole } from './staves'
 
 /** A picked file's bytes as an IPC body. Tauri on Android passes only JSON,
  *  so there the bytes go as base64 (`{data}`); the backend accepts both. */
@@ -244,6 +245,10 @@ export const api = {
   forgetHints: (ids: string[]) => invoke<void>('forget_hints', { ids }),
   /** LIB-10: read the notes of a PDF-only score on the device (background). */
   convertScore: (file: string) => invoke<void>('convert_score', { file }),
+  /** LIB-13: the staves as recognised and the layout chosen so far. */
+  staffLayout: (file: string) =>
+    invoke<{ staves: Staff[]; roles: StaffRole[] | null; preset: string | null }>('staff_layout', { file }),
+  setStaffLayout: (file: string, preset: string, roles: StaffRole[]) => invoke<void>('set_staff_layout', { file, preset, roles }),
   /** LIB-10: [recognition in this build, ids being converted]. */
   convertStatus: () => invoke<[boolean, string[]] | null>('convert_status'),
   setUiLang: (lang: string) => invoke<void>('set_ui_lang', { lang }),

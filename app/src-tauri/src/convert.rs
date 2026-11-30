@@ -18,7 +18,14 @@ use std::sync::{Arc, Mutex};
 
 /// Recognises one page image (PNG) to MusicXML.
 pub trait PageRecognizer: Send {
-    fn recognize(&mut self, png: &[u8], progress: &mut dyn FnMut(f32)) -> Result<String, String>;
+    /// `scan`: the page is a scanned or photographed image (worth cleaning
+    /// up), not engraved vector music.
+    fn recognize(
+        &mut self,
+        png: &[u8],
+        scan: bool,
+        progress: &mut dyn FnMut(f32),
+    ) -> Result<String, String>;
 }
 
 /// Renders the pages of a PDF to PNG images for recognition.
@@ -136,6 +143,7 @@ fn run<R: PageRecognizer, P: PdfPages>(
         Err(e) => return fail(e),
     };
     let n = pages.len();
+    let scans = cantor_library::scan::scanned_pages(&bytes);
     let mut xmls = Vec::with_capacity(n);
     for (i, png) in pages.iter().enumerate() {
         let mut last = -1.0f32;
@@ -153,7 +161,7 @@ fn run<R: PageRecognizer, P: PdfPages>(
             }
         };
         on(0.0);
-        match rec.recognize(png, &mut on) {
+        match rec.recognize(png, scans.get(i).copied().unwrap_or(false), &mut on) {
             Ok(x) => xmls.push(x),
             // A page without music (title page, lyrics) is skipped.
             Err(e) if e.contains("no staffs") => continue,
@@ -174,6 +182,13 @@ fn run<R: PageRecognizer, P: PdfPages>(
     let tmp = out.with_extension("musicxml.part");
     if let Err(e) = std::fs::write(&tmp, &joined).and_then(|_| std::fs::rename(&tmp, &out)) {
         return fail(e.to_string());
+    }
+    // LIB-13: a staff layout chosen for an earlier reading no longer fits.
+    if let (Some(dir), Some(stem)) = (out.parent(), out.file_stem()) {
+        let o = dir.join(".originals");
+        let stem = stem.to_string_lossy();
+        let _ = std::fs::remove_file(o.join(format!("{stem}.staves-source.musicxml")));
+        let _ = std::fs::remove_file(o.join(format!("{stem}.staves.json")));
     }
     JobEvent::Done {
         id: job.id.clone(),
@@ -461,6 +476,17 @@ mod lib_10_app {
             .collect()
     }
 
+    /// LIB-10 on private PDFs (not in git): `CHOIRBIRD_PDFS=a.pdf:b.pdf
+    /// cargo test --lib lib_10_real_scan_detection -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn lib_10_real_scan_detection() {
+        for p in std::env::var("CHOIRBIRD_PDFS").unwrap().split(':') {
+            let s = cantor_library::scan::scanned_pages(&std::fs::read(p).unwrap());
+            eprintln!("{p}: {s:?}");
+        }
+    }
+
     /// The UI (App.svelte `ConvEvent`) matches on these exact strings: a
     /// mismatch made every progress event look like "done" (1.1.1).
     #[test]
@@ -529,6 +555,7 @@ mod lib_10_app {
         fn recognize(
             &mut self,
             png: &[u8],
+            _scan: bool,
             progress: &mut dyn FnMut(f32),
         ) -> Result<String, String> {
             *self.thread.lock().unwrap() = std::thread::current().name().map(str::to_string);

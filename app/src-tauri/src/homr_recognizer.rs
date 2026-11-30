@@ -26,12 +26,19 @@ impl HomrRecognizer {
 }
 
 impl PageRecognizer for HomrRecognizer {
-    fn recognize(&mut self, png: &[u8], progress: &mut dyn FnMut(f32)) -> Result<String, String> {
+    fn recognize(
+        &mut self,
+        png: &[u8],
+        scan: bool,
+        progress: &mut dyn FnMut(f32),
+    ) -> Result<String, String> {
         let mut p = |_stage: &str, f: f32| progress(f);
         // Old scans read far better as clean black on white (scan_clean.rs).
+        // Engraved pages must not be cleaned: thresholding loses their thin
+        // grey system lines, so piano and choir staves come apart.
         // CHOIRBIRD_HOMR_RAW=1 skips it (to compare).
         let cleaned;
-        let page = if std::env::var_os("CHOIRBIRD_HOMR_RAW").is_some() {
+        let page = if !scan || std::env::var_os("CHOIRBIRD_HOMR_RAW").is_some() {
             png
         } else {
             cleaned = crate::scan_clean::clean_png(png, 12)?;

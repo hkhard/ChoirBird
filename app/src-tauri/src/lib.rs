@@ -1893,6 +1893,144 @@ fn correct_note(
     Ok(())
 }
 
+/// LIB-13: one staff, for the "What are these staves?" dialog.
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
+pub struct StaffDto {
+    /// Clef sign: "G", "F", "C", "percussion".
+    pub clef: String,
+    pub clef_octave: i32,
+}
+
+/// LIB-13: what one staff becomes (see `cantor_score::StaffRole`).
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
+pub struct StaffRoleDto {
+    pub name: String,
+    pub program: Option<u8>,
+    pub octave_down: bool,
+    /// The UI's choice id ("song", "piano", "guitar", "soprano", ...), kept
+    /// so the dialog shows it again.
+    #[serde(default)]
+    pub kind: String,
+}
+
+#[derive(serde::Serialize, serde::Deserialize, Default, Debug)]
+pub struct StaffLayoutDto {
+    pub staves: Vec<StaffDto>,
+    /// The layout chosen earlier, if any: one role per staff.
+    pub roles: Option<Vec<StaffRoleDto>>,
+    /// The preset chosen earlier ("song_piano", ..., "custom").
+    pub preset: Option<String>,
+}
+
+/// The score as recognised, before any staff layout: kept in `.originals`
+/// so the layout can be chosen again.
+fn staves_source(dir: &std::path::Path, stem: &str) -> std::path::PathBuf {
+    dir.join(".originals")
+        .join(format!("{stem}.staves-source.musicxml"))
+}
+
+fn staves_choice(dir: &std::path::Path, stem: &str) -> std::path::PathBuf {
+    dir.join(".originals").join(format!("{stem}.staves.json"))
+}
+
+fn score_stem(name: &str) -> &str {
+    name.rsplit_once('.').map_or(name, |(s, _)| s)
+}
+
+fn read_xml(path: &std::path::Path) -> Result<String, String> {
+    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+    Ok(
+        String::from_utf8_lossy(&cantor_score::musicxml_bytes(&bytes).map_err(|e| e.to_string())?)
+            .into_owned(),
+    )
+}
+
+/// LIB-13: the staves of a score (as first recognised) and the layout
+/// chosen for them so far.
+fn staff_layout_in(dir: &std::path::Path, name: &str) -> Result<StaffLayoutDto, String> {
+    let stem = score_stem(name);
+    let src = staves_source(dir, stem);
+    let cur = dir.join(name);
+    let xml = read_xml(if src.exists() { &src } else { &cur })?;
+    let staves = cantor_score::staves(&xml)?
+        .into_iter()
+        .map(|s| StaffDto {
+            clef: s.clef,
+            clef_octave: s.clef_octave,
+        })
+        .collect();
+    let saved: Option<(String, Vec<StaffRoleDto>)> = std::fs::read(staves_choice(dir, stem))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok());
+    Ok(StaffLayoutDto {
+        staves,
+        preset: saved.as_ref().map(|s| s.0.clone()),
+        roles: saved.map(|s| s.1),
+    })
+}
+
+/// LIB-13: rewrite the score with one part per group of staves. Always
+/// starts from the score as recognised, so it can be changed again.
+fn set_staff_layout_in(
+    dir: &std::path::Path,
+    name: &str,
+    preset: &str,
+    roles: &[StaffRoleDto],
+) -> Result<String, String> {
+    let stem = score_stem(name);
+    let src = staves_source(dir, stem);
+    let path = dir.join(name);
+    if !src.exists() {
+        std::fs::create_dir_all(dir.join(".originals")).map_err(|e| e.to_string())?;
+        std::fs::write(&src, read_xml(&path)?).map_err(|e| e.to_string())?;
+    }
+    let xml = read_xml(&src)?;
+    let r: Vec<cantor_score::StaffRole> = roles
+        .iter()
+        .map(|r| cantor_score::StaffRole {
+            name: r.name.clone(),
+            program: r.program,
+            octave_down: r.octave_down,
+        })
+        .collect();
+    let out = cantor_score::apply_staff_layout(&xml, &r)?;
+    let target = dir.join(format!("{stem}.musicxml"));
+    let tmp = target.with_extension("musicxml.tmp");
+    std::fs::write(&tmp, out).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, &target).map_err(|e| e.to_string())?;
+    if target != path {
+        let _ = std::fs::remove_file(&path);
+    }
+    let choice = serde_json::to_vec(&(preset, roles)).map_err(|e| e.to_string())?;
+    std::fs::write(staves_choice(dir, stem), choice).map_err(|e| e.to_string())?;
+    Ok(target
+        .file_name()
+        .map(|f| f.to_string_lossy().into_owned())
+        .unwrap_or_default())
+}
+
+#[tauri::command]
+fn staff_layout(file: String, paths: State<'_, Paths>) -> Result<StaffLayoutDto, String> {
+    let e = paths.entry(&file)?;
+    let name = e.score_file.ok_or("this score has no notes yet")?;
+    staff_layout_in(&e.dir, &name)
+}
+
+#[tauri::command]
+fn set_staff_layout(
+    file: String,
+    preset: String,
+    roles: Vec<StaffRoleDto>,
+    paths: State<'_, Paths>,
+) -> Result<(), String> {
+    if !file.starts_with("1:") {
+        return Err("bundled scores are read-only; import a copy to change it".into());
+    }
+    let e = paths.entry(&file)?;
+    let name = e.score_file.ok_or("this score has no notes yet")?;
+    set_staff_layout_in(&e.dir, &name, &preset, &roles).map(|_| ())
+}
+
 /// PERF-04: attach a recording (raw bytes, name in `x-name`) to a score as
 /// its backing track, `<stem>.track.<ext>`. Replaces an earlier track.
 #[tauri::command]
@@ -3166,6 +3304,8 @@ pub fn run() {
             mark_hint_seen,
             forget_hints,
             convert_score,
+            staff_layout,
+            set_staff_layout,
             convert_status,
             set_ui_lang,
             score_instructions,
@@ -3299,6 +3439,99 @@ mod data_02_app {
             cantor_library::backup::library_hash(&a.user).unwrap(),
             cantor_library::backup::library_hash(&b.user).unwrap()
         );
+    }
+}
+
+#[cfg(test)]
+mod lib_13_app {
+    use super::*;
+
+    const TWO_TREBLES: &str = r#"<score-partwise version="4.0"><part-list><score-part id="P1"><part-name>Piano</part-name></score-part></part-list><part id="P1"><measure number="1"><attributes><divisions>1</divisions><staves>2</staves><clef number="1"><sign>G</sign><line>2</line></clef><clef number="2"><sign>G</sign><line>2</line></clef><time><beats>2</beats><beat-type>4</beat-type></time></attributes><note><pitch><step>D</step><octave>4</octave></pitch><duration>2</duration><voice>1</voice><staff>1</staff></note><backup><duration>2</duration></backup><note><pitch><step>F</step><octave>4</octave></pitch><duration>2</duration><voice>5</voice><staff>2</staff></note></measure></part></score-partwise>"#;
+
+    fn role(kind: &str, name: &str, program: Option<u8>, down: bool) -> StaffRoleDto {
+        StaffRoleDto {
+            name: name.into(),
+            program,
+            octave_down: down,
+            kind: kind.into(),
+        }
+    }
+
+    #[test]
+    fn lib_13_layout_is_saved_and_can_be_chosen_again() {
+        let d = std::env::temp_dir().join(format!("cantor-l13-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("EP.musicxml"), TWO_TREBLES).unwrap();
+        let l = staff_layout_in(&d, "EP.musicxml").unwrap();
+        assert_eq!(l.staves.len(), 2);
+        assert!(l.roles.is_none());
+        // Song + guitar: two parts.
+        let sg = [
+            role("song", "Sång", None, false),
+            role("guitar", "Gitarr", Some(24), true),
+        ];
+        set_staff_layout_in(&d, "EP.musicxml", "song_guitar", &sg).unwrap();
+        let sc =
+            cantor_score::parse_musicxml(&std::fs::read(d.join("EP.musicxml")).unwrap()).unwrap();
+        assert_eq!(sc.parts.len(), 2);
+        assert_eq!(sc.parts[1].measures[0].transpose, -12);
+        let l = staff_layout_in(&d, "EP.musicxml").unwrap();
+        assert_eq!(l.staves.len(), 2, "staves as recognised");
+        assert_eq!(l.preset.as_deref(), Some("song_guitar"));
+        assert_eq!(l.roles.as_deref(), Some(&sg[..]));
+        // Changed to piano: one part again, from the recognised score.
+        let pn = [
+            role("piano", "Piano", Some(0), false),
+            role("piano", "Piano", Some(0), false),
+        ];
+        set_staff_layout_in(&d, "EP.musicxml", "piano", &pn).unwrap();
+        let sc =
+            cantor_score::parse_musicxml(&std::fs::read(d.join("EP.musicxml")).unwrap()).unwrap();
+        assert_eq!(sc.parts.len(), 1);
+        assert_eq!(sc.parts[0].measures[0].transpose, 0);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// The real EP 69 reading (private, not in git):
+    /// `CHOIRBIRD_EP69=<homr musicxml> cargo test --lib lib_13_real -- --ignored`
+    #[test]
+    #[ignore]
+    fn lib_13_real_ep69_song_and_guitar() {
+        let src = std::env::var("CHOIRBIRD_EP69").unwrap();
+        let d = std::env::temp_dir().join(format!("cantor-l13r-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::copy(src, d.join("EP.musicxml")).unwrap();
+        let before =
+            cantor_score::parse_musicxml(&std::fs::read(d.join("EP.musicxml")).unwrap()).unwrap();
+        let sg = [
+            role("song", "Sång", None, false),
+            role("guitar", "Gitarr", Some(24), true),
+        ];
+        set_staff_layout_in(&d, "EP.musicxml", "song_guitar", &sg).unwrap();
+        let bytes = std::fs::read(d.join("EP.musicxml")).unwrap();
+        let sc = cantor_score::parse_musicxml(&bytes).unwrap();
+        let count = |s: &cantor_score::Score| {
+            s.parts
+                .iter()
+                .flat_map(|p| &p.measures)
+                .map(|m| m.events.iter().filter(|e| e.kind.midi().is_some()).count())
+                .sum::<usize>()
+        };
+        eprintln!(
+            "parts {} bars {} notes {} -> {}",
+            sc.parts.len(),
+            sc.parts[0].measures.len(),
+            count(&before),
+            count(&sc)
+        );
+        assert_eq!(sc.parts.len(), 2);
+        assert_eq!(count(&before), count(&sc), "no note lost");
+        assert_eq!(sc.parts[0].measures.len(), before.parts[0].measures.len());
+        if let Ok(out) = std::env::var("CHOIRBIRD_EP69_OUT") {
+            std::fs::write(out, bytes).unwrap();
+        }
     }
 }
 

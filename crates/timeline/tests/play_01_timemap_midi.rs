@@ -363,6 +363,22 @@ fn play_01_slur_between_same_pitches_is_one_held_note() {
 }
 
 #[test]
+fn play_01_long_slur_over_repeated_pitches_strikes_each_note() {
+    // One arc from the first to the fourth G4 (or a hairpin that note
+    // recognition read as a slur): the arc is not between two neighbouring
+    // notes, so each G4 is sung or played again.
+    let s = one_voice(&[&format!(
+        "{}{}{}{}",
+        g4(1, r#"<notations><slur type="start"/></notations>"#),
+        g4(1, ""),
+        g4(1, ""),
+        g4(1, r#"<notations><slur type="stop"/></notations>"#)
+    )]);
+    let tm = build_timemap(&s);
+    assert_eq!(tm.notes.len(), 4, "{:?}", tm.notes);
+}
+
+#[test]
 fn play_01_slur_over_different_pitches_plays_each_note_full_length() {
     // G4 - A4 - G4 under one slur: three notes, bound (no gap between them).
     let a4 = |d: u32, x: &str| {

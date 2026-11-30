@@ -8,6 +8,7 @@ license.workspace = true
 [dependencies]
 cantor-score.workspace = true
 flate2 = "1.1"
+lopdf = "0.47.0"
 plist = "1.10"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -18,6 +19,5 @@ unicode-normalization = "0.1"
 
 [dev-dependencies]
 cantor-score.workspace = true
-lopdf = "0.47.0"
 plist = "1.10"
 flate2 = "1.1"
