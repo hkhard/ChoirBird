@@ -491,6 +491,15 @@ impl ConductorState {
         }
         Ok(c)
     }
+    /// COND-13: forget a choir: its folder and where sets were published to
+    /// it. Files already in the shared folder stay. False if unknown.
+    pub fn remove_choir(&mut self, choir: &str) -> bool {
+        let before = self.choirs.len();
+        self.choirs.retain(|c| c.choir_id != choir);
+        self.folders.remove(choir);
+        self.published.retain(|_, p| p.choir_id != choir);
+        self.choirs.len() != before
+    }
     /// The card for `choir`, written into its shared folder (if it has one).
     pub fn write_card(&mut self, choir: &str) -> Result<Option<PathBuf>, String> {
         let Some(dir) = self.folders.get(choir).cloned() else {
@@ -559,6 +568,33 @@ mod tests {
             }],
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn cond_13_remove_choir_forgets_folder_and_published_sets() {
+        let mut st = server_conductor(None);
+        st.folders.insert("ch1".into(), "/tmp/x".into());
+        st.published.insert(
+            "sl1".into(),
+            PublishedSet {
+                choir_id: "ch1".into(),
+                set_id: "s".into(),
+                version: 1,
+            },
+        );
+        st.published.insert(
+            "sl2".into(),
+            PublishedSet {
+                choir_id: "other".into(),
+                set_id: "s".into(),
+                version: 1,
+            },
+        );
+        assert!(st.remove_choir("ch1"));
+        assert!(st.choir("ch1").is_none());
+        assert!(st.folders.is_empty());
+        assert_eq!(st.published.keys().collect::<Vec<_>>(), ["sl2"]);
+        assert!(!st.remove_choir("ch1"));
     }
 
     #[test]

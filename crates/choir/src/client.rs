@@ -369,6 +369,13 @@ impl<'a, T: Transport> Client<'a, T> {
     }
 
     /// COND-08: revoke a member's device key.
+    /// COND-13: delete a choir with its members, invites and sets.
+    pub fn delete_choir(&self, key: &str, choir: &str) -> Result<(), ApiError> {
+        need_id(choir)?;
+        self.json::<serde_json::Value>("DELETE", &format!("/v1/choirs/{choir}"), Some(key), None)
+            .map(|_| ())
+    }
+
     pub fn revoke(&self, key: &str, choir: &str, member: &str) -> Result<(), ApiError> {
         need_id(choir)?;
         need_id(member)?;

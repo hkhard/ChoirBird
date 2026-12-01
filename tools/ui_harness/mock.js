@@ -195,6 +195,10 @@ exports.setup = async function setup(page, dir) {
             qr_svg: qr ? '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 4"><rect width="4" height="4" fill="#fff"/><rect width="2" height="2" fill="#000"/></svg>' : null,
           }
         },
+        conductor_delete_choir: ({ choir }) => {
+          store.conductor.choirs = store.conductor.choirs.filter((c) => c.choir_id !== choir)
+          return store.conductor
+        },
         conductor_settings: () => store.conductorSettings ?? { code_step: 30, qr_join: true },
         conductor_save_settings: ({ settings }) => {
           if (![30, 60, 180].includes(settings.code_step)) throw 'the code interval must be 30 s, 1 min or 3 min'

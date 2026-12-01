@@ -3433,6 +3433,7 @@ pub fn run() {
             choir::conductor_purchase,
             choir::conductor_plan,
             choir::conductor_settings,
+            choir::conductor_delete_choir,
             choir::conductor_save_settings,
             choir::choir_parse_pass,
             choir::choir_pass_join,

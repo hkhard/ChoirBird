@@ -254,6 +254,8 @@ export const api = {
   choirJoinFolder: (folder: string, name: string, part: string) =>
     invoke<Membership>('choir_join_folder', { folder, name, part }),
   conductorRehearsalCode: (choir: string) => invoke<RoomCode>('conductor_rehearsal_code', { choir }),
+  /** COND-13: delete a choir (server choirs at the clearinghouse too). */
+  conductorDeleteChoir: (choir: string) => invoke<ConductorInfo>('conductor_delete_choir', { choir }),
   conductorSettings: () => invoke<ConductorSettings>('conductor_settings'),
   conductorSaveSettings: (settings: ConductorSettings) => invoke<ConductorSettings>('conductor_save_settings', { settings }),
   /** COND-11: a scanned room QR code (server and pass), or null. */

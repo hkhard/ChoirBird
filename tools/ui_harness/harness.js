@@ -1588,7 +1588,7 @@ const H = Number(process.env.H || 1133)
     })
   })
 
-  await step('cond_01 cond_09 cond_10 cond_12 ConductorBird connects in Settings with a bought plan, sets a 3-minute code with QR, writes rehearsal notes, invites a member and publishes the set', async () => {
+  await step('cond_01 cond_09 cond_10 cond_12 cond_13 ConductorBird connects in Settings with a bought plan, sets a 3-minute code with QR, writes rehearsal notes, invites a member and publishes the set', async () => {
     await setEdition('conductor')
     // COND-12: Settings (Cmd+,) is a sidebar of panes; search filters them.
     // On a Mac the app menu's "Settings…" (Cmd+,) emits open-settings.
@@ -1623,6 +1623,14 @@ const H = Number(process.env.H || 1133)
     await page.fill('.settings input[aria-label="New choir"]', 'Kammarkören')
     await page.click('.settings .actions button:has-text("New choir")')
     await page.waitForSelector('.settings .group >> text=Kammarkören')
+    // COND-13: a choir can be deleted (after a confirmation).
+    await page.fill('.settings input[aria-label="New choir"]', 'Prov')
+    await page.click('.settings .actions button:has-text("New choir")')
+    await page.waitForSelector('.settings .group >> text=Prov')
+    await page.click('.settings button[aria-label="Delete the choir Prov"]')
+    await page.click('.dlg button.primary')
+    await page.waitForSelector('.settings [role=status] >> text=Prov is deleted.')
+    if (await page.locator('.settings .group b:text-is("Prov")').count()) throw new Error('choir not deleted')
     // COND-10/11: the code interval and the QR code switch.
     await page.click('.settings nav button:has-text("Rehearsal code")')
     await page.click('.settings [role=radio]:has-text("3 min")')

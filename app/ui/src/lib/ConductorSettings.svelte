@@ -8,6 +8,7 @@
   import { api, type ConductorInfo, type ConductorSettings } from './api'
   import Appearance from './Appearance.svelte'
   import { t, i18n, setLang } from './i18n.svelte'
+  import { confirmBox } from './prompts.svelte'
 
   export type Pane = 'general' | 'account' | 'choirs' | 'code'
   let { onclose, pane: start = 'general' }: { onclose: () => void; pane?: Pane } = $props()
@@ -115,6 +116,15 @@
       local = { name: '', folder: '' }
       await load()
       msg = t('cond.localMade', { choir: c.name })
+    })
+  // COND-13: delete a choir (server: with its members, invitations and sets).
+  const deleteChoir = (id: string, choir: string, local: boolean) =>
+    run(async () => {
+      const ask = local ? t('cfg.deleteFolderAsk', { choir }) : t('cfg.deleteServerAsk', { choir })
+      if (!(await confirmBox(ask))) return
+      info = await api.conductorDeleteChoir(id)
+      delete folders[id]
+      msg = t('cfg.deleted', { choir })
     })
   const saveFolder = (id: string) =>
     run(async () => {
@@ -233,6 +243,9 @@
               <span class="folderctl">
                 <input bind:value={folders[c.choir_id]} placeholder="~/Dropbox/Kören" aria-label={t('cfg.folderFor', { choir: c.name })} />
                 <button disabled={busy} onclick={() => saveFolder(c.choir_id)}>{t('common.save')}</button>
+                <button class="danger" disabled={busy} onclick={() => deleteChoir(c.choir_id, c.name, c.local)} aria-label={t('cfg.deleteOne', { choir: c.name })}
+                  >{t('common.delete')}</button
+                >
               </span>
             </div>
           {/each}
@@ -420,6 +433,9 @@
     display: flex;
     justify-content: flex-end;
     gap: 0.5rem;
+  }
+  .danger {
+    color: var(--danger, #b3261e);
   }
   .choirrow {
     flex-wrap: wrap;

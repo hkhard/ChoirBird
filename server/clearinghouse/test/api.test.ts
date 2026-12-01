@@ -650,3 +650,25 @@ describe("COND-11 QR join pass", () => {
     expect(html).toContain("location.hash");
   });
 });
+
+describe("COND-13 deleting a choir", () => {
+  it("cond_13 the conductor deletes a choir with its members, invites and sets; others cannot", async () => {
+    const { c, ch, m } = await setup();
+    await invite(c.key, ch.choir_id);
+    expect((await publish(c.key, ch.choir_id, "s1", bundle(), 1)).status).toBe(200);
+    const other = await register("Other");
+    await expectError(await call("DELETE", `/v1/choirs/${ch.choir_id}`, { key: other.key }), 403);
+    await expectError(await call("DELETE", `/v1/choirs/${ch.choir_id}`, { key: m.device_key }), 403);
+    const r = await call("DELETE", `/v1/choirs/${ch.choir_id}`, { key: c.key });
+    expect(r.status).toBe(200);
+    for (const t of ["choirs WHERE id", "members WHERE choir_id", "invites WHERE choir_id", "sets WHERE choir_id"]) {
+      const row = await env.DB.prepare(`SELECT COUNT(*) AS n FROM ${t} = ?`).bind(ch.choir_id).first<{ n: number }>();
+      expect(row!.n, t).toBe(0);
+    }
+    expect(await bundleStore(env).get(`choirs/${ch.choir_id}/sets/s1.cantorset`)).toBeNull();
+    // The member's key no longer works; the list is empty; a second delete is 404.
+    await expectError(await call("GET", "/v1/me", { key: m.device_key }), 401);
+    expect(await (await call("GET", "/v1/choirs", { key: c.key })).json()).toEqual([]);
+    await expectError(await call("DELETE", `/v1/choirs/${ch.choir_id}`, { key: c.key }), 404);
+  });
+});

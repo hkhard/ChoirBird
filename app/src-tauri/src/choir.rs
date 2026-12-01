@@ -842,6 +842,33 @@ pub fn conductor_rehearsal_code(
     Ok(r)
 }
 
+/// COND-13: delete a choir. A server choir is deleted at the clearinghouse
+/// first (members, invites, sets); a folder choir is only forgotten here,
+/// its shared folder stays as it is.
+#[tauri::command]
+pub async fn conductor_delete_choir(
+    choir: String,
+    app: tauri::AppHandle,
+) -> Result<ConductorView, String> {
+    join_conductor(with_conductor(&app, false, move |_, st| {
+        let c = st.choir(&choir).ok_or("unknown choir")?.clone();
+        if !c.local {
+            if !st.registered() {
+                return Err("connect to the server first".into());
+            }
+            match Client::new(&st.server, &Http).delete_choir(&st.api_key, &choir) {
+                Ok(()) => {}
+                // Already gone at the server: forget it here too.
+                Err(e) if e.status == 404 => {}
+                Err(e) => return Err(err(e)),
+            }
+        }
+        st.remove_choir(&choir);
+        conductor_view(st)
+    }))
+    .await
+}
+
 /// COND-12: ConductorBird's settings.
 #[tauri::command]
 pub fn conductor_settings(

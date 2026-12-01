@@ -317,6 +317,23 @@ async function route(req: Request, env: Env): Promise<Response> {
     fail(405, "method_not_allowed", "Method not allowed.");
   }
 
+  // COND-13: DELETE /v1/choirs/:id: the choir, its members (their device
+  // keys stop working), invites and sets.
+  if (r[0] === "choirs" && r.length === 2 && m === "DELETE") {
+    const c = await conductorOnly(req, env);
+    const choirId = p(2);
+    await ownChoir(env, c, choirId);
+    const sets = await env.DB.prepare("SELECT id FROM sets WHERE choir_id = ?").bind(choirId).all<{ id: string }>();
+    for (const s of sets.results) await store(env).delete(r2Key(choirId, s.id));
+    await env.DB.batch([
+      env.DB.prepare("DELETE FROM sets WHERE choir_id = ?").bind(choirId),
+      env.DB.prepare("DELETE FROM invites WHERE choir_id = ?").bind(choirId),
+      env.DB.prepare("DELETE FROM members WHERE choir_id = ?").bind(choirId),
+      env.DB.prepare("DELETE FROM choirs WHERE id = ?").bind(choirId),
+    ]);
+    return json({ ok: true });
+  }
+
   if (r[0] === "choirs" && r.length >= 3) {
     const choirId = p(2);
     const sub = r[2];
