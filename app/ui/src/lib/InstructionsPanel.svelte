@@ -11,6 +11,8 @@
 
   interface Props {
     file: string
+    /** SET-03: the setlist the score was opened from (instructions are per set). */
+    set?: string | null
     /** Mixer channel labels, offered as parts. */
     parts: string[]
     setName?: string
@@ -22,7 +24,7 @@
     /** Saved or member changed: reload `data`. */
     onchanged: () => void
   }
-  let { file, parts, setName = '', setText = '', note = '', data, onbar, onclose, onchanged }: Props = $props()
+  let { file, set = null, parts, setName = '', setText = '', note = '', data, onbar, onclose, onchanged }: Props = $props()
 
   let editing = $state(false)
   let text = $state('')
@@ -40,7 +42,7 @@
   async function save() {
     saving = true
     try {
-      await api.setInstructions(file, { text, parts: $state.snapshot(hints) as PartHint[] })
+      await api.setInstructions(file, { text, parts: $state.snapshot(hints) as PartHint[] }, set)
       editing = false
       onchanged()
     } finally {
@@ -120,8 +122,26 @@
   {:else}
     {#if data.text.trim()}
       <Instructions text={data.text} {onbar} />
-    {:else if !setText.trim() && !note.trim()}
+    {:else if !setText.trim() && !note.trim() && !data.notes?.length}
       <p class="hint">{t('ins.empty')}</p>
+    {/if}
+    {#if data.notes?.length}
+      <section class="reh" aria-label={t('reh.title')}>
+        <h4>{t('reh.title')}</h4>
+        <ol class="notes">
+          {#each data.notes as n (n.id)}
+            <li>
+              <div class="nhead">
+                <span class="date">{n.date}</span>
+                {#if n.title}<strong>{n.title}</strong>{/if}
+                <span class="scope">{n.score ? t('reh.forPiece') : t('reh.wholeSet')}</span>
+                {#if n.parts?.length}<span class="scope">{n.parts.join(', ')}</span>{/if}
+              </div>
+              {#if n.text}<Instructions text={n.text} {onbar} />{/if}
+            </li>
+          {/each}
+        </ol>
+      </section>
     {/if}
     {#if data.parts.length}
       <section>
@@ -255,6 +275,29 @@
   }
   .set {
     border-bottom: 1px solid var(--line, rgba(0, 0, 0, 0.12));
+  }
+  .notes {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+  }
+  .notes li {
+    border-left: 0.1875rem solid var(--accent);
+    padding-left: 0.625rem;
+  }
+  .nhead {
+    display: flex;
+    gap: 0.5rem;
+    align-items: baseline;
+    flex-wrap: wrap;
+  }
+  .date,
+  .scope {
+    font-size: 0.8125rem;
+    color: var(--ink-muted, var(--muted));
   }
   .hint {
     margin: 0;

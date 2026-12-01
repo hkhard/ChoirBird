@@ -206,7 +206,13 @@ pub fn export_bundle(setlist: &Setlist, files: &[BundleScore]) -> Result<Vec<u8>
                 settings: s.settings.clone(),
                 files: entries,
                 annotations,
-                instructions: s.instructions.clone().filter(|i| !i.is_empty()),
+                // SET-03: the set's own instructions, else (old sets) the
+                // global ones the caller passed.
+                instructions: setlist
+                    .instructions_for(&s.id)
+                    .or(s.instructions.as_ref())
+                    .cloned()
+                    .filter(|i| !i.is_empty()),
                 practice,
             },
         ));
@@ -240,7 +246,22 @@ pub fn export_bundle(setlist: &Setlist, files: &[BundleScore]) -> Result<Vec<u8>
             name: setlist.name.clone(),
             items,
             instructions: setlist.instructions.clone(),
-            rehearsal: setlist.rehearsal.clone(),
+            // COND-01: note score ids become bundle names; a note for a
+            // score not in the bundle becomes a whole-set note.
+            rehearsal: setlist
+                .rehearsal
+                .iter()
+                .map(|n| crate::store::RehearsalNote {
+                    score: n.score.as_ref().and_then(|id| {
+                        scores
+                            .iter()
+                            .find(|(sid, _)| sid == id)
+                            .map(|(_, e)| e.name.clone())
+                    }),
+                    ..n.clone()
+                })
+                .collect(),
+            score_instructions: Default::default(),
             origin: setlist.origin.clone(),
         },
         scores: scores.into_iter().map(|(_, e)| e).collect(),
@@ -409,6 +430,7 @@ pub fn import_bundle_with(
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let mut ids = Vec::new();
     let mut practice = Vec::new();
+    let mut score_instructions = std::collections::BTreeMap::new();
     for (s, fs, ann, pr) in loaded {
         let base = safe_stem(&format!("{}.x", s.name));
         let same = origin.is_some()
@@ -432,8 +454,9 @@ pub fn import_bundle_with(
         if let Some(st) = &s.settings {
             store.set_settings(&id, st.clone());
         }
+        // SET-03: instructions belong to the imported set, not the library.
         if let Some(ins) = &s.instructions {
-            store.set_instructions(&id, ins.clone());
+            score_instructions.insert(id.clone(), ins.clone());
         }
         if !pr.is_empty() {
             let pdir = dir.join(PRACTICE_DIR).join(safe_id(&id));
@@ -489,7 +512,21 @@ pub fn import_bundle_with(
         name: m.setlist.name.clone(),
         items,
         instructions: m.setlist.instructions.clone(),
-        rehearsal: m.setlist.rehearsal.clone(),
+        // COND-01: bundle names become this library's score ids.
+        rehearsal: m
+            .setlist
+            .rehearsal
+            .iter()
+            .map(|n| crate::store::RehearsalNote {
+                score: n.score.as_ref().and_then(|name| {
+                    ids.iter()
+                        .find(|(n2, _)| n2 == name)
+                        .map(|(_, id)| id.clone())
+                }),
+                ..n.clone()
+            })
+            .collect(),
+        score_instructions,
         origin,
     });
     Ok(ImportedBundle {
@@ -733,9 +770,13 @@ mod tests {
         assert!(
             matches!(&set.items[2], SetItem::Score { note, .. } if note == "Börja i t. 9, hoppa över vers 2")
         );
-        let ins = store.instructions("1:Que").unwrap();
+        let ins = set.instructions_for("1:Que").unwrap();
         assert_eq!(ins.text, "Tenorerna: andas före t. 12.");
-        assert_eq!(store.member_part("1:Que"), Some("Soprano"));
+        assert!(store.instructions("1:Que").is_none(), "set-scoped");
+        assert_eq!(
+            store.member_part_in(Some(&imp.setlist_id), "1:Que"),
+            Some("Soprano")
+        );
         assert_eq!(imp.practice.len(), 1);
         let (id, tracks) = &imp.practice[0];
         assert_eq!(id, "1:Que");
@@ -919,6 +960,150 @@ mod tests {
         let got = import_bundle(&dir, &mut store, &ann, &bytes).unwrap();
         let set = store.setlist(&got.setlist_id).unwrap();
         assert_eq!(set.rehearsal, sl.rehearsal);
+    }
+
+    fn ins(text: &str) -> ScoreInstructions {
+        ScoreInstructions {
+            text: text.into(),
+            parts: vec![],
+        }
+    }
+
+    #[test]
+    fn set_03_per_set_instructions_land_in_the_imported_setlist_not_global() {
+        let (mut sl, sc) = sample();
+        sl.set_score_instructions("1:Que", ins("Concert: soft start"));
+        let bytes = export_bundle(&sl, &sc).unwrap();
+        let (dir, ann) = (tmp("lib"), tmp("ann"));
+        // The member already has a Que of their own, with own instructions.
+        std::fs::write(dir.join("Que.pdf"), b"mine").unwrap();
+        let mut store = Store::open(&dir);
+        store.set_instructions("1:Que", ins("my own"));
+        let got = import_bundle(&dir, &mut store, &ann, &bytes).unwrap();
+        assert_eq!(got.score_ids, ["1:Que (2)", "1:Ave"]);
+        let set = store.setlist(&got.setlist_id).unwrap();
+        assert_eq!(
+            set.instructions_for("1:Que (2)").unwrap().text,
+            "Concert: soft start"
+        );
+        assert_eq!(store.instructions("1:Que").unwrap().text, "my own");
+        assert!(store.instructions("1:Que (2)").is_none(), "not global");
+        assert_eq!(
+            store
+                .resolved_instructions(Some(&got.setlist_id), "1:Que (2)")
+                .unwrap()
+                .text,
+            "Concert: soft start"
+        );
+    }
+
+    #[test]
+    fn set_03_same_score_in_two_sets_keeps_two_instructions() {
+        let (mut a, sc) = sample();
+        let mut b = a.clone();
+        b.name = "Mass".into();
+        a.set_score_instructions("1:Que", ins("A: forte"));
+        b.set_score_instructions("1:Que", ins("B: piano"));
+        let (dir, ann) = (tmp("lib"), tmp("ann"));
+        let mut store = Store::open(&dir);
+        let mut o2 = origin(1);
+        o2.set_id = "set-b".into();
+        let ia = import_bundle_with(
+            &dir,
+            &mut store,
+            &ann,
+            &export_bundle(&a, &sc).unwrap(),
+            Some(origin(1)),
+        )
+        .unwrap();
+        let ib = import_bundle_with(
+            &dir,
+            &mut store,
+            &ann,
+            &export_bundle(&b, &sc).unwrap(),
+            Some(o2),
+        )
+        .unwrap();
+        assert_eq!(ia.score_ids, ib.score_ids, "same files reused");
+        let q = &ia.score_ids[0];
+        let r = |st: &Store, s: &str| st.resolved_instructions(Some(s), q).unwrap().text.clone();
+        assert_eq!(r(&store, &ia.setlist_id), "A: forte");
+        assert_eq!(r(&store, &ib.setlist_id), "B: piano");
+        // A newer version of set A replaces its instructions.
+        a.set_score_instructions("1:Que", ins("A v2"));
+        import_bundle_with(
+            &dir,
+            &mut store,
+            &ann,
+            &export_bundle(&a, &sc).unwrap(),
+            Some(origin(2)),
+        )
+        .unwrap();
+        assert_eq!(r(&store, &ia.setlist_id), "A v2");
+        assert_eq!(r(&store, &ib.setlist_id), "B: piano");
+    }
+
+    #[test]
+    fn set_03_old_sets_export_the_global_instructions() {
+        let (sl, mut sc) = sample();
+        sc[0].instructions = Some(ins("global"));
+        let (dir, ann) = (tmp("lib"), tmp("ann"));
+        let mut store = Store::open(&dir);
+        let got = import_bundle(&dir, &mut store, &ann, &export_bundle(&sl, &sc).unwrap()).unwrap();
+        let set = store.setlist(&got.setlist_id).unwrap();
+        assert_eq!(set.instructions_for("1:Que").unwrap().text, "global");
+    }
+
+    #[test]
+    fn cond_01_note_score_ids_are_remapped_both_ways() {
+        let (mut sl, sc) = sample();
+        let mut n = note("2026-12-01", "Que only");
+        n.score = Some("1:Que".into());
+        sl.put_note(n);
+        let mut gone = note("2026-12-01", "Gone");
+        gone.score = Some("1:Missing".into());
+        sl.put_note(gone);
+        sl.put_note(note("2026-11-01", "All"));
+        let bytes = export_bundle(&sl, &sc).unwrap();
+        let m = read_manifest(&mut zip::ZipArchive::new(Cursor::new(&bytes[..])).unwrap()).unwrap();
+        let by = |t: &str| {
+            m.setlist
+                .rehearsal
+                .iter()
+                .find(|n| n.title == t)
+                .unwrap()
+                .score
+                .clone()
+        };
+        assert_eq!(by("Que only").as_deref(), Some("Que"), "id -> bundle name");
+        assert_eq!(by("Gone"), None, "missing score -> whole set");
+        let (dir, ann) = (tmp("lib"), tmp("ann"));
+        std::fs::write(dir.join("Que.pdf"), b"mine").unwrap();
+        let mut store = Store::open(&dir);
+        let got = import_bundle(&dir, &mut store, &ann, &bytes).unwrap();
+        let set = store.setlist(&got.setlist_id).unwrap();
+        let for_que: Vec<_> = set
+            .notes_for("1:Que (2)")
+            .iter()
+            .map(|n| n.title.clone())
+            .collect();
+        assert_eq!(for_que, ["Gone", "Que only", "All"]);
+        let for_ave: Vec<_> = set
+            .notes_for("1:Ave")
+            .iter()
+            .map(|n| n.title.clone())
+            .collect();
+        assert_eq!(for_ave, ["Gone", "All"]);
+        assert_eq!(
+            set.rehearsal
+                .iter()
+                .find(|n| n.title == "Que only")
+                .unwrap()
+                .score
+                .as_deref(),
+            Some("1:Que (2)"),
+            "bundle name -> member id"
+        );
     }
 
     fn origin(version: u64) -> SetOrigin {

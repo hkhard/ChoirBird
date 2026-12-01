@@ -198,6 +198,8 @@ export interface ScoreSettings {
   transpose: number
   hidden_parts: number[]
   concert_pitch: boolean
+  /** COND-01: the set's notes for this score and whole-set notes, newest first. */
+  notes?: RehearsalNote[]
   programs?: (number | null)[]
   voice_set?: string | null
 }
@@ -275,9 +277,10 @@ export const api = {
   setHomeView: (view: HomeView) => invoke<void>('set_home_view', { view }),
   setMetadata: (id: string, metadata: Metadata) => invoke<void>('set_metadata', { id, metadata }),
   /** SET-03: instructions and part hints per score; the member using this library. */
-  scoreInstructions: (id: string) => invoke<InstructionsData>('score_instructions', { id }),
-  setInstructions: (id: string, instructions: { text: string; parts: PartHint[] }) =>
-    invoke<void>('set_instructions', { id, instructions }),
+  scoreInstructions: (id: string, set: string | null = null) => invoke<InstructionsData>('score_instructions', { id, set }),
+  /** With `set`, the instructions of that set only (SET-03). */
+  setInstructions: (id: string, instructions: { text: string; parts: PartHint[] }, set: string | null = null) =>
+    invoke<void>('set_instructions', { id, instructions, set }),
   setMember: (name: string) => invoke<void>('set_member', { name }),
   /** SET-04: setlist id of a just-received .cantorset (once). */
   takeReceivedSet: () => invoke<string | null>('take_received_set'),

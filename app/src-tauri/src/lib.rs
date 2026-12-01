@@ -332,20 +332,44 @@ struct InstructionsData {
     member: String,
     member_part: Option<String>,
     practice: Vec<PracticeInfo>,
+    /// COND-01: the set's rehearsal notes for this score plus whole-set
+    /// notes (newest first), when opened from a set.
+    notes: Vec<cantor_library::store::RehearsalNote>,
 }
 
 #[tauri::command]
-fn score_instructions(id: String, paths: State<'_, Paths>) -> InstructionsData {
+fn score_instructions(
+    id: String,
+    set: Option<String>,
+    paths: State<'_, Paths>,
+) -> InstructionsData {
     let st = store(&paths);
-    // COND-02: in ChoirBird only a verified conductor's set shows these.
-    let ins = if choir::conductor_content_visible(&st, &id) {
-        st.instructions(&id).cloned().unwrap_or_default()
+    let set = set.filter(|s| st.setlist(s).is_some());
+    let sl = set.as_deref().and_then(|s| st.setlist(s));
+    // COND-02: in ChoirBird only a verified conductor's content shows: the
+    // set's own when it came from one, else (own sets) the library-wide
+    // instructions of a score that is in a verified set.
+    let set_ok = sl.is_some_and(|sl| choir::is_conductor() || sl.origin.is_some());
+    let visible = set_ok || choir::conductor_content_visible(&st, &id);
+    let ins = if visible {
+        st.resolved_instructions(set.as_deref(), &id)
+            .cloned()
+            .unwrap_or_default()
     } else {
         Default::default()
     };
+    let notes = match sl {
+        Some(sl) if set_ok => sl.notes_for(&id).into_iter().cloned().collect(),
+        _ => Vec::new(),
+    };
     let safe = cantor_library::bundle::safe_id(&id);
     InstructionsData {
-        member_part: st.member_part(&id).map(str::to_string),
+        member_part: if visible {
+            st.member_part_in(set.as_deref(), &id).map(str::to_string)
+        } else {
+            None
+        },
+        notes,
         member: st.member().to_string(),
         text: ins.text,
         parts: ins.parts,
@@ -359,10 +383,12 @@ fn score_instructions(id: String, paths: State<'_, Paths>) -> InstructionsData {
     }
 }
 
-/// SET-03: save (or clear, when empty) a score's instructions and hints.
+/// SET-03: save (or clear, when empty) a score's instructions and hints:
+/// for that set when opened from one, else the library-wide ones.
 #[tauri::command]
 fn set_instructions(
     id: String,
+    set: Option<String>,
     instructions: cantor_library::store::ScoreInstructions,
     paths: State<'_, Paths>,
 ) -> Result<(), String> {
@@ -371,7 +397,14 @@ fn set_instructions(
         return Err("instructions are written in ConductorBird".into());
     }
     let mut st = store(&paths);
-    st.set_instructions(&id, instructions);
+    match set {
+        Some(s) => {
+            let mut sl = st.setlist(&s).cloned().ok_or("listan finns inte")?;
+            sl.set_score_instructions(&id, instructions);
+            st.put_setlist(sl);
+        }
+        None => st.set_instructions(&id, instructions),
+    }
     save_store(&st)
 }
 
@@ -410,10 +443,13 @@ fn save_setlist(
     let id = match setlist {
         Some(mut sl) => {
             let id = sl.id.clone();
+            let old = st.setlist(&id).cloned().unwrap_or_default();
+            // SET-03: per-score instructions are written by
+            // set_instructions only; the UI does not send them.
+            sl.score_instructions = old.score_instructions.clone();
             // COND-02: ChoirBird cannot write or forge conductor content:
             // instructions, rehearsal notes and origin stay as stored.
             if !choir::is_conductor() {
-                let old = st.setlist(&id).cloned().unwrap_or_default();
                 sl.instructions = old.instructions;
                 sl.rehearsal = old.rehearsal;
                 sl.origin = old.origin;

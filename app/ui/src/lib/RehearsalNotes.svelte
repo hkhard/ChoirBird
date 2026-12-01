@@ -11,7 +11,11 @@
     setlist,
     editable,
     onsave,
-  }: { setlist: Setlist; editable: boolean; onsave: (sl: Setlist) => Promise<void> } = $props()
+    titleOf = (id: string) => id,
+  }: { setlist: Setlist; editable: boolean; onsave: (sl: Setlist) => Promise<void>; titleOf?: (id: string) => string } = $props()
+
+  /** The scores of the set, for the note's "For" picker (COND-01). */
+  let pieces = $derived([...new Set(setlist.items.flatMap((it) => (it.kind === 'score' ? [it.score] : [])))])
 
   const today = () => new Date().toISOString().slice(0, 10)
   let notes = $derived(
@@ -78,6 +82,13 @@
         <textarea bind:value={edit.text} rows="5" placeholder={t('ins.placeholder')}></textarea>
       </label>
       <label
+        >{t('reh.score')}
+        <select bind:value={edit.score}>
+          <option value={null}>{t('reh.wholeSet')}</option>
+          {#each pieces as p}<option value={p}>{titleOf(p)}</option>{/each}
+        </select>
+      </label>
+      <label
         >{t('reh.parts')}
         <input bind:value={edit.partsText} placeholder={t('reh.partsPh')} />
       </label>
@@ -96,6 +107,7 @@
           <div class="head">
             <span class="date">{fmt(n.date)}</span>
             {#if n.title}<strong>{n.title}</strong>{/if}
+            {#if n.score}<span class="parts">{titleOf(n.score)}</span>{/if}
             {#if n.parts?.length}<span class="parts">{n.parts.join(', ')}</span>{/if}
             {#if editable}
               <span class="acts">

@@ -954,7 +954,7 @@
       {/if}
     {/if}
   </section>
-  <RehearsalNotes setlist={cur} editable={isConductor()} onsave={saveList} />
+  <RehearsalNotes setlist={cur} editable={isConductor()} onsave={saveList} titleOf={(id) => byId.get(id)?.title ?? id} />
   {/if}
   <ol
     class="scores setlist"

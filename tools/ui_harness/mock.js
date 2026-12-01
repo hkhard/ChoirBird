@@ -296,17 +296,29 @@ exports.setup = async function setup(page, dir) {
           store.hints = store.hints.filter((h) => !ids.includes(h))
         },
         // SET-03/04: instructions, part hints, member, received set, practice.
-        score_instructions: ({ id }) => {
+        score_instructions: ({ id, set }) => {
           // COND-02: like the backend, ChoirBird hides unverified conductor content.
-          const ins = visible(id) ? ((store.instructions ?? {})[id] ?? { text: '', parts: [] }) : { text: '', parts: [] }
+          const sl = set ? store.setlists.find((s) => s.id === set) : null
+          const setOk = !!sl && (edition() === 'conductor' || !!sl.origin)
+          const vis = setOk || visible(id)
+          const own = sl?.score_instructions?.[id] ?? (store.instructions ?? {})[id]
+          const ins = vis ? (own ?? { text: '', parts: [] }) : { text: '', parts: [] }
+          // COND-01: the set's notes for this score plus whole-set notes.
+          const notes = setOk ? (sl.rehearsal ?? []).filter((n) => !n.score || n.score === id).sort((a, b) => b.date.localeCompare(a.date)) : []
           const member = store.member ?? ''
           const hint = ins.parts.find((h) => member && h.who.toLowerCase() === member.toLowerCase())
           const practice = ((store.practice ?? {})[id] ?? []).map((part) => ({ part, url: `practice/x/${part}.m4a` }))
-          return { text: ins.text, parts: ins.parts, member, member_part: hint ? hint.part : null, practice }
+          return { text: ins.text, parts: ins.parts, member, member_part: hint ? hint.part : null, practice, notes }
         },
-        set_instructions: ({ id, instructions }) => {
+        set_instructions: ({ id, set, instructions }) => {
           if (edition() !== 'conductor') throw 'instructions are written in ConductorBird'
-          store.instructions = { ...(store.instructions ?? {}), [id]: { text: instructions.text, parts: instructions.parts.filter((h) => h.who.trim() && h.part.trim()) } }
+          const v = { text: instructions.text, parts: instructions.parts.filter((h) => h.who.trim() && h.part.trim()) }
+          const sl = set ? store.setlists.find((s) => s.id === set) : null
+          if (sl) {
+            sl.score_instructions = { ...(sl.score_instructions ?? {}), [id]: v }
+            return
+          }
+          store.instructions = { ...(store.instructions ?? {}), [id]: v }
         },
         set_member: ({ name }) => {
           store.member = name.trim()

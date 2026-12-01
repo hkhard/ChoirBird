@@ -1669,6 +1669,42 @@ const H = Number(process.env.H || 1133)
       host.remove()
       return systems
     }, require('fs').readFileSync(
+  await step('cond_01 set_03 a ConductorBird note for one score shows at the member in that set when the score is opened', async () => {
+    await setEdition('conductor')
+    await page.click('[role=tab] >> text=Vårkonsert')
+    await page.click('.rehearsal button:has-text("Note")')
+    await page.fill('.rehearsal input[type=date]', '2026-12-02')
+    await page.locator('.rehearsal label:has-text("Title") input').fill('Bara detta stycke')
+    await page.fill('.rehearsal textarea', 'Tenorer: piano i t. 5.')
+    // The "For" picker: whole set or one score of the set; pick the last score.
+    const pick = page.locator('.rehearsal label:has-text("For") select').first()
+    const opts = await pick.locator('option').allTextContents()
+    if (opts[0] !== 'Whole set' || opts.length < 3) throw new Error('picker ' + opts)
+    await pick.selectOption({ index: opts.length - 1 })
+    await page.click('.rehearsal button:has-text("Save")')
+    await page.waitForSelector('.rehearsal .notes strong >> text=Bara detta stycke')
+    const sl = await page.evaluate(() => window.__store.setlists.find((s) => s.name === 'Vårkonsert'))
+    const target = sl.rehearsal.find((n) => n.title === 'Bara detta stycke').score
+    const idx = sl.items.findIndex((it) => it.kind === 'score' && it.score === target)
+    const other = sl.items.findIndex((it) => it.kind === 'score' && it.score !== target)
+    if (idx < 0 || other < 0) throw new Error('note score ' + target)
+    // The member (ChoirBird) opens that score from the received set.
+    await setEdition('choir')
+    await page.click('[role=tab] >> text=Vårkonsert')
+    await page.locator('ol.setlist > li').nth(idx).locator('button.open').click()
+    await page.waitForSelector('.inspanel .reh >> text=Bara detta stycke')
+    await page.waitForSelector('.inspanel .reh >> text=Genomdrag')
+    await shot('87-member-note-for-piece')
+    // Another score of the same set: only the whole-set note.
+    await page.click('.top button[aria-label="Library"]')
+    await page.locator('ol.setlist > li').nth(other).locator('button.open').click()
+    if (!(await page.locator('.inspanel').count())) await page.click('.top button[aria-label="Instructions"]')
+    await page.waitForSelector('.inspanel .reh >> text=Genomdrag')
+    if (await page.locator('.inspanel >> text=Bara detta stycke').count()) throw new Error('note shown on the wrong score')
+    await page.click('.top button[aria-label="Library"]')
+    await page.click('[role=tab] >> text=All scores')
+  })
+
       // A hymn-like 4/4 SATB score: Lacrymosa's 12/8 piano bars are too dense
       // for two to a phone line, and that is correct engraving.
       path.join(process.env.CANTOR_REPO || path.join(__dirname, '../..'), 'fixtures/musicxml/satb_chorale_24.musicxml'),

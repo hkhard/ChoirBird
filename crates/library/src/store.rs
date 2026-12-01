@@ -82,6 +82,10 @@ pub struct Setlist {
     /// COND-01: the conductor's rehearsal notes for this set.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rehearsal: Vec<RehearsalNote>,
+    /// SET-03: instructions and part hints per score id, for this set only
+    /// (the same score can say different things in two sets).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub score_instructions: BTreeMap<String, ScoreInstructions>,
     /// COND-02: set when the setlist came from a conductor whose signature
     /// was verified (ChoirBird) or was published by this ConductorBird.
     /// ChoirBird shows instructions and rehearsal notes only when present.
@@ -135,6 +139,28 @@ impl Setlist {
             None => self.rehearsal.push(n),
         }
         id
+    }
+    /// SET-03: this set's instructions for a score.
+    pub fn instructions_for(&self, score: &str) -> Option<&ScoreInstructions> {
+        self.score_instructions.get(score)
+    }
+    /// SET-03: set (or, when empty, remove) this set's instructions for a
+    /// score. Blank hint rows are dropped.
+    pub fn set_score_instructions(&mut self, score: &str, mut ins: ScoreInstructions) {
+        ins.parts
+            .retain(|h| !h.who.trim().is_empty() && !h.part.trim().is_empty());
+        if ins.is_empty() {
+            self.score_instructions.remove(score);
+        } else {
+            self.score_instructions.insert(score.to_string(), ins);
+        }
+    }
+    /// COND-01: the notes for `score` plus the whole-set notes, newest first.
+    pub fn notes_for(&self, score: &str) -> Vec<&RehearsalNote> {
+        self.rehearsal_sorted()
+            .into_iter()
+            .filter(|n| n.score.as_deref().is_none_or(|s| s == score))
+            .collect()
     }
     /// COND-01: remove a note; false if there was none.
     pub fn remove_note(&mut self, id: &str) -> bool {
@@ -685,6 +711,22 @@ impl Store {
     pub fn member_part(&self, id: &str) -> Option<&str> {
         self.instructions(id)?.part_for(&self.data.member)
     }
+    /// SET-03: the instructions of `score` as opened from setlist `set`:
+    /// the set's own, else (old sets, or no set) the global ones.
+    pub fn resolved_instructions(
+        &self,
+        set: Option<&str>,
+        score: &str,
+    ) -> Option<&ScoreInstructions> {
+        set.and_then(|s| self.setlist(s))
+            .and_then(|sl| sl.instructions_for(score))
+            .or_else(|| self.instructions(score))
+    }
+    /// SET-03: the member's hinted part in `score` as opened from `set`.
+    pub fn member_part_in(&self, set: Option<&str>, score: &str) -> Option<&str> {
+        self.resolved_instructions(set, score)?
+            .part_for(&self.data.member)
+    }
 
     // --- voice sets (PLAY-09) ---
     /// Built-in sets first, then the user's own.
@@ -907,6 +949,16 @@ impl Store {
         }
         if let Some(i) = self.data.instructions.remove(old) {
             self.data.instructions.insert(new.to_string(), i);
+        }
+        for sl in self.data.setlists.iter_mut() {
+            if let Some(i) = sl.score_instructions.remove(old) {
+                sl.score_instructions.insert(new.to_string(), i);
+            }
+            for n in sl.rehearsal.iter_mut() {
+                if n.score.as_deref() == Some(old) {
+                    n.score = Some(new.to_string());
+                }
+            }
         }
         for it in self
             .data

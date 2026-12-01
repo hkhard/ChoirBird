@@ -254,7 +254,7 @@
     return want && o ? o.channels.findIndex((c) => c.label.toLowerCase() === want) : -1
   }
   async function loadInstructions(file: string) {
-    ins = await api.scoreInstructions(file).catch(() => null)
+    ins = await api.scoreInstructions(file, setCtx?.list.id ?? null).catch(() => null)
   }
   /** SET-03: a bar reference ("t. 12") seeks to that bar (1-based). */
   async function goBar(bar: number) {
@@ -529,7 +529,7 @@
       insOpen =
         !phone &&
         !!ins &&
-        (!!ins.text.trim() || (it?.kind === 'score' && !!it.note?.trim()) || (conductorContentVisible(set?.list) && !!set?.list.instructions?.trim() && set!.index === set.list.items.findIndex((x) => x.kind === 'score')))
+        (!!ins.text.trim() || !!ins.notes?.some((n) => n.score) || (it?.kind === 'score' && !!it.note?.trim()) || (conductorContentVisible(set?.list) && !!set?.list.instructions?.trim() && set!.index === set.list.items.findIndex((x) => x.kind === 'score')))
       strips = opened.channels.map(() => ({ volume_db: 0, mute: false, solo: false }))
       mine = null
       view = opened.pdf_url ? 'pdf' : 'notation'
@@ -1285,6 +1285,7 @@
     {#if insOpen && ins && currentEntry && !performance}
       <InstructionsPanel
         file={currentEntry.file}
+        set={setCtx?.list.id ?? null}
         parts={opened.channels.map((c) => c.label)}
         setName={setCtx?.list.name ?? ''}
         setText={conductorContentVisible(setCtx?.list) ? (setCtx?.list.instructions ?? '') : ''}
