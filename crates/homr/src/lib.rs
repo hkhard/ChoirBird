@@ -145,6 +145,37 @@ pub fn recognize_page(
     recognize_page_with_layout(models, png, progress).map(|(xml, _)| xml)
 }
 
+/// A system moved from the preprocessed image onto the input page
+/// (`to_page` is a scale plus offset per axis), for LIB-15's barline search.
+fn system_on_page(pre: &preprocess::Preprocessed, sys: &System) -> System {
+    System {
+        staffs: sys
+            .staffs
+            .iter()
+            .map(|st| {
+                let (min_x, min_y) = pre.to_page(st.min_x, st.min_y);
+                let (max_x, max_y) = pre.to_page(st.max_x, st.max_y);
+                Staff {
+                    grandstaff: st.grandstaff,
+                    min_x,
+                    max_x,
+                    min_y,
+                    max_y,
+                    grid: st
+                        .grid
+                        .iter()
+                        .map(|p| StaffPoint {
+                            x: pre.to_page(p.x, 0.0).0,
+                            y: p.y.iter().map(|&y| pre.to_page(0.0, y).1).collect(),
+                            angle: p.angle,
+                        })
+                        .collect(),
+                }
+            })
+            .collect(),
+    }
+}
+
 /// Like [`recognize_page`], plus where each system and its barlines sit on
 /// the page (LIB-15), in the order the MusicXML lists systems.
 pub fn recognize_page_with_layout(
@@ -179,7 +210,7 @@ pub fn recognize_page_with_layout(
         .filter_map(|&s| {
             let sys = &systems[s];
             let (left, right, top, bot) = barlines::extent(sys)?;
-            let found = barlines::find(&image, sys);
+            let found = barlines::find(&page, &system_on_page(&pre, sys));
             let (x0, y0) = pre.to_page(left, top);
             let (x1, y1) = pre.to_page(right, bot);
             Some(barlines::SystemLayout {
@@ -187,7 +218,7 @@ pub fn recognize_page_with_layout(
                 x1: x1 / pw,
                 y0: y0 / ph,
                 y1: y1 / ph,
-                barlines: found.iter().map(|&x| pre.to_page(x, top).0 / pw).collect(),
+                barlines: found.iter().map(|&x| x / pw).collect(),
             })
         })
         .collect();
