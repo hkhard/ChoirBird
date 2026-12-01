@@ -80,6 +80,22 @@ Mozart's Lacrymosa is included so you can try it straight away.
 
 ChoirBird is free software (GNU AGPL-3.0). The source is linked in About ChoirBird › Licence.
 
+## What to Test (build 1.1.3)
+
+Svenska:
+• Nytt: gå med i en kör genom att skanna kördirigentens QR-kod.
+• Repetitionskoden byts nu med jämna mellanrum. Om en kör tas bort får du ett tydligt meddelande.
+• Anteckningar för varje setlista och för varje stycke.
+• Visar stycket rätt arrangemang per notsystem? Ser crescendo och diminuendo (gafflar) rätt ut?
+• Berätta vad som var svårt, gick fel eller saknas (skärmbild i TestFlight).
+
+English:
+• New: join a choir by scanning the conductor's QR code.
+• The rehearsal code now changes at regular intervals. If a choir is deleted, you get a clear message.
+• Notes for each setlist and for each piece.
+• Does the piece show the right arrangement per staff system? Do crescendo and diminuendo hairpins look right?
+• Tell us what was hard, went wrong or is missing (screenshot in TestFlight).
+
 ## What to Test (build 1.1.2)
 
 Svenska:
