@@ -41,17 +41,38 @@ pub fn find(image: &Gray, sys: &System) -> Vec<f64> {
     if image.width == 0 || image.height == 0 {
         return vec![];
     }
-    // Row span of each staff: the gap between staves may be blank on scans.
-    let spans: Vec<(usize, usize)> = sys
-        .staffs
-        .iter()
-        .map(|st| {
-            (
+    // Row span of each 5-line staff (a grand staff gives two): the gap between
+    // staves may be blank on scans.
+    let mut spans: Vec<(usize, usize)> = Vec::new();
+    for st in &sys.staffs {
+        let five_line = !st.grid.is_empty() && st.grid.iter().all(|p| p.y.len() >= 5);
+        if !five_line {
+            spans.push((
                 index(st.min_y.floor(), image.height - 1),
                 index(st.max_y.ceil(), image.height - 1),
-            )
-        })
-        .collect();
+            ));
+            continue;
+        }
+        let groups = st.grid[0].y.len() / 5;
+        for g in 0..groups {
+            let top = st
+                .grid
+                .iter()
+                .filter(|p| p.y.len() >= g * 5 + 5)
+                .map(|p| p.y[g * 5])
+                .fold(f64::INFINITY, f64::min);
+            let bot = st
+                .grid
+                .iter()
+                .filter(|p| p.y.len() >= g * 5 + 5)
+                .map(|p| p.y[g * 5 + 4])
+                .fold(f64::NEG_INFINITY, f64::max);
+            spans.push((
+                index(top.floor(), image.height - 1),
+                index(bot.ceil(), image.height - 1),
+            ));
+        }
+    }
     let left = index(left.floor(), image.width - 1);
     let right = index(right.ceil(), image.width - 1);
 
@@ -219,6 +240,45 @@ mod tests {
                 staff(30.0, 70.0, grid_for([30.0, 40.0, 50.0, 60.0, 70.0])),
                 staff(110.0, 150.0, grid_for([110.0, 120.0, 130.0, 140.0, 150.0])),
             ],
+        };
+        let found = find(&g, &sys);
+        assert_eq!(found.len(), 2, "found {found:?}");
+        for (got, want) in found.iter().zip([150.5, 379.5]) {
+            assert!((got - want).abs() <= 1.0, "{got} not near {want}");
+        }
+    }
+
+    #[test]
+    fn lib_15_grand_staff_gap_is_not_required() {
+        let mut g = Gray::new(400, 200);
+        g.data.fill(250);
+        let ys = [
+            30.0, 40.0, 50.0, 60.0, 70.0, 110.0, 120.0, 130.0, 140.0, 150.0,
+        ];
+        for y in ys {
+            vline(&mut g, 20, 380, y as usize, y as usize);
+        }
+        vline(&mut g, 150, 151, 30, 70);
+        vline(&mut g, 379, 380, 30, 70);
+        vline(&mut g, 150, 151, 110, 150);
+        vline(&mut g, 379, 380, 110, 150);
+        let grid = (20..=380)
+            .step_by(40)
+            .map(|x| StaffPoint {
+                x: x as f64,
+                y: ys.to_vec(),
+                angle: 0.0,
+            })
+            .collect();
+        let sys = System {
+            staffs: vec![Staff {
+                grandstaff: true,
+                min_x: 20.0,
+                max_x: 380.0,
+                min_y: 30.0,
+                max_y: 150.0,
+                grid,
+            }],
         };
         let found = find(&g, &sys);
         assert_eq!(found.len(), 2, "found {found:?}");
