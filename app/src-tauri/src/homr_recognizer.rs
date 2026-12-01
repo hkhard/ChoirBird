@@ -5,6 +5,8 @@ use std::path::Path;
 
 pub struct HomrRecognizer {
     models: cantor_homr::Models,
+    /// LIB-15: the systems of the page last recognised.
+    last: Vec<crate::convert::PageLayout>,
 }
 
 impl HomrRecognizer {
@@ -20,7 +22,10 @@ impl HomrRecognizer {
         let forced_cpu = std::env::var_os("CHOIRBIRD_HOMR_CPU").is_some();
         let coreml = cfg!(any(target_os = "ios", target_os = "macos")) && !simulator && !forced_cpu;
         cantor_homr::Models::load(dir, coreml, cache)
-            .map(|models| HomrRecognizer { models })
+            .map(|models| HomrRecognizer {
+                models,
+                last: Vec::new(),
+            })
             .map_err(|e| e.to_string())
     }
 }
@@ -44,7 +49,24 @@ impl PageRecognizer for HomrRecognizer {
             cleaned = crate::scan_clean::clean_png(png, 12)?;
             &cleaned[..]
         };
-        cantor_homr::recognize_page(&mut self.models, page, &mut p).map_err(|e| e.to_string())
+        let (xml, systems) =
+            cantor_homr::recognize_page_with_layout(&mut self.models, page, &mut p)
+                .map_err(|e| e.to_string())?;
+        self.last = systems
+            .into_iter()
+            .map(|s| crate::convert::PageLayout {
+                x0: s.x0,
+                x1: s.x1,
+                y0: s.y0,
+                y1: s.y1,
+                barlines: s.barlines,
+            })
+            .collect();
+        Ok(xml)
+    }
+
+    fn layout(&mut self) -> Vec<crate::convert::PageLayout> {
+        std::mem::take(&mut self.last)
     }
 }
 

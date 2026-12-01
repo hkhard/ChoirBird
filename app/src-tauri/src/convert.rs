@@ -16,6 +16,16 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex};
 
+/// LIB-15: one system of a recognised page, as page fractions.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PageLayout {
+    pub x0: f64,
+    pub x1: f64,
+    pub y0: f64,
+    pub y1: f64,
+    pub barlines: Vec<f64>,
+}
+
 /// Recognises one page image (PNG) to MusicXML.
 pub trait PageRecognizer: Send {
     /// `scan`: the page is a scanned or photographed image (worth cleaning
@@ -26,6 +36,75 @@ pub trait PageRecognizer: Send {
         scan: bool,
         progress: &mut dyn FnMut(f32),
     ) -> Result<String, String>;
+
+    /// LIB-15: systems of the page last recognised (empty when unknown).
+    fn layout(&mut self) -> Vec<PageLayout> {
+        Vec::new()
+    }
+}
+
+/// Measures per system in a page's MusicXML: the first <part>'s measures,
+/// a new group at each measure holding new-system="yes".
+pub fn system_measure_counts(xml: &str) -> Vec<usize> {
+    let Some(start) = xml.find("<part ") else {
+        return Vec::new();
+    };
+    let rest = &xml[start..];
+    let Some(end) = rest.find("</part>") else {
+        return Vec::new();
+    };
+    let part = &rest[..end];
+    let mut counts: Vec<usize> = Vec::new();
+    for (k, piece) in part.split("<measure").skip(1).enumerate() {
+        if !matches!(piece.chars().next(), Some(' ' | '>' | '/')) {
+            continue;
+        }
+        if k == 0 || piece.contains(r#"new-system="yes""#) {
+            counts.push(1);
+        } else if let Some(last) = counts.last_mut() {
+            *last += 1;
+        }
+    }
+    counts
+}
+
+/// The bar boxes of all pages, or None when a page's systems and measure
+/// groups do not line up. `pages`: (1-based page, its systems, its counts).
+pub fn measure_boxes(
+    pages: &[(u32, Vec<PageLayout>, Vec<usize>)],
+) -> Option<Vec<serde_json::Value>> {
+    let mut out = Vec::new();
+    for (page, layouts, counts) in pages {
+        if layouts.len() != counts.len() {
+            return None;
+        }
+        for (s, &n) in layouts.iter().zip(counts) {
+            let (starts, ends, fit): (Vec<f64>, Vec<f64>, &str) = if s.barlines.len() == n {
+                let mut starts = vec![s.x0];
+                starts.extend_from_slice(&s.barlines[..n.saturating_sub(1)]);
+                (starts, s.barlines.clone(), "exact")
+            } else {
+                let w = (s.x1 - s.x0) / n as f64;
+                (
+                    (0..n).map(|i| s.x0 + i as f64 * w).collect(),
+                    (0..n).map(|i| s.x0 + (i + 1) as f64 * w).collect(),
+                    "estimated",
+                )
+            };
+            for (start, end) in starts.into_iter().zip(ends) {
+                out.push(serde_json::json!({
+                    "page": page,
+                    "x": start,
+                    "y": s.y0,
+                    "w": end - start,
+                    "h": s.y1 - s.y0,
+                    "source": "homr",
+                    "fit": fit,
+                }));
+            }
+        }
+    }
+    Some(out)
 }
 
 /// Renders the pages of a PDF to PNG images for recognition.
@@ -145,6 +224,7 @@ fn run<R: PageRecognizer, P: PdfPages>(
     let n = pages.len();
     let scans = cantor_library::scan::scanned_pages(&bytes);
     let mut xmls = Vec::with_capacity(n);
+    let mut layouts: Vec<(u32, Vec<PageLayout>, Vec<usize>)> = Vec::new();
     for (i, png) in pages.iter().enumerate() {
         let mut last = -1.0f32;
         let mut on = |f: f32| {
@@ -162,7 +242,10 @@ fn run<R: PageRecognizer, P: PdfPages>(
         };
         on(0.0);
         match rec.recognize(png, scans.get(i).copied().unwrap_or(false), &mut on) {
-            Ok(x) => xmls.push(x),
+            Ok(x) => {
+                layouts.push(((i + 1) as u32, rec.layout(), system_measure_counts(&x)));
+                xmls.push(x)
+            }
             // A page without music (title page, lyrics) is skipped.
             Err(e) if e.contains("no staffs") => continue,
             Err(e) => return fail(format!("page {}: {e}", i + 1)),
@@ -191,6 +274,23 @@ fn run<R: PageRecognizer, P: PdfPages>(
         let stem = stem.to_string_lossy();
         let _ = std::fs::remove_file(o.join(format!("{stem}.staves-source.musicxml")));
         let _ = std::fs::remove_file(o.join(format!("{stem}.staves.json")));
+    }
+    // LIB-15: bar boxes for the play cursor on the PDF. A map made another
+    // way (by hand, Audiveris) is kept; an old homr map that no longer fits goes.
+    let map = job.pdf.with_extension("measures.json");
+    let ours = std::fs::read_to_string(&map).map_or(true, |s| s.contains("\"source\":\"homr\""));
+    if ours {
+        match measure_boxes(&layouts).filter(|b| b.len() == measures) {
+            Some(b) => {
+                let _ = cantor_library::import::write_atomic(
+                    &map,
+                    &serde_json::to_vec(&b).unwrap_or_default(),
+                );
+            }
+            None => {
+                let _ = std::fs::remove_file(&map);
+            }
+        }
     }
     JobEvent::Done {
         id: job.id.clone(),
@@ -721,5 +821,64 @@ mod lib_10_app {
                 error: "models missing".into()
             }
         );
+    }
+}
+
+#[cfg(test)]
+mod lib_15_map {
+    use super::*;
+
+    fn layout(x0: f64, x1: f64, y0: f64, y1: f64, barlines: Vec<f64>) -> PageLayout {
+        PageLayout {
+            x0,
+            x1,
+            y0,
+            y1,
+            barlines,
+        }
+    }
+
+    #[test]
+    fn lib_15_measures_per_system() {
+        assert_eq!(
+            system_measure_counts(
+                r#"<part id="P1"><measure number="1"></measure><measure number="2"></measure><measure number="3"><print new-system="yes"/></measure></part><part id="P2"><measure number="1"></measure></part>"#
+            ),
+            vec![2, 1]
+        );
+    }
+
+    #[test]
+    fn lib_15_boxes_exact_and_estimated() {
+        let pages = vec![(
+            1,
+            vec![
+                layout(0.1, 0.9, 0.1, 0.2, vec![0.5, 0.9]),
+                layout(0.1, 0.9, 0.3, 0.4, vec![]),
+            ],
+            vec![2, 4],
+        )];
+        let boxes = measure_boxes(&pages).expect("lines up");
+        assert_eq!(boxes.len(), 6);
+        let num = |v: &serde_json::Value, k: &str| v[k].as_f64().unwrap();
+        let close = |a: f64, b: f64| (a - b).abs() < 1e-9;
+        assert!(close(num(&boxes[0], "x"), 0.1));
+        assert!(close(num(&boxes[0], "w"), 0.4));
+        assert_eq!(boxes[0]["fit"], "exact");
+        assert!(close(num(&boxes[1], "x"), 0.5));
+        assert_eq!(boxes[1]["fit"], "exact");
+        assert_eq!(boxes[2]["fit"], "estimated");
+        assert!(close(num(&boxes[2], "x"), 0.1));
+        assert!(close(num(&boxes[2], "w"), 0.2));
+        for b in &boxes {
+            assert_eq!(b["page"], 1);
+            assert_eq!(b["source"], "homr");
+        }
+    }
+
+    #[test]
+    fn lib_15_boxes_none_when_systems_and_groups_differ() {
+        let pages = vec![(1, vec![layout(0.1, 0.9, 0.1, 0.2, vec![])], vec![2, 1])];
+        assert!(measure_boxes(&pages).is_none());
     }
 }
