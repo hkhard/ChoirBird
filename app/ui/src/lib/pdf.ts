@@ -17,6 +17,10 @@ export interface MeasureBox {
   y: number
   w: number
   h: number
+  /** Where the box came from, e.g. 'homr' for PDFs read by ChoirBird. */
+  source?: string
+  /** 'estimated' when the bar position is a guess rather than measured. */
+  fit?: 'exact' | 'estimated'
 }
 
 /** URL of a bundled score file on the Rust side (custom URI scheme). On

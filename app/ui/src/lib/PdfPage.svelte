@@ -4,7 +4,7 @@
   import type { PDFDocumentProxy } from 'pdfjs-dist'
   import type { MeasureBox } from './pdf'
   import AnnotLayer from './AnnotLayer.svelte'
-  import { t } from './i18n.svelte'
+  import { t, barCursor } from './i18n.svelte'
   import type { AnnDoc, AnnCommand, Tool } from './annot'
   import { renderedPage } from './pagecache'
 
@@ -90,6 +90,16 @@
   }
 
   let cur = $derived(boxes && measure >= 0 ? boxes[measure] : null)
+  // LIB-15: on a PDF read by ChoirBird an estimated bar (or every bar when
+  // the setting says line only) is shown as a band over its whole line.
+  let lineOnly = $derived(!!cur && cur.source === 'homr' && (cur.fit === 'estimated' || !barCursor.on))
+  let line = $derived.by(() => {
+    if (!cur || !boxes || !lineOnly) return null
+    const same = boxes.filter((b) => b.page === cur.page && Math.abs(b.y - cur.y) < 1e-6 && Math.abs(b.h - cur.h) < 1e-6)
+    const x0 = Math.min(...same.map((b) => b.x))
+    const x1 = Math.max(...same.map((b) => b.x + b.w))
+    return { x: x0, y: cur.y, w: x1 - x0, h: cur.h }
+  })
   let loopBoxes = $derived(boxes && loop ? boxes.slice(loop[0], loop[1] + 1).filter((b) => b.page === n) : [])
 </script>
 
@@ -100,7 +110,14 @@
     <div class="loopbox" style="left:{b.x * size.w}px;top:{b.y * size.h}px;width:{b.w * size.w}px;height:{b.h * size.h}px"></div>
   {/each}
   {#if cur && cur.page === n}
-    <div class="cursor" style="left:{cur.x * size.w}px;top:{cur.y * size.h}px;width:{cur.w * size.w}px;height:{cur.h * size.h}px"></div>
+    {#if line}
+      <div class="cursor line" style="left:{line.x * size.w}px;top:{line.y * size.h}px;width:{line.w * size.w}px;height:{line.h * size.h}px"></div>
+      {#if barCursor.on}
+        <div class="cursor soft" style="left:{cur.x * size.w}px;top:{cur.y * size.h}px;width:{cur.w * size.w}px;height:{cur.h * size.h}px"></div>
+      {/if}
+    {:else}
+      <div class="cursor" style="left:{cur.x * size.w}px;top:{cur.y * size.h}px;width:{cur.w * size.w}px;height:{cur.h * size.h}px"></div>
+    {/if}
   {/if}
   <AnnotLayer doc={ann} page={n} w={size.w} h={size.h} {tool} color={inkColor} {layer} {stamp} {onedit} {boxes} />
 </div>
@@ -125,6 +142,13 @@
       left 0.12s,
       top 0.12s,
       width 0.12s;
+  }
+  .cursor.line {
+    border-width: 2px;
+  }
+  .cursor.soft {
+    background: transparent;
+    border-style: dashed;
   }
   .loopbox {
     position: absolute;

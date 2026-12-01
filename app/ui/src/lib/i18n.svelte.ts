@@ -459,6 +459,9 @@ const sv = {
   'about.licences': 'Licenser',
   'about.language': 'Språk',
   'about.textSize': 'Textstorlek',
+  'about.barCursor': 'Taktmarkör på PDF som ChoirBird läst',
+  'about.barCursorOn': 'Visa takten',
+  'about.barCursorOff': 'Bara raden',
   'a11y.page': 'Notsida {n}',
   'a11y.notation': 'Notbild, sida {n} av {of}. Tryck på en takt för att spela därifrån.',
   'pdf.noMap': 'Takterna på sidan är inte kopplade till ljudet för det här stycket, så markören visas inte.',
@@ -1040,6 +1043,9 @@ const en: Record<Key, string> = {
   'about.licences': 'Licences',
   'about.language': 'Language',
   'about.textSize': 'Text size',
+  'about.barCursor': 'Bar marker on PDFs read by ChoirBird',
+  'about.barCursorOn': 'Show the bar',
+  'about.barCursorOff': 'Line only',
   'a11y.page': 'Score page {n}',
   'a11y.notation': 'Notation, page {n} of {of}. Tap a bar to play from there.',
   'pdf.noMap': "This page's bars are not linked to the audio for this piece, so the cursor is not shown.",
@@ -1232,4 +1238,12 @@ export function setTextScale(s: number) {
   textSize.scale = s
   localStorage.setItem('cantor.textScale', String(s))
   applyTextSize()
+}
+
+/** LIB-15: show the bar (or only the line) on PDFs read by ChoirBird. */
+export const barCursor = $state({ on: (typeof localStorage !== 'undefined' ? localStorage.getItem('choirbird.barCursor') : null) !== '0' })
+
+export function setBarCursor(on: boolean) {
+  barCursor.on = on
+  localStorage.setItem('choirbird.barCursor', on ? '1' : '0')
 }

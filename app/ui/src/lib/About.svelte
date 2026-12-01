@@ -1,6 +1,6 @@
 <script lang="ts">
   // NFR-09: About, with the licences of what Cantor is built on.
-  import { t, i18n, setLang, textSize, setTextScale, pickerAccept, android } from './i18n.svelte'
+  import { t, i18n, setLang, textSize, setTextScale, pickerAccept, android, barCursor, setBarCursor } from './i18n.svelte'
   import { backedUp } from './backupNudge'
   import { api } from './api'
   import { confirmBox } from './prompts.svelte'
@@ -126,6 +126,13 @@
       <option value="1.25">125 %</option>
       <option value="1.5">150 %</option>
       <option value="2">200 %</option>
+    </select>
+  </label>
+  <label class="lang"
+    >{t('about.barCursor')}
+    <select value={barCursor.on ? '1' : '0'} onchange={(e) => setBarCursor((e.target as HTMLSelectElement).value === '1')}>
+      <option value="1">{t('about.barCursorOn')}</option>
+      <option value="0">{t('about.barCursorOff')}</option>
     </select>
   </label>
   {#if Math.min(window.innerWidth, window.innerHeight) < 600}
