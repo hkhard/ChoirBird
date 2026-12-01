@@ -7,6 +7,7 @@
   import { api, type ConductorInfo, type Membership, type RoomCode, type Roster } from './api'
   import { isConductor, appName } from './edition.svelte'
   import { t, i18n, android } from './i18n.svelte'
+  import { choirError } from './choirError'
   import { confirmBox } from './prompts.svelte'
   import { invoke } from '@tauri-apps/api/core'
 
@@ -32,7 +33,7 @@
     try {
       await f()
     } catch (e) {
-      msg = t('choir.failed', { e: String(e) })
+      msg = choirError(e)
     }
     busy = false
   }

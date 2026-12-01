@@ -260,6 +260,7 @@ exports.setup = async function setup(page, dir) {
           store.mailOpened = url
         },
         conductor_publish: ({ setlist, choir }) => {
+          if (store.planEndedServer) throw 'Your conductor plan has ended. Renew it to publish sets and invite members. (402)'
           const sl = store.setlists.find((s) => s.id === setlist)
           const prev = (store.published ?? {})[setlist] ?? 0
           store.published = { ...(store.published ?? {}), [setlist]: prev + 1 }

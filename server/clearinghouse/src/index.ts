@@ -158,6 +158,17 @@ async function choirReader(req: Request, env: Env, choirId: string): Promise<Cal
   return c;
 }
 
+/** COND-14: publishing and inviting need a running plan. The owner's plan
+ *  never ends; accounts made with the registration code have no plan and
+ *  are not limited. Members keep reading what was published. */
+async function planRunning(env: Env, conductorId: string): Promise<void> {
+  const e = await env.DB.prepare("SELECT expires FROM entitlements WHERE conductor_id = ?")
+    .bind(conductorId)
+    .first<{ expires: number | null }>();
+  if (e && e.expires !== null && e.expires <= now())
+    fail(402, "plan_ended", "Your conductor plan has ended. Renew it to publish sets and invite members.");
+}
+
 function simulatedFor(env: Env, email: string): boolean {
   return (env.SIMULATED_PURCHASES ?? "")
     .split(",")
@@ -488,6 +499,7 @@ async function route(req: Request, env: Env): Promise<Response> {
     if (sub === "invites" && r.length === 3 && m === "POST") {
       const c = await conductorOnly(req, env);
       await ownChoir(env, c, choirId);
+      await planRunning(env, c.id);
       const body = await readJson(req);
       const name = str(body, "name");
       const part = str(body, "part", 100, false);
@@ -552,6 +564,7 @@ async function route(req: Request, env: Env): Promise<Response> {
       if (m === "PUT") {
         const c = await conductorOnly(req, env);
         await ownChoir(env, c, choirId);
+        await planRunning(env, c.id);
         checkId(setId, "set");
         const limit = Math.min(Number(env.MAX_BUNDLE_BYTES) || MAX_BUNDLE_BYTES, store(env).limit);
         if (Number(req.headers.get("content-length") ?? 0) > limit) fail(413, "too_large", "Bundle is too large.");

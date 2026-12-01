@@ -836,4 +836,37 @@ describe("COND-14 trial and Lemon Squeezy plans", () => {
     expect(checkoutUrl({ LEMONSQUEEZY_STORE: "evil.com/x", LEMONSQUEEZY_VARIANT_MONTHLY: "1" }, "monthly", "a@b.se")).toBeNull();
     expect(await signatureOk(undefined, new Uint8Array([1]), "ab")).toBe(false);
   });
+
+  it("cond_14 an ended plan cannot publish or invite; members still read; owner and code accounts are exempt", async () => {
+    const email = "ended@example.org";
+    const res = await call("POST", "/v1/conductors", { body: { name: "E", email, public_key: PUBKEY } });
+    const { key } = (await res.json()) as Json;
+    const ch = await choir(key);
+    const inv = await invite(key, ch.choir_id);
+    const joined = await join(inv, "blue river stone");
+    expect(joined.status).toBe(200);
+    const member = (await joined.json()) as Json;
+    expect((await publish(key, ch.choir_id, "s1", bundle(), 1)).status).toBe(200);
+    // The trial ends.
+    await env.DB.prepare("UPDATE entitlements SET expires = ? WHERE email = ?").bind(Math.floor(Date.now() / 1000) - 1, email).run();
+    await expectError(await publish(key, ch.choir_id, "s1", bundle(), 2), 402, "plan_ended");
+    await expectError(
+      await call("POST", `/v1/choirs/${ch.choir_id}/invites`, {
+        key,
+        body: { name: "Cilla", part: "Alt", email: "c@example.org", method: "password", password: "blue river stone" },
+      }),
+      402,
+      "plan_ended",
+    );
+    // Members keep reading what was published.
+    expect((await call("GET", `/v1/choirs/${ch.choir_id}/sets/s1`, { key: member.device_key })).status).toBe(200);
+    expect((await call("GET", `/v1/choirs/${ch.choir_id}/sets`, { key: member.device_key })).status).toBe(200);
+    // A Lemon Squeezy subscription brings publishing back.
+    await hook(lsEvent("subscription_created", email, { status: "active", renews_at: iso(Math.floor(Date.now() / 1000) + 30 * 86400) }, "sub_e"));
+    expect((await publish(key, ch.choir_id, "s1", bundle(), 2)).status).toBe(200);
+    // Registration-code accounts have no plan and are not blocked.
+    const coded = await register();
+    const cc = await choir(coded.key);
+    expect((await publish(coded.key, cc.choir_id, "s1", bundle(), 1)).status).toBe(200);
+  });
 });

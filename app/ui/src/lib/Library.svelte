@@ -21,6 +21,7 @@
   import MetaEditor from './MetaEditor.svelte'
   import About from './About.svelte'
   import { t, pickerAccept, android as androidApp } from './i18n.svelte'
+  import { choirError } from './choirError'
   import { ask, choose, confirmBox, primeKeyboard } from './prompts.svelte'
   import { sortable } from './reorder'
   import Instructions from './Instructions.svelte'
@@ -547,7 +548,7 @@
       notice = t('set.published', { choir: c.name, v: r.version })
       await reload()
     } catch (e) {
-      notice = t('choir.failed', { e: String(e) })
+      notice = choirError(e)
     }
   }
   async function saveSetInstructions(sl: Setlist) {
