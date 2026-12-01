@@ -238,4 +238,60 @@ mod lib_10_private {
         }
         assert_eq!(before, after, "the name must not change");
     }
+
+    /// LIB-15 on a real PDF: the bar map written beside it. The PDF is
+    /// `CHOIRBIRD_REAL_PDF` (default: the public Lacrymosa); the output folder
+    /// is printed and kept. Prints systems with exact and estimated bars.
+    /// `CHOIRBIRD_REAL_PDF="scores/EP 69 noter ackord.pdf" cargo test
+    /// --features homr-host --release --lib lib_15_real -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn lib_15_real_pdf_bar_map() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let models = root.join("models/homr");
+        let src = std::env::var("CHOIRBIRD_REAL_PDF").map_or_else(
+            |_| root.join("fixtures/scores/mozart-lacrymosa/mozart-lacrymosa-from-requiem-satb-with-piano.pdf"),
+            |p| if Path::new(&p).is_absolute() { p.into() } else { root.join(p) },
+        );
+        let dir = std::env::temp_dir().join(format!("cb-lib15-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let pdf = dir.join("score.pdf");
+        std::fs::copy(&src, &pdf).unwrap();
+        let cache = dir.join("coreml");
+        let (tx, rx) = std::sync::mpsc::channel();
+        let c = Converter::start(
+            move || HomrRecognizer::load(&models, &cache),
+            CgPdfPages::default(),
+            move |e| {
+                let _ = tx.send(e);
+            },
+        );
+        c.submit(Job {
+            id: "1:score".into(),
+            title: "Score".into(),
+            pdf: pdf.clone(),
+        });
+        let measures = loop {
+            match rx.recv_timeout(Duration::from_secs(1200)).expect("event") {
+                JobEvent::Done { measures, .. } => break measures,
+                JobEvent::Failed { error, .. } => panic!("failed: {error}"),
+                _ => {}
+            }
+        };
+        eprintln!("output: {}", dir.display());
+        eprintln!("measures in the MusicXML: {measures}");
+        let map = dir.join("score.measures.json");
+        let Ok(b) = std::fs::read(&map) else {
+            eprintln!("no bar map written (systems and measures did not line up)");
+            return;
+        };
+        let v: Vec<serde_json::Value> = serde_json::from_slice(&b).unwrap();
+        let exact = v.iter().filter(|x| x["fit"] == "exact").count();
+        eprintln!(
+            "bar map: {} bars, {exact} exact, {} estimated",
+            v.len(),
+            v.len() - exact
+        );
+        assert_eq!(v.len(), measures);
+    }
 }
