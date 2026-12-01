@@ -189,17 +189,22 @@ exports.setup = async function setup(page, dir) {
           expires: store.planExpires ?? null,
           period: store.planPeriod ?? null,
           status: store.planStatus ?? null,
-          portal_url: store.planPortal ?? null,
+          cancel_at_period_end: store.planCancelAtEnd ?? false,
+          manage: store.planManage ?? false,
           simulation: store.planSimulation ?? true,
         }),
-        // COND-14: Lemon Squeezy checkout link and the browser opener.
+        // COND-15: Stripe Checkout session, customer portal and the browser opener.
         conductor_checkout: ({ period, email }) => {
-          if (store.lsNotConfigured) throw 'Subscriptions are not set up on this server yet. (503)'
-          const v = period === 'yearly' ? '222' : '111'
-          return `https://choirbird.lemonsqueezy.com/checkout/buy/${v}?checkout%5Bemail%5D=${encodeURIComponent(email)}`
+          if (store.stripeNotConfigured) throw 'Subscriptions are not set up on this server yet. (503)'
+          store.checkouts = [...(store.checkouts ?? []), { period, email }]
+          return `https://checkout.stripe.com/c/pay/cs_test_${period}${(store.checkouts ?? []).length}`
+        },
+        conductor_billing_portal: () => {
+          if (!store.planManage) throw 'There is no subscription to manage. (404)'
+          return 'https://billing.stripe.com/p/session/test_1'
         },
         open_url: ({ url }) => {
-          if (!/^https:\/\/([a-z0-9-]+\.)*lemonsqueezy\.com\//.test(url)) throw 'not a Lemon Squeezy address'
+          if (!/^https:\/\/(checkout\.stripe\.com|billing\.stripe\.com|link\.com|app\.link\.com)\//.test(url)) throw 'not a Stripe address'
           store.openedUrl = url
         },
         conductor_create_choir: ({ name }) => {

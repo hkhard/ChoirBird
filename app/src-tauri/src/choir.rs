@@ -694,8 +694,8 @@ pub async fn conductor_plan(app: tauri::AppHandle) -> Result<client::MyPlan, Str
     .await
 }
 
-/// COND-14: the Lemon Squeezy checkout URL for the connected conductor's
-/// email (`period` "monthly" or "yearly").
+/// COND-15: a fresh Stripe Checkout URL (Managed Payments) for the
+/// connected conductor's email (`period` "monthly" or "yearly").
 #[tauri::command]
 pub async fn conductor_checkout(
     app: tauri::AppHandle,
@@ -707,7 +707,7 @@ pub async fn conductor_checkout(
     }
     let url = join_conductor(with_conductor(&app, true, move |_, st| {
         Client::new(&st.server, &Http)
-            .checkout(&period, email.trim())
+            .checkout(&st.api_key, &period, email.trim())
             .map_err(err)
     }))
     .await?;
@@ -717,13 +717,29 @@ pub async fn conductor_checkout(
     Ok(url)
 }
 
-/// COND-14: open a Lemon Squeezy page (checkout or customer portal) in the
-/// system browser. Only https pages on lemonsqueezy.com.
+/// COND-15: the Stripe customer portal URL for the connected conductor's
+/// subscription (cancel, switch plan, card).
+#[tauri::command]
+pub async fn conductor_billing_portal(app: tauri::AppHandle) -> Result<String, String> {
+    let url = join_conductor(with_conductor(&app, true, move |_, st| {
+        Client::new(&st.server, &Http)
+            .billing_portal(&st.api_key)
+            .map_err(err)
+    }))
+    .await?;
+    if !client::is_checkout_url(&url) {
+        return Err("the server sent an unexpected portal address".into());
+    }
+    Ok(url)
+}
+
+/// COND-15: open a Stripe page (checkout, customer portal, Link) in the
+/// system browser. Only those https hosts.
 #[tauri::command]
 pub fn open_url(url: String) -> Result<(), String> {
     need_conductor()?;
     if !client::is_checkout_url(&url) {
-        return Err("not a Lemon Squeezy address".into());
+        return Err("not a Stripe address".into());
     }
     #[cfg(target_os = "macos")]
     {

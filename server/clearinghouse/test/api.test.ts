@@ -4,7 +4,8 @@ import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import { bundleStore, KV_LIMIT } from "../src/store";
 import { b64url, base32Decode, hotp, sha256Hex, totp, verifyTotp } from "../src/crypto";
-import { checkoutUrl, signatureOk } from "../src/lemon";
+import { checkoutForm, planChange, signatureOk } from "../src/stripe";
+import { vi } from "vitest";
 
 const BASE = "https://ch.example";
 const PUBKEY = b64url(new Uint8Array(32).fill(7));
@@ -666,7 +667,7 @@ describe("COND-13 deleting a choir", () => {
       const row = await env.DB.prepare(`SELECT COUNT(*) AS n FROM ${t} = ?`).bind(ch.choir_id).first<{ n: number }>();
       expect(row!.n, t).toBe(0);
     }
-    expect(await bundleStore(env).get(`choirs/${ch.choir_id}/sets/s1.cantorset`)).toBeNull();
+    expect(await bundleStore(env)!.get(`choirs/${ch.choir_id}/sets/s1.cantorset`)).toBeNull();
     // The member's key no longer works; the list is empty; a second delete is 404.
     await expectError(await call("GET", "/v1/me", { key: m.device_key }), 401);
     expect(await (await call("GET", "/v1/choirs", { key: c.key })).json()).toEqual([]);
@@ -674,46 +675,85 @@ describe("COND-13 deleting a choir", () => {
   });
 });
 
-// COND-14: 90-day trial, Lemon Squeezy subscriptions and checkout links.
-async function lsSign(raw: string, secret = "test-ls-secret") {
+// COND-14 trial (kept) and COND-15 Stripe Managed Payments.
+const nowS = () => Math.floor(Date.now() / 1000);
+
+async function stripeSig(raw: string, t = nowS(), secret = "whsec_unit") {
   const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-  const mac = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(raw)));
-  return [...mac].map((b) => b.toString(16).padStart(2, "0")).join("");
+  const mac = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(`${t}.${raw}`)));
+  return `t=${t},v1=${[...mac].map((b) => b.toString(16).padStart(2, "0")).join("")}`;
 }
 
-function lsEvent(event: string, email: string, attrs: Json, id = "sub_1", custom = true) {
+let evtN = 0;
+function subEvent(
+  type: string,
+  email: string | null,
+  o: Json = {},
+  id = "sub_1",
+  created = nowS() + evtN,
+) {
+  evtN++;
   return {
-    meta: { event_name: event, ...(custom ? { custom_data: { email } } : {}) },
+    id: `evt_${type.replace(/\W/g, "")}${evtN}`,
+    type,
+    created,
     data: {
-      type: event === "subscription_payment_success" ? "subscription-invoices" : "subscriptions",
-      id,
-      attributes: {
-        user_email: custom ? "billing@other.example" : email,
-        variant_id: 111,
-        variant_name: "Monthly",
-        urls: { customer_portal: "https://choirbird.lemonsqueezy.com/billing?x=1" },
-        ...attrs,
+      object: {
+        object: "subscription",
+        id,
+        customer: "cus_A1",
+        status: "active",
+        cancel_at_period_end: false,
+        cancel_at: null,
+        metadata: email ? { email } : {},
+        items: { data: [{ price: { id: "price_month1" }, current_period_end: nowS() + 30 * 86400 }] },
+        ...o,
       },
     },
   };
 }
 
+function sessionEvent(o: Json) {
+  evtN++;
+  return {
+    id: `evt_cs${evtN}`,
+    type: "checkout.session.completed",
+    created: nowS(),
+    data: { object: { object: "checkout.session", mode: "subscription", customer: "cus_A1", subscription: "sub_1", ...o } },
+  };
+}
+
 async function hook(body: unknown, sig?: string) {
   const raw = JSON.stringify(body);
-  return call("POST", "/v1/lemonsqueezy/webhook", {
+  return call("POST", "/v1/stripe/webhook", {
     raw,
-    headers: { "content-type": "application/json", "x-signature": sig ?? (await lsSign(raw)) },
+    headers: { "content-type": "application/json", "stripe-signature": sig ?? (await stripeSig(raw)) },
   });
 }
 
 const entRow = (email: string) =>
-  env.DB.prepare("SELECT source, expires, ls_subscription, ls_status, period, portal_url, conductor_id FROM entitlements WHERE email = ?")
+  env.DB.prepare(
+    "SELECT source, expires, stripe_customer, stripe_subscription, stripe_status, period, cancel_at_period_end, conductor_id FROM entitlements WHERE email = ?",
+  )
     .bind(email)
     .first<Json>();
 
-const iso = (s: number) => new Date(s * 1000).toISOString();
+/** Replace fetch to api.stripe.com; returns the captured requests. */
+function mockStripe(reply: (path: string) => { status?: number; body: unknown }) {
+  const seen: { path: string; auth: string | null; form: URLSearchParams }[] = [];
+  const real = globalThis.fetch;
+  const spy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const u = new URL(input instanceof Request ? input.url : String(input));
+    if (u.host !== "api.stripe.com") return real(input as RequestInfo, init);
+    const h = new Headers(init?.headers);
+    seen.push({ path: u.pathname, auth: h.get("authorization"), form: new URLSearchParams(String(init?.body ?? "")) });
+    const r = reply(u.pathname);
+    return new Response(JSON.stringify(r.body), { status: r.status ?? 200, headers: { "content-type": "application/json" } });
+  });
+  return { seen, restore: () => spy.mockRestore() };
+}
 
-describe("COND-14 trial and Lemon Squeezy plans", () => {
+describe("COND-14 trial", () => {
   it("cond_14 a new email gets one 90-day trial, never a second", async () => {
     const body = { name: "T", email: "Trial@Example.org", public_key: PUBKEY };
     const res = await call("POST", "/v1/conductors", { body });
@@ -725,116 +765,212 @@ describe("COND-14 trial and Lemon Squeezy plans", () => {
     expect(days).toBeGreaterThan(89.9);
     expect(days).toBeLessThanOrEqual(90);
     expect(plan.simulation).toBe(false);
-    // Used: no second trial on another install.
+    expect(plan.manage).toBe(false);
     await expectError(await call("POST", "/v1/conductors", { body }), 409, "plan_used");
-    // Ended and released: still no new trial.
     await env.DB.prepare("UPDATE entitlements SET expires = 1, conductor_id = NULL WHERE email = 'trial@example.org'").run();
     await expectError(await call("POST", "/v1/conductors", { body }), 402, "plan_expired");
     expect((await entRow("trial@example.org"))!.expires).toBe(1);
   });
+});
 
-  it("cond_14 the owner's free plan gets no trial and no webhook changes it", async () => {
+describe("COND-15 Stripe Managed Payments", () => {
+  it("cond_15 the owner's free plan gets no trial and no webhook changes it", async () => {
     await env.DB.prepare("UPDATE entitlements SET conductor_id = NULL WHERE email = 'hans.hard@gmail.com'").run();
     const res = await call("POST", "/v1/conductors", { body: { name: "H", email: "hans.hard@gmail.com", public_key: PUBKEY } });
     expect(res.status).toBe(201);
-    const { key } = (await res.json()) as Json;
+    const { key, conductor_id } = (await res.json()) as Json;
     expect(((await (await call("GET", "/v1/plan", { key })).json()) as Json).simulation).toBe(true);
-    for (const ev of ["subscription_created", "subscription_expired"]) {
-      const r = await hook(lsEvent(ev, "hans.hard@gmail.com", { status: ev === "subscription_expired" ? "expired" : "active", renews_at: iso(1) }));
+    for (const ev of [
+      sessionEvent({ client_reference_id: conductor_id, metadata: { email: "hans.hard@gmail.com" } }),
+      subEvent("customer.subscription.created", "hans.hard@gmail.com"),
+      subEvent("customer.subscription.deleted", "hans.hard@gmail.com", { status: "canceled", ended_at: 1 }),
+    ]) {
+      const r = await hook(ev);
       expect(r.status).toBe(200);
+      expect(((await r.json()) as Json).unchanged).toBe("owner_free");
     }
-    expect(await entRow("hans.hard@gmail.com")).toMatchObject({ source: "owner_free", expires: null, ls_subscription: null });
+    expect(await entRow("hans.hard@gmail.com")).toMatchObject({ source: "owner_free", expires: null, stripe_customer: null });
   });
 
-  it("cond_14 the webhook needs a good X-Signature", async () => {
-    const ev = lsEvent("subscription_created", "sig@example.org", { status: "active", renews_at: iso(2_000_000_000) });
-    await expectError(await hook(ev, "00".repeat(32)), 401, "bad_signature");
-    await expectError(await hook(ev, await lsSign(JSON.stringify(ev), "wrong-secret")), 401, "bad_signature");
-    await expectError(await call("POST", "/v1/lemonsqueezy/webhook", { raw: JSON.stringify(ev) }), 401, "bad_signature");
+  it("cond_15 the webhook needs a good, fresh Stripe-Signature", async () => {
+    const ev = subEvent("customer.subscription.created", "sig@example.org");
+    const raw = JSON.stringify(ev);
+    await expectError(await hook(ev, `t=${nowS()},v1=${"00".repeat(32)}`), 400, "bad_signature");
+    await expectError(await hook(ev, await stripeSig(raw, nowS(), "whsec_wrong")), 400, "bad_signature");
+    await expectError(await hook(ev, await stripeSig(raw, nowS() - 301)), 400, "bad_signature");
+    await expectError(await hook(ev, "garbage"), 400, "bad_signature");
+    await expectError(await call("POST", "/v1/stripe/webhook", { raw }), 400, "bad_signature");
     expect(await entRow("sig@example.org")).toBeNull();
-    expect((await hook(ev)).status).toBe(200);
-    expect((await entRow("sig@example.org"))!.source).toBe("lemonsqueezy");
+    // Several v1 values (secret being rolled): one good one is enough.
+    const good = await stripeSig(raw);
+    expect((await hook(ev, `${good},v1=${"ab".repeat(32)}`)).status).toBe(200);
+    expect((await entRow("sig@example.org"))!.source).toBe("stripe");
+    expect(await signatureOk(undefined, new Uint8Array([1]), good, nowS())).toBe(false);
   });
 
-  it("cond_14 created, updated, cancelled and expired set the plan; repeats change nothing", async () => {
+  it("cond_15 created, updated, cancel at period end and deleted set the plan; repeats and old events change nothing", async () => {
     const email = "sub@example.org";
-    const renew = Math.floor(Date.now() / 1000) + 30 * 86400;
-    const created = lsEvent("subscription_created", email, { status: "active", renews_at: iso(renew) });
+    const end = nowS() + 30 * 86400;
+    const created = subEvent("customer.subscription.created", email, { items: { data: [{ price: { id: "price_month1" }, current_period_end: end }] } });
     expect((await hook(created)).status).toBe(200);
     const a = await entRow(email);
-    expect(a).toMatchObject({ source: "lemonsqueezy", ls_subscription: "sub_1", ls_status: "active", period: "monthly", conductor_id: null });
-    expect(a!.expires).toBe(renew + 2 * 86400);
-    expect(a!.portal_url).toBe("https://choirbird.lemonsqueezy.com/billing?x=1");
-    // Idempotent.
-    expect((await hook(created)).status).toBe(200);
-    expect(await entRow(email)).toEqual(a);
+    expect(a).toMatchObject({ source: "stripe", stripe_customer: "cus_A1", stripe_subscription: "sub_1", stripe_status: "active", period: "monthly", conductor_id: null });
+    expect(a!.expires).toBe(end + 2 * 86400);
+    // Same event id again: acknowledged, nothing changes.
+    await env.DB.prepare("UPDATE entitlements SET expires = 7 WHERE email = ?").bind(email).run();
+    expect(((await (await hook(created)).json()) as Json).duplicate).toBe(created.id);
+    expect((await entRow(email))!.expires).toBe(7);
+    await env.DB.prepare("UPDATE entitlements SET expires = ? WHERE email = ?").bind(end + 2 * 86400, email).run();
     // The plan connects without a code.
     const res = await call("POST", "/v1/conductors", { body: { name: "S", email, public_key: PUBKEY } });
     expect(res.status).toBe(201);
     const { key } = (await res.json()) as Json;
-    // Updated to yearly.
-    const year = renew + 365 * 86400;
-    await hook(lsEvent("subscription_updated", email, { status: "active", renews_at: iso(year), variant_id: 222, variant_name: "Yearly" }));
+    // Switched to yearly (old API shape: current_period_end on the subscription).
+    const year = nowS() + 365 * 86400;
+    await hook(subEvent("customer.subscription.updated", email, { current_period_end: year, items: { data: [{ price: { id: "price_year1" } }] } }));
     expect(await entRow(email)).toMatchObject({ period: "yearly", expires: year + 2 * 86400 });
     const mine = (await (await call("GET", "/v1/plan", { key })).json()) as Json;
-    expect(mine).toMatchObject({ source: "lemonsqueezy", period: "yearly", status: "active" });
-    // Cancelled: runs to ends_at.
-    const ends = renew + 10 * 86400;
-    await hook(lsEvent("subscription_cancelled", email, { status: "cancelled", renews_at: iso(year), ends_at: iso(ends) }));
-    expect(await entRow(email)).toMatchObject({ ls_status: "cancelled", expires: ends });
-    // Resumed.
-    await hook(lsEvent("subscription_resumed", email, { status: "active", renews_at: iso(year), ends_at: null }));
-    expect((await entRow(email))!.expires).toBe(year + 2 * 86400);
-    // A late "expired" of an older subscription does not end this one.
-    await hook(lsEvent("subscription_expired", email, { status: "expired", ends_at: iso(1) }, "sub_old"));
-    expect(await entRow(email)).toMatchObject({ ls_subscription: "sub_1", ls_status: "active" });
-    // Expired: now.
-    const before = Math.floor(Date.now() / 1000);
-    await hook(lsEvent("subscription_expired", email, { status: "expired", ends_at: iso(ends) }));
+    expect(mine).toMatchObject({ source: "stripe", period: "yearly", status: "active", manage: true, cancel_at_period_end: false });
+    // An older event that arrives late is dropped.
+    const stale = subEvent("customer.subscription.updated", email, {}, "sub_1", nowS() - 1000);
+    expect(((await (await hook(stale)).json()) as Json).unchanged).toBe("older_event");
+    // Cancelled at period end: runs to the end, no grace.
+    await hook(subEvent("customer.subscription.updated", email, { cancel_at_period_end: true, items: { data: [{ price: { id: "price_year1" }, current_period_end: year }] } }));
+    expect(await entRow(email)).toMatchObject({ stripe_status: "active", cancel_at_period_end: 1, expires: year });
+    expect(((await (await call("GET", "/v1/plan", { key })).json()) as Json).cancel_at_period_end).toBe(true);
+    // A late "deleted" of an older subscription does not end this one.
+    await hook(subEvent("customer.subscription.deleted", email, { status: "canceled", ended_at: 5 }, "sub_old"));
+    expect(await entRow(email)).toMatchObject({ stripe_subscription: "sub_1", stripe_status: "active" });
+    // Deleted: ends now; publishing stops.
+    const before = nowS();
+    await hook(subEvent("customer.subscription.deleted", email, { status: "canceled", ended_at: before }));
     const e = await entRow(email);
-    expect(e!.ls_status).toBe("expired");
-    expect(e!.expires).toBeGreaterThanOrEqual(before);
-    expect(e!.expires).toBeLessThanOrEqual(before + 5);
+    expect(e!.stripe_status).toBe("canceled");
+    expect(e!.expires).toBeLessThanOrEqual(before);
+    const ch = await call("POST", "/v1/choirs", { key, body: { name: "K" } });
+    const { choir_id } = (await ch.json()) as Json;
+    await expectError(await publish(key, choir_id, "s1", bundle(), 1), 402, "plan_ended");
   });
 
-  it("cond_14 a trial becomes a subscription; payment success keeps it running; the customer email is used without custom data", async () => {
+  it("cond_15 checkout.session.completed links the customer to a trial conductor; later events find it by customer id", async () => {
     const email = "trial2@example.org";
     const res = await call("POST", "/v1/conductors", { body: { name: "T2", email, public_key: PUBKEY } });
-    const { conductor_id } = (await res.json()) as Json;
-    const renew = Math.floor(Date.now() / 1000) + 31 * 86400;
-    await hook(lsEvent("subscription_created", email, { status: "active", renews_at: iso(renew) }, "sub_9", false));
-    expect(await entRow(email)).toMatchObject({ source: "lemonsqueezy", conductor_id, ls_subscription: "sub_9" });
-    await env.DB.prepare("UPDATE entitlements SET expires = 5 WHERE email = ?").bind(email).run();
-    const paid = lsEvent("subscription_payment_success", email, { subscription_id: 9, status: "paid" }, "inv_1");
-    expect((await hook(paid)).status).toBe(200);
-    expect((await entRow(email))!.expires).toBeGreaterThan(Date.now() / 1000 + 30 * 86400);
+    const { conductor_id, key } = (await res.json()) as Json;
+    const done = sessionEvent({ client_reference_id: conductor_id, customer: "cus_T2", subscription: "sub_T2", metadata: {}, customer_details: { email: "billing@other.example" } });
+    expect((await hook(done)).status).toBe(200);
+    expect(await entRow(email)).toMatchObject({ source: "stripe", conductor_id, stripe_customer: "cus_T2", stripe_subscription: "sub_T2" });
+    // No email in the metadata: found through the stored customer.
+    const end = nowS() + 31 * 86400;
+    await hook(subEvent("customer.subscription.created", null, { customer: "cus_T2", items: { data: [{ price: { id: "price_month1" }, current_period_end: end }] } }, "sub_T2"));
+    expect(await entRow(email)).toMatchObject({ expires: end + 2 * 86400, period: "monthly", stripe_status: "active" });
+    expect(((await (await call("GET", "/v1/plan", { key })).json()) as Json).manage).toBe(true);
   });
 
-  it("cond_14 unknown events are acknowledged and ignored", async () => {
-    const r = await hook(lsEvent("license_key_created", "x14@example.org", {}));
+  it("cond_15 a registration-code conductor that buys gets a plan connected to it", async () => {
+    const c = await register("Code Dirigent"); // anna@example.org
+    await hook(sessionEvent({ client_reference_id: c.conductor_id, customer: "cus_C", subscription: "sub_C" }));
+    expect(await entRow("anna@example.org")).toMatchObject({ source: "stripe", conductor_id: c.conductor_id, stripe_customer: "cus_C" });
+  });
+
+  it("cond_15 unknown events and unknown customers are acknowledged and ignored", async () => {
+    const r = await hook({ id: "evt_inv1", type: "invoice.paid", created: nowS(), data: { object: { object: "invoice" } } });
     expect(r.status).toBe(200);
-    expect(((await r.json()) as Json).ignored).toBe("license_key_created");
-    expect(await entRow("x14@example.org")).toBeNull();
+    expect(((await r.json()) as Json).ignored).toBe("invoice.paid");
+    const u = await hook(subEvent("customer.subscription.updated", null, { customer: "cus_nobody" }, "sub_x"));
+    expect(((await u.json()) as Json).ignored).toBe("unknown_customer");
+    // Incomplete: nothing granted yet.
+    expect(planChange({}, subEvent("customer.subscription.created", "i@x.se", { status: "incomplete" }), nowS())).toBeNull();
+    await expectError(await hook({ type: "x" }), 400, "bad_event");
   });
 
-  it("cond_14 checkout returns the hosted Lemon Squeezy URL with the email", async () => {
-    const r = await call("GET", "/v1/checkout?plan=yearly&email=Anna%2Bkor%40Example.org");
-    expect(r.status).toBe(200);
-    const u = new URL(((await r.json()) as Json).url);
-    expect(u.origin + u.pathname).toBe("https://choirbird.lemonsqueezy.com/checkout/buy/222");
-    expect(u.searchParams.get("checkout[email]")).toBe("anna+kor@example.org");
-    expect(u.searchParams.get("checkout[custom][email]")).toBe("anna+kor@example.org");
-    const m = (await (await call("GET", "/v1/checkout?plan=monthly&email=a%40b.se")).json()) as Json;
-    expect(m.url).toContain("/checkout/buy/111?");
-    await expectError(await call("GET", "/v1/checkout?plan=weekly&email=a%40b.se"), 400);
-    await expectError(await call("GET", "/v1/checkout?plan=monthly&email=nope"), 400);
+  it("cond_15 checkout creates a Managed Payments session and returns its URL, uncached", async () => {
+    const m = mockStripe(() => ({ body: { id: "cs_test_1", url: "https://checkout.stripe.com/c/pay/cs_test_1" } }));
+    try {
+      const r = await call("POST", "/v1/checkout", { body: { plan: "yearly", email: "Anna+kor@Example.org" } });
+      expect(r.status).toBe(200);
+      expect(r.headers.get("cache-control")).toBe("no-store");
+      expect(((await r.json()) as Json).url).toBe("https://checkout.stripe.com/c/pay/cs_test_1");
+      expect(m.seen).toHaveLength(1);
+      const { path, auth, form } = m.seen[0];
+      expect(path).toBe("/v1/checkout/sessions");
+      expect(auth).toBe("Bearer sk_test_unit");
+      expect(form.get("mode")).toBe("subscription");
+      expect(form.get("managed_payments[enabled]")).toBe("true");
+      expect(form.get("line_items[0][price]")).toBe("price_year1");
+      expect(form.get("customer_email")).toBe("anna+kor@example.org");
+      expect(form.get("client_reference_id")).toBe("anna+kor@example.org");
+      expect(form.get("subscription_data[metadata][email]")).toBe("anna+kor@example.org");
+      expect(form.has("subscription_data[trial_period_days]")).toBe(false);
+      expect(form.get("success_url")).toBe("https://ch.example/checkout/done?session_id={CHECKOUT_SESSION_ID}");
+      expect(form.get("cancel_url")).toBe("https://ch.example/checkout/cancel");
+      // With a conductor key: the conductor id is the reference; a second
+      // call makes a new session.
+      const c = await register("Ref");
+      await call("POST", "/v1/checkout", { key: c.key, body: { plan: "monthly" } });
+      await call("POST", "/v1/checkout", { key: c.key, body: { plan: "monthly" } });
+      expect(m.seen).toHaveLength(3);
+      expect(m.seen[1].form.get("client_reference_id")).toBe(c.conductor_id);
+      expect(m.seen[1].form.get("line_items[0][price]")).toBe("price_month1");
+      expect(m.seen[1].form.get("metadata[email]")).toBe("anna@example.org");
+      await expectError(await call("POST", "/v1/checkout", { body: { plan: "weekly", email: "a@b.se" } }), 400);
+      await expectError(await call("POST", "/v1/checkout", { body: { plan: "monthly", email: "nope" } }), 400);
+    } finally {
+      m.restore();
+    }
   });
 
-  it("cond_14 checkout is not_configured without the store and variant vars", async () => {
-    expect(checkoutUrl({}, "monthly", "a@b.se")).toBeNull();
-    expect(checkoutUrl({ LEMONSQUEEZY_STORE: "choirbird", LEMONSQUEEZY_VARIANT_MONTHLY: "1" }, "yearly", "a@b.se")).toBeNull();
-    expect(checkoutUrl({ LEMONSQUEEZY_STORE: "evil.com/x", LEMONSQUEEZY_VARIANT_MONTHLY: "1" }, "monthly", "a@b.se")).toBeNull();
-    expect(await signatureOk(undefined, new Uint8Array([1]), "ab")).toBe(false);
+  it("cond_15 a known customer is reused; Stripe errors become 502 without details", async () => {
+    await env.DB.prepare(
+      "INSERT INTO entitlements (email, plan, source, expires, created, stripe_customer) VALUES ('back@example.org', 'conductor', 'stripe', 1, 1, 'cus_Back')",
+    ).run();
+    const m = mockStripe(() => ({ status: 400, body: { error: { message: "secret detail" } } }));
+    try {
+      const r = await call("POST", "/v1/checkout", { body: { plan: "monthly", email: "back@example.org" } });
+      await expectError(r, 502, "payment_provider");
+      expect(m.seen[0].form.get("customer")).toBe("cus_Back");
+      expect(m.seen[0].form.has("customer_email")).toBe(false);
+    } finally {
+      m.restore();
+    }
+  });
+
+  it("cond_15 checkout is not_configured without the key or price vars", async () => {
+    const base = { period: "monthly" as const, email: "a@b.se", reference: "a@b.se", customer: null, publicUrl: "https://x" };
+    expect(checkoutForm({}, base)).toBeNull();
+    expect(checkoutForm({ STRIPE_PRICE_MONTHLY: "price_1" }, base)).toBeNull();
+    expect(checkoutForm({ STRIPE_SECRET_KEY: "sk_test_x", STRIPE_PRICE_MONTHLY: "not a price" }, base)).toBeNull();
+    expect(checkoutForm({ STRIPE_SECRET_KEY: "sk_test_x", STRIPE_PRICE_MONTHLY: "price_1" }, base)).not.toBeNull();
+  });
+
+  it("cond_15 billing portal: a session for the stored customer; none without a subscription", async () => {
+    const email = "portal@example.org";
+    const res = await call("POST", "/v1/conductors", { body: { name: "P", email, public_key: PUBKEY } });
+    const { key } = (await res.json()) as Json;
+    await expectError(await call("POST", "/v1/billing-portal", { key }), 404, "no_subscription");
+    await env.DB.prepare("UPDATE entitlements SET stripe_customer = 'cus_P' WHERE email = ?").bind(email).run();
+    const m = mockStripe(() => ({ body: { url: "https://billing.stripe.com/p/session/test_1" } }));
+    try {
+      const r = await call("POST", "/v1/billing-portal", { key });
+      expect(r.status).toBe(200);
+      expect(((await r.json()) as Json).url).toBe("https://billing.stripe.com/p/session/test_1");
+      expect(m.seen[0].path).toBe("/v1/billing_portal/sessions");
+      expect(m.seen[0].form.get("customer")).toBe("cus_P");
+      expect(m.seen[0].form.get("return_url")).toBe("https://ch.example/checkout/return");
+    } finally {
+      m.restore();
+    }
+    await expectError(await call("POST", "/v1/billing-portal"), 401);
+  });
+
+  it("cond_15 the thank-you and cancel pages speak Swedish and English", async () => {
+    const sv = await SELF.fetch(BASE + "/checkout/done?session_id=cs_1", { headers: { "accept-language": "sv-SE,sv;q=0.9" } });
+    expect(sv.status).toBe(200);
+    const t = await sv.text();
+    expect(t).toContain('lang="sv"');
+    expect(t).toContain("Tack!");
+    const en = await (await SELF.fetch(BASE + "/checkout/cancel")).text();
+    expect(en).toContain("No payment made");
+    expect((await SELF.fetch(BASE + "/checkout/return")).status).toBe(200);
   });
 
   it("cond_14 an ended plan cannot publish or invite; members still read; owner and code accounts are exempt", async () => {
@@ -847,8 +983,7 @@ describe("COND-14 trial and Lemon Squeezy plans", () => {
     expect(joined.status).toBe(200);
     const member = (await joined.json()) as Json;
     expect((await publish(key, ch.choir_id, "s1", bundle(), 1)).status).toBe(200);
-    // The trial ends.
-    await env.DB.prepare("UPDATE entitlements SET expires = ? WHERE email = ?").bind(Math.floor(Date.now() / 1000) - 1, email).run();
+    await env.DB.prepare("UPDATE entitlements SET expires = ? WHERE email = ?").bind(nowS() - 1, email).run();
     await expectError(await publish(key, ch.choir_id, "s1", bundle(), 2), 402, "plan_ended");
     await expectError(
       await call("POST", `/v1/choirs/${ch.choir_id}/invites`, {
@@ -858,13 +993,11 @@ describe("COND-14 trial and Lemon Squeezy plans", () => {
       402,
       "plan_ended",
     );
-    // Members keep reading what was published.
     expect((await call("GET", `/v1/choirs/${ch.choir_id}/sets/s1`, { key: member.device_key })).status).toBe(200);
     expect((await call("GET", `/v1/choirs/${ch.choir_id}/sets`, { key: member.device_key })).status).toBe(200);
-    // A Lemon Squeezy subscription brings publishing back.
-    await hook(lsEvent("subscription_created", email, { status: "active", renews_at: iso(Math.floor(Date.now() / 1000) + 30 * 86400) }, "sub_e"));
+    // A Stripe subscription brings publishing back.
+    await hook(subEvent("customer.subscription.created", email, { customer: "cus_E" }, "sub_e"));
     expect((await publish(key, ch.choir_id, "s1", bundle(), 2)).status).toBe(200);
-    // Registration-code accounts have no plan and are not blocked.
     const coded = await register();
     const cc = await choir(coded.key);
     expect((await publish(coded.key, cc.choir_id, "s1", bundle(), 1)).status).toBe(200);

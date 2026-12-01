@@ -14,14 +14,14 @@ import {
   verifyEd25519,
   verifyTotp,
 } from "./crypto";
-import { checkoutUrl, planChange, signatureOk, type LemonVars } from "./lemon";
-import { joinPage, passPage } from "./page";
+import { checkoutForm, configured, planChange, signatureOk, stripePost, StripeError, type PlanChange, type StripeVars } from "./stripe";
+import { checkoutPage, joinPage, passPage } from "./page";
 import { bundleStore, type BundleStore } from "./store";
 
-export interface Env extends LemonVars {
+/** COND-15: STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET are wrangler
+ *  secrets; the price ids are vars (docs/stripe.md). */
+export interface Env extends StripeVars {
   DB: D1Database;
-  /** COND-14: Lemon Squeezy webhook signing secret (wrangler secret). */
-  LEMONSQUEEZY_WEBHOOK_SECRET?: string;
   /** Bundles in R2 if the account has it, else in KV (src/store.ts). */
   BUNDLES?: R2Bucket;
   BUNDLES_KV?: KVNamespace;
@@ -177,46 +177,104 @@ function simulatedFor(env: Env, email: string): boolean {
     .includes(email.toLowerCase());
 }
 
-/** COND-14: store what a Lemon Squeezy event says. Same event twice: same
- *  row. The operator's free plan is never touched. A late "ended" event of an
- *  older subscription does not end a newer running one. */
-async function applyPlanChange(env: Env, ch: import("./lemon").PlanChange) {
-  const cur = await env.DB.prepare("SELECT source, expires, ls_subscription, period FROM entitlements WHERE email = ?")
-    .bind(ch.email)
-    .first<{ source: string; expires: number | null; ls_subscription: string | null; period: string | null }>();
-  if (cur?.source === "owner_free") return { ok: true, unchanged: "owner_free" };
-  let expires = ch.expires;
-  if (expires === -1) {
-    // Payment without dates: at least one billing period from now.
-    const per = (cur?.period ?? ch.period) === "yearly" ? 366 : 32;
-    expires = Math.max(cur?.expires ?? 0, now() + per * 86400);
+type EntRow = {
+  email: string;
+  source: string;
+  expires: number | null;
+  conductor_id: string | null;
+  stripe_subscription: string | null;
+  stripe_event_at: number | null;
+};
+
+/** COND-15: store what a Stripe event says. The operator's free plan is
+ *  never touched. A late "ended" event of an older subscription does not end
+ *  a newer running one, and an older event never overwrites a newer one. */
+async function applyStripe(env: Env, ch: PlanChange): Promise<Record<string, unknown>> {
+  const cols = "email, source, expires, conductor_id, stripe_subscription, stripe_event_at";
+  let email = ch.email;
+  let cur: EntRow | null = null;
+  if (email) cur = await env.DB.prepare(`SELECT ${cols} FROM entitlements WHERE email = ?`).bind(email).first<EntRow>();
+  if (!cur && ch.conductor) {
+    cur = await env.DB.prepare(`SELECT ${cols} FROM entitlements WHERE conductor_id = ?`).bind(ch.conductor).first<EntRow>();
+    if (!cur && !email)
+      email =
+        (await env.DB.prepare("SELECT email FROM conductors WHERE id = ?").bind(ch.conductor).first<{ email: string }>())?.email?.toLowerCase() ?? null;
   }
-  const ending = ch.status === "expired" || ch.status === "cancelled";
-  if (
-    cur?.ls_subscription &&
-    ch.subscription &&
-    cur.ls_subscription !== ch.subscription &&
-    ending &&
-    (cur.expires ?? 0) > expires
-  )
+  if (!cur && !email && ch.customer) {
+    cur = await env.DB.prepare(`SELECT ${cols} FROM entitlements WHERE stripe_customer = ?`).bind(ch.customer).first<EntRow>();
+  }
+  if (cur) email = cur.email;
+  if (!email) return { ok: true, ignored: "unknown_customer" };
+  if (cur?.source === "owner_free") return { ok: true, unchanged: "owner_free" };
+
+  if (ch.kind === "checkout") {
+    // Paid: the subscription events bring the dates. Until then the plan
+    // runs at least a short grace, so a fresh buyer can publish at once.
+    const expires = Math.max(cur?.expires ?? 0, now() + 2 * 86400);
+    if (!cur) {
+      // A conductor that connected with the registration code buys a plan.
+      const owner =
+        ch.conductor &&
+        (await env.DB.prepare("SELECT id FROM conductors WHERE id = ? AND lower(email) = ?").bind(ch.conductor, email).first())
+          ? ch.conductor
+          : null;
+      await env.DB.prepare(
+        `INSERT INTO entitlements (email, plan, source, expires, conductor_id, created, stripe_customer, stripe_subscription, stripe_status)
+         VALUES (?, 'conductor', 'stripe', ?, ?, ?, ?, ?, 'active')`,
+      )
+        .bind(email, expires, owner, now(), ch.customer, ch.subscription)
+        .run();
+    } else {
+      await env.DB.prepare(
+        `UPDATE entitlements SET source = 'stripe', expires = ?, stripe_customer = COALESCE(?, stripe_customer),
+           stripe_subscription = COALESCE(?, stripe_subscription), stripe_status = COALESCE(stripe_status, 'active') WHERE email = ?`,
+      )
+        .bind(expires, ch.customer, ch.subscription, email)
+        .run();
+    }
+    return { ok: true, email, kind: "checkout", expires };
+  }
+
+  const expires = ch.expires!;
+  const ending = ch.status === "canceled" || ch.status === "unpaid" || ch.status === "incomplete_expired";
+  if (cur?.stripe_subscription && ch.subscription && cur.stripe_subscription !== ch.subscription && ending && (cur.expires ?? 0) > expires)
     return { ok: true, unchanged: "other_subscription" };
+  if (cur?.stripe_subscription === ch.subscription && (cur?.stripe_event_at ?? 0) > ch.created)
+    return { ok: true, unchanged: "older_event" };
   if (!cur) {
     await env.DB.prepare(
-      `INSERT INTO entitlements (email, plan, source, expires, conductor_id, created, ls_subscription, ls_status, period, portal_url)
-       VALUES (?, 'conductor', 'lemonsqueezy', ?, NULL, ?, ?, ?, ?, ?)`,
+      `INSERT INTO entitlements (email, plan, source, expires, conductor_id, created, stripe_customer, stripe_subscription,
+         stripe_status, period, cancel_at_period_end, stripe_event_at)
+       VALUES (?, 'conductor', 'stripe', ?, NULL, ?, ?, ?, ?, ?, ?, ?)`,
     )
-      .bind(ch.email, expires, now(), ch.subscription || null, ch.status, ch.period, ch.portal)
+      .bind(email, expires, now(), ch.customer, ch.subscription, ch.status, ch.period, ch.cancelAtPeriodEnd ? 1 : 0, ch.created)
       .run();
   } else {
     await env.DB.prepare(
-      `UPDATE entitlements SET source = 'lemonsqueezy', expires = ?, ls_subscription = COALESCE(?, ls_subscription),
-         ls_status = ?, period = COALESCE(?, period), portal_url = COALESCE(?, portal_url) WHERE email = ?`,
+      `UPDATE entitlements SET source = 'stripe', expires = ?, stripe_customer = COALESCE(?, stripe_customer),
+         stripe_subscription = COALESCE(?, stripe_subscription), stripe_status = ?, period = COALESCE(?, period),
+         cancel_at_period_end = ?, stripe_event_at = ? WHERE email = ?`,
     )
-      .bind(expires, ch.subscription || null, ch.status, ch.period, ch.portal, ch.email)
+      .bind(expires, ch.customer, ch.subscription, ch.status, ch.period, ch.cancelAtPeriodEnd ? 1 : 0, ch.created, email)
       .run();
   }
-  return { ok: true, email: ch.email, status: ch.status, expires };
+  return { ok: true, email, status: ch.status, expires };
 }
+
+function stripeFail(e: unknown): never {
+  if (e instanceof StripeError) {
+    console.error(`stripe ${e.status}: ${e.message}`);
+    return fail(502, "payment_provider", "The payment service did not answer as expected. Try again later.");
+  }
+  throw e;
+}
+
+const htmlHeaders = {
+  "content-type": "text/html; charset=utf-8",
+  "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'",
+  "referrer-policy": "no-referrer",
+  "cache-control": "no-store",
+};
 
 const r2Key = (choir: string, set: string) => `choirs/${choir}/sets/${set}.cantorset`;
 
@@ -257,6 +315,12 @@ async function route(req: Request, env: Env): Promise<Response> {
         "cache-control": "no-store",
       },
     });
+  }
+
+  // COND-15: where Stripe Checkout and the portal send the buyer back.
+  if (parts[0] === "checkout" && parts.length === 2 && m === "GET" && ["done", "cancel", "return"].includes(parts[1])) {
+    const sv = /^sv\b/i.test(req.headers.get("accept-language") ?? "");
+    return new Response(checkoutPage(parts[1] as "done" | "cancel" | "return", sv ? "sv" : "en"), { headers: htmlHeaders });
   }
 
   if (parts[0] !== "v1") fail(404, "not_found", "No such route.");
@@ -356,13 +420,20 @@ async function route(req: Request, env: Env): Promise<Response> {
   if (r.length === 1 && r[0] === "plan" && m === "GET") {
     const c = await conductorOnly(req, env);
     const e = await env.DB.prepare(
-      "SELECT email, plan, source, expires, period, ls_status AS status, portal_url FROM entitlements WHERE conductor_id = ?",
+      `SELECT email, plan, source, expires, period, COALESCE(stripe_status, ls_status) AS status,
+         cancel_at_period_end, stripe_customer IS NOT NULL AS manage FROM entitlements WHERE conductor_id = ?`,
     )
       .bind(c.id)
       .first<{ email: string; plan: string; source: string; expires: number | null }>();
     // COND-14: the app shows the test purchase only when it would work.
     const simulation = (who: string | null) => !!who && simulatedFor(env, who);
-    if (e) return json({ ...e, simulation: simulation(e.email) });
+    if (e)
+      return json({
+        ...e,
+        cancel_at_period_end: !!(e as Record<string, unknown>).cancel_at_period_end,
+        manage: !!(e as Record<string, unknown>).manage,
+        simulation: simulation(e.email),
+      });
     const me = await env.DB.prepare("SELECT email FROM conductors WHERE id = ?").bind(c.id).first<{ email: string }>();
     return json({
       email: me?.email ?? null,
@@ -371,39 +442,88 @@ async function route(req: Request, env: Env): Promise<Response> {
       expires: null,
       period: null,
       status: null,
-      portal_url: null,
+      cancel_at_period_end: false,
+      manage: false,
       simulation: simulation(me?.email ?? null),
     });
   }
 
-  // COND-14: GET /v1/checkout?plan=monthly|yearly&email= -> a Lemon Squeezy
-  // hosted checkout URL with the email prefilled and in custom data.
-  if (r.length === 1 && r[0] === "checkout" && m === "GET") {
-    const period = url.searchParams.get("plan");
+  // COND-15: POST /v1/checkout {plan: monthly|yearly, email} -> the URL of a
+  // fresh Stripe Checkout Session (Managed Payments). Short lived: made on
+  // every call, never cached. With a conductor key the session refers to the
+  // conductor; without one, to the email.
+  if (r.length === 1 && r[0] === "checkout" && m === "POST") {
+    const body = await readJson(req);
+    const period = body.plan;
     if (period !== "monthly" && period !== "yearly") fail(400, "bad_field", "plan must be monthly or yearly.");
-    const email = (url.searchParams.get("email") ?? "").trim().toLowerCase();
+    let email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
+    let reference = "";
+    if (req.headers.get("authorization")) {
+      const c = await conductorOnly(req, env);
+      reference = c.id;
+      if (!email)
+        email =
+          (await env.DB.prepare("SELECT email FROM conductors WHERE id = ?").bind(c.id).first<{ email: string }>())?.email?.toLowerCase() ?? "";
+    }
     if (!/^[^\s@]+@[^\s@]+$/.test(email) || email.length > 254) fail(400, "bad_field", "Invalid email.");
-    const link = checkoutUrl(env, period as "monthly" | "yearly", email);
-    if (!link) fail(503, "not_configured", "Subscriptions are not set up on this server yet.");
-    return json({ url: link });
+    if (!configured(env)) fail(503, "not_configured", "Subscriptions are not set up on this server yet.");
+    const known = await env.DB.prepare("SELECT stripe_customer FROM entitlements WHERE email = ?")
+      .bind(email)
+      .first<{ stripe_customer: string | null }>();
+    const form = checkoutForm(env, {
+      period: period as "monthly" | "yearly",
+      email,
+      reference: reference || email,
+      customer: known?.stripe_customer ?? null,
+      publicUrl: env.PUBLIC_URL || url.origin,
+    })!;
+    const s = await stripePost(env, "/v1/checkout/sessions", form).catch(stripeFail);
+    if (typeof s?.url !== "string" || !s.url.startsWith("https://")) fail(502, "payment_provider", "No checkout address.");
+    return new Response(JSON.stringify({ url: s.url }), {
+      headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
+    });
   }
 
-  // COND-14: POST /v1/lemonsqueezy/webhook, signed with X-Signature.
-  if (r.length === 2 && r[0] === "lemonsqueezy" && r[1] === "webhook" && m === "POST") {
+  // COND-15: POST /v1/billing-portal -> a Stripe customer portal session for
+  // the calling conductor's subscription (cancel, change plan, card).
+  if (r.length === 1 && r[0] === "billing-portal" && m === "POST") {
+    const c = await conductorOnly(req, env);
+    if (!(env.STRIPE_SECRET_KEY ?? "").trim()) fail(503, "not_configured", "Subscriptions are not set up on this server yet.");
+    const e = await env.DB.prepare("SELECT stripe_customer FROM entitlements WHERE conductor_id = ?")
+      .bind(c.id)
+      .first<{ stripe_customer: string | null }>();
+    if (!e?.stripe_customer) fail(404, "no_subscription", "There is no subscription to manage.");
+    const form = new URLSearchParams();
+    form.set("customer", e!.stripe_customer!);
+    form.set("return_url", `${(env.PUBLIC_URL || url.origin).replace(/\/+$/, "")}/checkout/return`);
+    const s = await stripePost(env, "/v1/billing_portal/sessions", form).catch(stripeFail);
+    if (typeof s?.url !== "string" || !s.url.startsWith("https://")) fail(502, "payment_provider", "No portal address.");
+    return new Response(JSON.stringify({ url: s.url }), {
+      headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
+    });
+  }
+
+  // COND-15: POST /v1/stripe/webhook, signed with Stripe-Signature.
+  if (r.length === 2 && r[0] === "stripe" && r[1] === "webhook" && m === "POST") {
     const raw = new Uint8Array(await req.arrayBuffer());
     if (raw.byteLength > 256 * 1024) fail(413, "too_large", "Body too large.");
-    if (!(await signatureOk(env.LEMONSQUEEZY_WEBHOOK_SECRET, raw, req.headers.get("x-signature"))))
-      fail(401, "bad_signature", "Bad signature.");
-    let payload: any;
+    if (!(await signatureOk(env.STRIPE_WEBHOOK_SECRET, raw, req.headers.get("stripe-signature"), now())))
+      fail(400, "bad_signature", "Bad signature.");
+    let event: any;
     try {
-      payload = JSON.parse(new TextDecoder().decode(raw));
+      event = JSON.parse(new TextDecoder().decode(raw));
     } catch {
       return fail(400, "bad_json", "Body is not JSON.");
     }
-    const event = String(payload?.meta?.event_name ?? req.headers.get("x-event-name") ?? "");
-    const ch = planChange(env, event, payload, now());
-    if (!ch) return json({ ok: true, ignored: event || "unknown" });
-    return json(await applyPlanChange(env, ch));
+    const id = typeof event?.id === "string" && /^evt_[A-Za-z0-9]{1,250}$/.test(event.id) ? event.id : "";
+    if (!id) fail(400, "bad_event", "Event without id.");
+    const type = String(event?.type ?? "unknown").slice(0, 100);
+    const seen = await env.DB.prepare("SELECT id FROM stripe_events WHERE id = ?").bind(id).first();
+    if (seen) return json({ ok: true, duplicate: id });
+    const ch = planChange(env, event, now());
+    const result = ch ? await applyStripe(env, ch) : { ok: true, ignored: type };
+    await env.DB.prepare("INSERT OR IGNORE INTO stripe_events (id, type, received) VALUES (?, ?, ?)").bind(id, type, now()).run();
+    return json(result);
   }
 
   // /v1/choirs

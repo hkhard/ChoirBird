@@ -125,3 +125,41 @@ export function passPage(publicUrl: string): string {
 </html>
 `;
 }
+
+// COND-15: the pages Stripe Checkout and the customer portal return to.
+const CHECKOUT_TEXT = {
+  en: {
+    done: ["Thank you!", "Your ConductorBird plan is paid. Go back to ChoirBird: the plan shows under Settings, Account and plan within a minute."],
+    cancel: ["No payment made", "You left the checkout. Nothing was paid. Go back to ChoirBird to try again."],
+    return: ["All set", "Go back to ChoirBird. Changes to your plan show under Settings, Account and plan within a minute."],
+  },
+  sv: {
+    done: ["Tack!", "Din ConductorBird-plan är betald. Gå tillbaka till ChoirBird: planen syns under Inställningar, Konto och plan inom en minut."],
+    cancel: ["Ingen betalning gjord", "Du lämnade kassan. Inget betalades. Gå tillbaka till ChoirBird för att försöka igen."],
+    return: ["Klart", "Gå tillbaka till ChoirBird. Ändringar i din plan syns under Inställningar, Konto och plan inom en minut."],
+  },
+} as const;
+
+export function checkoutPage(kind: "done" | "cancel" | "return", lang: "sv" | "en"): string {
+  const [title, text] = CHECKOUT_TEXT[lang][kind];
+  return `<!doctype html>
+<html lang="${lang}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>${title} · ChoirBird</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 1rem/1.5 system-ui, sans-serif; max-width: 36rem; margin: 2rem auto; padding: 0 1rem; }
+</style>
+</head>
+<body>
+<main>
+<h1>${title}</h1>
+<p>${text}</p>
+</main>
+</body>
+</html>
+`;
+}

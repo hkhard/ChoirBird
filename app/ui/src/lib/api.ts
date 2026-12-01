@@ -243,7 +243,8 @@ export const api = {
   conductorPurchase: (server: string, email: string) =>
     invoke<{ plan: string; source: string; expires: number | null }>('conductor_purchase', { server, email }),
   /** COND-09: the connected conductor's plan (plan null = connected by code).
-   *  COND-14: source 'trial' | 'lemonsqueezy' | ..., period, Lemon status. */
+   *  COND-14: source 'trial'; COND-15: 'stripe' with period, Stripe status,
+   *  cancel_at_period_end and manage (the billing portal works). */
   conductorPlan: () =>
     invoke<{
       email: string | null
@@ -252,12 +253,15 @@ export const api = {
       expires: number | null
       period?: 'monthly' | 'yearly' | null
       status?: string | null
-      portal_url?: string | null
+      cancel_at_period_end?: boolean
+      manage?: boolean
       simulation?: boolean
     }>('conductor_plan'),
-  /** COND-14: Lemon Squeezy checkout URL for the plan. */
+  /** COND-15: a fresh Stripe Checkout URL (Managed Payments) for the plan. */
   conductorCheckout: (period: 'monthly' | 'yearly', email: string) => invoke<string>('conductor_checkout', { period, email }),
-  /** COND-14: open an https lemonsqueezy.com page in the browser. */
+  /** COND-15: a Stripe customer portal URL for the subscription. */
+  conductorBillingPortal: () => invoke<string>('conductor_billing_portal'),
+  /** COND-15: open an https Stripe / Link page in the browser. */
   openUrl: (url: string) => invoke<void>('open_url', { url }),
   conductorCreateChoir: (name: string) => invoke<ConductorChoir>('conductor_create_choir', { name }),
   conductorSetName: (name: string) => invoke<ConductorInfo>('conductor_set_name', { name }),

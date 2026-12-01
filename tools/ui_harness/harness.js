@@ -1588,7 +1588,7 @@ const H = Number(process.env.H || 1133)
     })
   })
 
-  await step('cond_01 cond_09 cond_10 cond_12 cond_13 cond_14 ConductorBird connects in Settings with a free trial, subscribes through Lemon Squeezy, sets a 3-minute code with QR, writes rehearsal notes, invites a member and publishes the set', async () => {
+  await step('cond_01 cond_09 cond_10 cond_12 cond_13 cond_14 cond_15 ConductorBird connects in Settings with a free trial, subscribes through Stripe, sets a 3-minute code with QR, writes rehearsal notes, invites a member and publishes the set', async () => {
     await setEdition('conductor')
     // COND-12: Settings (Cmd+,) is a sidebar of panes; search filters them.
     // On a Mac the app menu's "Settings…" (Cmd+,) emits open-settings.
@@ -1612,18 +1612,20 @@ const H = Number(process.env.H || 1133)
     await page.click('.settings .actions button:has-text("Connect")')
     await page.waitForSelector('.settings .group >> text=https://ch.example')
     await page.waitForSelector('.settings .plan >> text=/Free trial: (89|90) days left/')
-    // COND-14: subscribe buttons with euro prices open the checkout in the browser.
+    // COND-15: subscribe buttons with euro prices open a fresh Stripe Checkout in the browser.
     await page.click('.settings .plan button:has-text("Subscribe monthly €9.95")')
     await page.waitForSelector('.settings [role=status] >> text=The checkout opened in your browser')
     const opened = await page.evaluate(() => window.__store.openedUrl)
-    if (!opened.startsWith('https://choirbird.lemonsqueezy.com/checkout/buy/111?') || !opened.includes('hans%40example.org')) throw new Error('checkout url ' + opened)
-    await page.evaluate(() => (window.__store.lsNotConfigured = true))
+    if (!opened.startsWith('https://checkout.stripe.com/c/pay/cs_test_monthly')) throw new Error('checkout url ' + opened)
+    const asked = await page.evaluate(() => window.__store.checkouts[0])
+    if (asked.period !== 'monthly' || asked.email !== 'hans@example.org') throw new Error('checkout asked ' + JSON.stringify(asked))
+    await page.evaluate(() => (window.__store.stripeNotConfigured = true))
     await page.click('.settings .plan button:has-text("Subscribe yearly €95")')
     await page.waitForSelector('.settings [role=status] >> text=Subscriptions are not open yet')
     // The webhook made it a yearly subscription; Refresh shows it.
     await page.evaluate(() => {
       const s = window.__store
-      Object.assign(s, { planSource: 'lemonsqueezy', planPeriod: 'yearly', planStatus: 'active', planPortal: 'https://choirbird.lemonsqueezy.com/billing' })
+      Object.assign(s, { planSource: 'stripe', planPeriod: 'yearly', planStatus: 'active', planManage: true })
       s.planExpires = Math.floor(Date.now() / 1000) + 365 * 86400
     })
     await page.click('.settings .plan button:has-text("Refresh")')
@@ -1631,10 +1633,18 @@ const H = Number(process.env.H || 1133)
     await page.waitForSelector('.settings .plan >> text=Renews')
     if (await page.locator('.settings .plan button:has-text("Subscribe")').count()) throw new Error('subscribe shown while subscribed')
     await page.click('.settings .plan button:has-text("Manage subscription")')
-    await page.waitForFunction(() => window.__store.openedUrl === 'https://choirbird.lemonsqueezy.com/billing')
+    await page.waitForFunction(() => window.__store.openedUrl === 'https://billing.stripe.com/p/session/test_1')
+    await page.waitForSelector('.settings [role=status] >> text=Your subscription opened in your browser')
     await shot('87-settings-account')
+    // COND-15: cancelled at period end shows the end date; past due warns.
+    await page.evaluate(() => Object.assign(window.__store, { planCancelAtEnd: true }))
+    await page.click('.settings .plan button:has-text("Refresh")')
+    await page.waitForSelector('.settings .plan >> text=Cancelled. Runs until')
+    await page.evaluate(() => Object.assign(window.__store, { planCancelAtEnd: false, planStatus: 'past_due' }))
+    await page.click('.settings .plan button:has-text("Refresh")')
+    await page.waitForSelector('.settings .plan [role=alert] >> text=The payment did not go through')
     // COND-09: the test renewal shows only when the server allows simulation.
-    await page.evaluate(() => Object.assign(window.__store, { planSource: 'simulated', planPeriod: null, planStatus: null, planPortal: null }))
+    await page.evaluate(() => Object.assign(window.__store, { planSource: 'simulated', planPeriod: null, planStatus: null, planManage: false }))
     await page.click('.settings .plan button:has-text("Refresh")')
     await page.waitForSelector('.settings .plan >> text=Your conductor plan runs until')
     await page.click('.settings .plan button:has-text("Renew for a year")')

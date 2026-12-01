@@ -86,7 +86,7 @@
       plan = await api.conductorPlan()
       msg = plan.expires === null ? t('cond.planForever2') : t('cond.planRenewed', { date: planDate(plan.expires) })
     })
-  // COND-14: Lemon Squeezy subscriptions, bought in the browser.
+  // COND-15: Stripe Managed Payments subscriptions, bought in the browser.
   const PRICES = { monthly: 9.95, yearly: 95 } as const
   const price = (p: 'monthly' | 'yearly') =>
     new Intl.NumberFormat(i18n.lang, {
@@ -95,7 +95,7 @@
       minimumFractionDigits: Number.isInteger(PRICES[p]) ? 0 : 2,
     }).format(PRICES[p])
   const subscribed = $derived(
-    plan?.source === 'lemonsqueezy' && ['active', 'on_trial', 'past_due', 'paused'].includes(plan.status ?? ''),
+    plan?.source === 'stripe' && ['active', 'trialing', 'past_due'].includes(plan.status ?? ''),
   )
   const subscribe = (p: 'monthly' | 'yearly') =>
     run(async () => {
@@ -109,7 +109,12 @@
     })
   const manage = () =>
     run(async () => {
-      if (plan?.portal_url) await api.openUrl(plan.portal_url)
+      try {
+        await api.openUrl(await api.conductorBillingPortal())
+        msg = t('cond.subPortalOpened')
+      } catch (e) {
+        msg = String(e).includes('(404)') ? t('cond.subNoPortal') : t('choir.failed', { e: String(e) })
+      }
     })
   const refresh = () =>
     run(async () => {
@@ -237,10 +242,11 @@
               <span role={planDays !== null && planDays <= 14 ? 'alert' : undefined}
                 >{t('cond.trialLeft', { days: String(planDays), date: planDate(plan.expires) })}</span
               >
-            {:else if plan.source === 'lemonsqueezy'}
-              <span
+            {:else if plan.source === 'stripe'}
+              <span role={plan.status === 'past_due' ? 'alert' : undefined}
                 >{plan.period === 'yearly' ? t('cond.subYearly') : plan.period === 'monthly' ? t('cond.subMonthly') : t('cond.planTitle')}.
-                {t(plan.status === 'cancelled' ? 'cond.subEnds' : 'cond.subRenews', { date: planDate(plan.expires) })}</span
+                {t(plan.cancel_at_period_end || plan.status === 'canceled' ? 'cond.subEnds' : 'cond.subRenews', { date: planDate(plan.expires) })}
+                {#if plan.status === 'past_due'}{t('cond.subPastDue')}{/if}</span
               >
             {:else}
               <span role={planDays !== null && planDays <= 30 ? 'alert' : undefined}
@@ -257,7 +263,7 @@
               </span>
             </div>
           {/if}
-          {#if subscribed && plan?.portal_url}
+          {#if plan?.manage}
             <div class="item"><span></span><button disabled={busy} onclick={manage}>{t('cond.subManage')}</button></div>
           {/if}
           {#if plan?.simulation && plan.plan !== null && plan.expires !== null}

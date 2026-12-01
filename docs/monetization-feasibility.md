@@ -163,7 +163,13 @@ Lemon Squeezy (merchant of record: it handles VAT and receipts), 3 months
 free, then €9.95 a month or €95 a year. ConductorBird is distributed
 outside the Mac App Store, so a purchase outside the store is allowed. If a
 ConductorBird build ever goes into an Apple store, the rules above apply to
-it again. Setup: `docs/lemonsqueezy.md`.
+it again.
+
+**Decision 2026-12-01 (COND-15):** Lemon Squeezy shuts down on 2027-03-31
+(Stripe bought it). Plans are now sold through **Stripe Managed Payments**:
+Stripe (through Link) is merchant of record and handles VAT, receipts,
+fraud and disputes. Same trial and prices; the trial stays on our server.
+Setup: `docs/stripe.md`.
 
 ## 4. Engineering feasibility per edition
 

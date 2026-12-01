@@ -1,2 +1,5 @@
 REGISTRATION_CODE="change-me-local-only"
 PUBLIC_URL="http://localhost:8787"
+# COND-15 (docs/stripe.md), test mode only. Never commit real values.
+# STRIPE_SECRET_KEY="sk_test_..."
+# STRIPE_WEBHOOK_SECRET="whsec_... printed by: stripe listen --print-secret"

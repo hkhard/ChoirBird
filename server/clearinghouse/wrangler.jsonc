@@ -10,12 +10,14 @@
   "vars": {
     "PUBLIC_URL": "https://choirbird-clearinghouse.hans-hard.workers.dev",
     "SIMULATED_PURCHASES": "hans.hard@gmail.com",
-    // COND-14 (docs/lemonsqueezy.md): store subdomain and the two variant ids.
-    // Empty = GET /v1/checkout answers 503 not_configured. The webhook secret
-    // is a wrangler secret: npx wrangler secret put LEMONSQUEEZY_WEBHOOK_SECRET
-    "LEMONSQUEEZY_STORE": "",
-    "LEMONSQUEEZY_VARIANT_MONTHLY": "",
-    "LEMONSQUEEZY_VARIANT_YEARLY": ""
+    // COND-15 (docs/stripe.md): Stripe Managed Payments. TEST-MODE price ids
+    // of the sandbox product "ConductorBird plan" (EUR 9.95/month, 95/year).
+    // Swap for the live ids when going live. Secrets (never here):
+    //   npx wrangler secret put STRIPE_SECRET_KEY
+    //   npx wrangler secret put STRIPE_WEBHOOK_SECRET
+    // Without the key POST /v1/checkout answers 503 not_configured.
+    "STRIPE_PRICE_MONTHLY": "price_1Uhs1XKPtdNrwG5CKoP3efaZ",
+    "STRIPE_PRICE_YEARLY": "price_1Uhs1YKPtdNrwG5C3KQFbdN3"
   },
   "d1_databases": [
     {
