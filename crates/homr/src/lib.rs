@@ -18,6 +18,7 @@
 //!
 //! [`recognize_page`] runs them all; [`Models`] holds the ONNX sessions.
 
+pub mod barlines;
 pub mod boxes;
 pub mod hairpins;
 pub mod image_ops;
@@ -141,6 +142,16 @@ pub fn recognize_page(
     png: &[u8],
     progress: Progress,
 ) -> Result<String, Error> {
+    recognize_page_with_layout(models, png, progress).map(|(xml, _)| xml)
+}
+
+/// Like [`recognize_page`], plus where each system and its barlines sit on
+/// the page (LIB-15), in the order the MusicXML lists systems.
+pub fn recognize_page_with_layout(
+    models: &mut Models,
+    png: &[u8],
+    progress: Progress,
+) -> Result<(String, Vec<barlines::SystemLayout>), Error> {
     progress("preprocess", 0.0);
     // Colour: autocrop tells paper from desk by its chromaticity.
     let pre = preprocess::preprocess_png(png)?;
@@ -151,8 +162,36 @@ pub fn recognize_page(
     let systems = staffs::detect(&pred, &pre.image)?;
     progress("symbols", 0.5);
     // Ours, not homr's: wedges otherwise come out as slurs.
-    let mut image = pre.image;
+    let mut image = pre.image.clone();
     hairpins::erase(&mut image, &systems);
+
+    // Systems in the order the MusicXML lists them, each once.
+    let mut order: Vec<usize> = Vec::new();
+    for (s, _) in musicxml::strip_order(&systems) {
+        if !order.contains(&s) {
+            order.push(s);
+        }
+    }
+    let page = Gray::from_png(png)?;
+    let (pw, ph) = (page.width as f64, page.height as f64);
+    let layouts = order
+        .iter()
+        .filter_map(|&s| {
+            let sys = &systems[s];
+            let (left, right, top, bot) = barlines::extent(sys)?;
+            let found = barlines::find(&image, sys);
+            let (x0, y0) = pre.to_page(left, top);
+            let (x1, y1) = pre.to_page(right, bot);
+            Some(barlines::SystemLayout {
+                x0: x0 / pw,
+                x1: x1 / pw,
+                y0: y0 / ph,
+                y1: y1 / ph,
+                barlines: found.iter().map(|&x| pre.to_page(x, top).0 / pw).collect(),
+            })
+        })
+        .collect();
+
     let strips = staff_images::cut(&image, &systems);
     let mut tokens = Vec::with_capacity(strips.len());
     for (i, s) in strips.iter().enumerate() {
@@ -165,5 +204,5 @@ pub fn recognize_page(
     progress("musicxml", 0.95);
     let xml = musicxml::generate(&systems, &tokens);
     progress("done", 1.0);
-    Ok(xml)
+    Ok((xml, layouts))
 }
