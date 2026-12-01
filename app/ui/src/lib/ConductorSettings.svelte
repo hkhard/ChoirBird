@@ -336,6 +336,7 @@
     display: flex;
     gap: 0.5rem;
     align-items: center;
+    justify-content: flex-start;
     text-align: left;
     border: 0;
     background: transparent;
