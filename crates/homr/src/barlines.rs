@@ -35,14 +35,23 @@ fn index(v: f64, max: usize) -> usize {
 
 /// x (preprocessed pixels) of barlines in `sys`, sorted.
 pub fn find(image: &Gray, sys: &System) -> Vec<f64> {
-    let Some((left, right, top, bot)) = extent(sys) else {
+    let Some((left, right, _, _)) = extent(sys) else {
         return vec![];
     };
     if image.width == 0 || image.height == 0 {
         return vec![];
     }
-    let top = index(top.floor(), image.height - 1);
-    let bot = index(bot.ceil(), image.height - 1);
+    // Row span of each staff: the gap between staves may be blank on scans.
+    let spans: Vec<(usize, usize)> = sys
+        .staffs
+        .iter()
+        .map(|st| {
+            (
+                index(st.min_y.floor(), image.height - 1),
+                index(st.max_y.ceil(), image.height - 1),
+            )
+        })
+        .collect();
     let left = index(left.floor(), image.width - 1);
     let right = index(right.ceil(), image.width - 1);
 
@@ -53,13 +62,15 @@ pub fn find(image: &Gray, sys: &System) -> Vec<f64> {
     };
     let u = if u < 1.0 { 10.0 } else { u };
 
-    // Columns where nearly every row is ink: barlines, not stems or notes.
-    let rows = (bot - top + 1) as f64;
+    // Columns where nearly every row of every staff is ink (barlines; stems are
+    // shorter than a staff, and the gap between staves may be blank).
     let mut runs: Vec<(usize, usize)> = Vec::new();
     let mut start: Option<usize> = None;
     for x in left..=right {
-        let dark = (top..=bot).filter(|&y| image.get(x, y) < 128).count();
-        let full = dark as f64 >= 0.9 * rows;
+        let full = spans.iter().all(|&(a, b)| {
+            let dark = (a..=b).filter(|&y| image.get(x, y) < 128).count();
+            dark as f64 >= 0.75 * (b - a + 1) as f64
+        });
         match (full, start) {
             (true, None) => start = Some(x),
             (false, Some(s)) => {
@@ -167,6 +178,51 @@ mod tests {
         let found = find(&g, &sys);
         assert_eq!(found.len(), 3, "found {found:?}");
         for (got, want) in found.iter().zip([120.5, 220.5, 379.5]) {
+            assert!((got - want).abs() <= 1.0, "{got} not near {want}");
+        }
+    }
+
+    #[test]
+    fn lib_15_barlines_of_separate_staves_found() {
+        let mut g = Gray::new(400, 200);
+        g.data.fill(250);
+        let ys_a = [30, 40, 50, 60, 70];
+        let ys_b = [110, 120, 130, 140, 150];
+        for y in ys_a.iter().chain(ys_b.iter()) {
+            vline(&mut g, 20, 380, *y, *y);
+        }
+        vline(&mut g, 150, 151, 30, 70);
+        vline(&mut g, 379, 380, 30, 70);
+        vline(&mut g, 150, 151, 110, 150);
+        vline(&mut g, 379, 380, 110, 150);
+        vline(&mut g, 90, 90, 40, 60); // stem
+        let grid_for = |ys: [f64; 5]| {
+            (20..=380)
+                .step_by(40)
+                .map(|x| StaffPoint {
+                    x: x as f64,
+                    y: ys.to_vec(),
+                    angle: 0.0,
+                })
+                .collect::<Vec<_>>()
+        };
+        let staff = |min_y: f64, max_y: f64, grid| Staff {
+            grandstaff: false,
+            min_x: 20.0,
+            max_x: 380.0,
+            min_y,
+            max_y,
+            grid,
+        };
+        let sys = System {
+            staffs: vec![
+                staff(30.0, 70.0, grid_for([30.0, 40.0, 50.0, 60.0, 70.0])),
+                staff(110.0, 150.0, grid_for([110.0, 120.0, 130.0, 140.0, 150.0])),
+            ],
+        };
+        let found = find(&g, &sys);
+        assert_eq!(found.len(), 2, "found {found:?}");
+        for (got, want) in found.iter().zip([150.5, 379.5]) {
             assert!((got - want).abs() <= 1.0, "{got} not near {want}");
         }
     }
