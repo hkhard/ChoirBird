@@ -67,7 +67,7 @@
 
   // ------------------------------------------------------------- account
   let reg = $state({ server: 'https://', code: '', name: '', email: '' })
-  type MyPlan = { email: string | null; plan: string | null; source: string; expires: number | null }
+  type MyPlan = Awaited<ReturnType<typeof api.conductorPlan>>
   let plan: MyPlan | null = $state(null)
   const planDays = $derived(plan?.expires == null ? null : Math.floor((plan.expires - Date.now() / 1000) / 86400))
   const planDate = (s: number) => new Date(s * 1000).toLocaleDateString(i18n.lang)
@@ -77,21 +77,44 @@
       plan = await api.conductorPlan().catch(() => null)
       msg = t('cond.registered')
     })
-  const purchase = () =>
-    run(async () => {
-      if (!reg.email.trim()) {
-        msg = t('cond.planNeedsEmail')
-        return
-      }
-      const p = await api.conductorPurchase(reg.server.trim(), reg.email.trim())
-      msg = p.expires === null ? t('cond.planForever') : t('cond.planUntil', { date: planDate(p.expires) })
-    })
+  // COND-14: the test purchase before connecting is gone; a new email gets
+  // a 90-day trial instead.
   const renew = () =>
     run(async () => {
       if (!info) return
       await api.conductorPurchase(info.server, plan?.email ?? info.email)
       plan = await api.conductorPlan()
       msg = plan.expires === null ? t('cond.planForever2') : t('cond.planRenewed', { date: planDate(plan.expires) })
+    })
+  // COND-14: Lemon Squeezy subscriptions, bought in the browser.
+  const PRICES = { monthly: 9.95, yearly: 95 } as const
+  const price = (p: 'monthly' | 'yearly') =>
+    new Intl.NumberFormat(i18n.lang, {
+      style: 'currency',
+      currency: 'EUR',
+      minimumFractionDigits: Number.isInteger(PRICES[p]) ? 0 : 2,
+    }).format(PRICES[p])
+  const subscribed = $derived(
+    plan?.source === 'lemonsqueezy' && ['active', 'on_trial', 'past_due', 'paused'].includes(plan.status ?? ''),
+  )
+  const subscribe = (p: 'monthly' | 'yearly') =>
+    run(async () => {
+      if (!info) return
+      try {
+        await api.openUrl(await api.conductorCheckout(p, plan?.email ?? info.email))
+        msg = t('cond.subOpened')
+      } catch (e) {
+        msg = String(e).includes('(503)') ? t('cond.subNotReady') : t('choir.failed', { e: String(e) })
+      }
+    })
+  const manage = () =>
+    run(async () => {
+      if (plan?.portal_url) await api.openUrl(plan.portal_url)
+    })
+  const refresh = () =>
+    run(async () => {
+      plan = await api.conductorPlan()
+      msg = t('cond.planRefreshed')
     })
 
   // -------------------------------------------------------------- choirs
@@ -210,17 +233,39 @@
               <span>{t('cond.planNoEnd')}</span>
             {:else if planDays !== null && planDays < 0}
               <span role="alert">{t('cond.planExpired', { date: planDate(plan.expires) })}</span>
+            {:else if plan.source === 'trial'}
+              <span role={planDays !== null && planDays <= 14 ? 'alert' : undefined}
+                >{t('cond.trialLeft', { days: String(planDays), date: planDate(plan.expires) })}</span
+              >
+            {:else if plan.source === 'lemonsqueezy'}
+              <span
+                >{plan.period === 'yearly' ? t('cond.subYearly') : plan.period === 'monthly' ? t('cond.subMonthly') : t('cond.planTitle')}.
+                {t(plan.status === 'cancelled' ? 'cond.subEnds' : 'cond.subRenews', { date: planDate(plan.expires) })}</span
+              >
             {:else}
               <span role={planDays !== null && planDays <= 30 ? 'alert' : undefined}
                 >{t(planDays !== null && planDays <= 30 ? 'cond.planEndsSoon' : 'cond.planEnds', { date: planDate(plan.expires), days: String(planDays) })}</span
               >
             {/if}
           </div>
-          {#if plan && plan.plan !== null && plan.expires !== null}
+          {#if plan && plan.plan !== null && plan.expires !== null && !subscribed}
+            <div class="item subs">
+              <span>{t('cond.subPick')}</span>
+              <span class="subbtns">
+                <button disabled={busy} onclick={() => subscribe('monthly')}>{t('cond.subMonthlyBtn', { price: price('monthly') })}</button>
+                <button disabled={busy} onclick={() => subscribe('yearly')}>{t('cond.subYearlyBtn', { price: price('yearly') })}</button>
+              </span>
+            </div>
+          {/if}
+          {#if subscribed && plan?.portal_url}
+            <div class="item"><span></span><button disabled={busy} onclick={manage}>{t('cond.subManage')}</button></div>
+          {/if}
+          {#if plan?.simulation && plan.plan !== null && plan.expires !== null}
             <div class="item"><span></span><button disabled={busy} onclick={renew}>{t('cond.planRenew')}</button></div>
           {/if}
+          <div class="item"><span></span><button disabled={busy} onclick={refresh}>{t('cond.planRefresh')}</button></div>
         </div>
-        {#if plan && plan.plan !== null && plan.expires !== null}<p class="foot">{t('cond.planTestNote')}</p>{/if}
+        {#if plan && plan.plan !== null && plan.expires !== null && !subscribed}<p class="foot">{t('cond.subNote')}</p>{/if}
       {:else}
         <p class="foot">{t('cond.registerIntro')}</p>
         <div class="group">
@@ -230,7 +275,6 @@
           <label class="item"><span>{t('cond.email')}</span><input bind:value={reg.email} type="email" autocomplete="email" /></label>
         </div>
         <div class="actions">
-          <button disabled={busy} onclick={purchase}>{t('cond.buy')}</button>
           <button class="primary" disabled={busy} onclick={register}>{t('cond.register')}</button>
         </div>
       {/if}
@@ -428,6 +472,12 @@
   .hint {
     opacity: 0.8;
     font-size: 0.875rem;
+  }
+  .subbtns {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    justify-content: flex-end;
   }
   .actions {
     display: flex;

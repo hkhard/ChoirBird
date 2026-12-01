@@ -123,6 +123,9 @@ with 400, 401 (no or bad key), 403 (key of the wrong role or choir), 404,
 | `GET /v1/choirs/:choir/sets/:set` | C or M of the choir | | the bundle bytes, `ETag: "<version>"` |
 | `DELETE /v1/choirs/:choir/sets/:set` | C | | `{ ok: true }` |
 | `GET /j/:invite` | anyone | | HTML page with the open-in-app link |
+| `GET /v1/plan` | C | | `{ email, plan, source, expires, period, status, portal_url, simulation }` (COND-09/14) |
+| `GET /v1/checkout?plan=monthly\|yearly&email=` | none | | `{ url }` Lemon Squeezy hosted checkout; 503 `not_configured` (COND-14, `docs/lemonsqueezy.md`) |
+| `POST /v1/lemonsqueezy/webhook` | Lemon Squeezy (`X-Signature`) | the event JSON | `{ ok }`; 401 on a bad signature (COND-14) |
 
 Bundles up to 100 MB. Storage: R2 key `choirs/<choir>/sets/<set>.cantorset`
 (latest version only). The worker does not check signatures: members do.

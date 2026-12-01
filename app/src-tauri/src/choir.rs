@@ -694,6 +694,52 @@ pub async fn conductor_plan(app: tauri::AppHandle) -> Result<client::MyPlan, Str
     .await
 }
 
+/// COND-14: the Lemon Squeezy checkout URL for the connected conductor's
+/// email (`period` "monthly" or "yearly").
+#[tauri::command]
+pub async fn conductor_checkout(
+    app: tauri::AppHandle,
+    period: String,
+    email: String,
+) -> Result<String, String> {
+    if period != "monthly" && period != "yearly" {
+        return Err("unknown plan".into());
+    }
+    let url = join_conductor(with_conductor(&app, true, move |_, st| {
+        Client::new(&st.server, &Http)
+            .checkout(&period, email.trim())
+            .map_err(err)
+    }))
+    .await?;
+    if !client::is_checkout_url(&url) {
+        return Err("the server sent an unexpected checkout address".into());
+    }
+    Ok(url)
+}
+
+/// COND-14: open a Lemon Squeezy page (checkout or customer portal) in the
+/// system browser. Only https pages on lemonsqueezy.com.
+#[tauri::command]
+pub fn open_url(url: String) -> Result<(), String> {
+    need_conductor()?;
+    if !client::is_checkout_url(&url) {
+        return Err("not a Lemon Squeezy address".into());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("/usr/bin/open")
+            .arg(&url)
+            .status()
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = url;
+        Err("open the link in a browser".into())
+    }
+}
+
 #[tauri::command]
 pub async fn conductor_register(
     server: String,

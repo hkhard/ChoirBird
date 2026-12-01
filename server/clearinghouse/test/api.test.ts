@@ -4,6 +4,7 @@ import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import { bundleStore, KV_LIMIT } from "../src/store";
 import { b64url, base32Decode, hotp, sha256Hex, totp, verifyTotp } from "../src/crypto";
+import { checkoutUrl, signatureOk } from "../src/lemon";
 
 const BASE = "https://ch.example";
 const PUBKEY = b64url(new Uint8Array(32).fill(7));
@@ -89,8 +90,8 @@ describe("COND-04 conductors and choirs", () => {
   it("cond_04 wrong or missing registration code gets 401", async () => {
     const body = { name: "X", email: "x@example.org", public_key: PUBKEY };
     await expectError(await call("POST", "/v1/conductors", { body: { ...body, registration_code: "nope" } }), 401);
-    // No code and no plan for the email: 402.
-    await expectError(await call("POST", "/v1/conductors", { body }), 402, "no_plan");
+    // No code: a new email gets its trial (COND-14), so a wrong code is the only 401.
+    expect((await call("POST", "/v1/conductors", { body })).status).toBe(201);
   });
 
   it("cond_09 the owner's email connects without a code, once, and its plan never ends", async () => {
@@ -155,7 +156,7 @@ describe("COND-04 conductors and choirs", () => {
     const { key } = (await res.json()) as { key: string };
     const mine = await call("GET", "/v1/plan", { key });
     expect(mine.status).toBe(200);
-    expect(await mine.json()).toEqual({
+    expect(await mine.json()).toMatchObject({
       email: "hans.hard@gmail.com",
       plan: "conductor",
       source: "owner_free",
@@ -670,5 +671,169 @@ describe("COND-13 deleting a choir", () => {
     await expectError(await call("GET", "/v1/me", { key: m.device_key }), 401);
     expect(await (await call("GET", "/v1/choirs", { key: c.key })).json()).toEqual([]);
     await expectError(await call("DELETE", `/v1/choirs/${ch.choir_id}`, { key: c.key }), 404);
+  });
+});
+
+// COND-14: 90-day trial, Lemon Squeezy subscriptions and checkout links.
+async function lsSign(raw: string, secret = "test-ls-secret") {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const mac = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(raw)));
+  return [...mac].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function lsEvent(event: string, email: string, attrs: Json, id = "sub_1", custom = true) {
+  return {
+    meta: { event_name: event, ...(custom ? { custom_data: { email } } : {}) },
+    data: {
+      type: event === "subscription_payment_success" ? "subscription-invoices" : "subscriptions",
+      id,
+      attributes: {
+        user_email: custom ? "billing@other.example" : email,
+        variant_id: 111,
+        variant_name: "Monthly",
+        urls: { customer_portal: "https://choirbird.lemonsqueezy.com/billing?x=1" },
+        ...attrs,
+      },
+    },
+  };
+}
+
+async function hook(body: unknown, sig?: string) {
+  const raw = JSON.stringify(body);
+  return call("POST", "/v1/lemonsqueezy/webhook", {
+    raw,
+    headers: { "content-type": "application/json", "x-signature": sig ?? (await lsSign(raw)) },
+  });
+}
+
+const entRow = (email: string) =>
+  env.DB.prepare("SELECT source, expires, ls_subscription, ls_status, period, portal_url, conductor_id FROM entitlements WHERE email = ?")
+    .bind(email)
+    .first<Json>();
+
+const iso = (s: number) => new Date(s * 1000).toISOString();
+
+describe("COND-14 trial and Lemon Squeezy plans", () => {
+  it("cond_14 a new email gets one 90-day trial, never a second", async () => {
+    const body = { name: "T", email: "Trial@Example.org", public_key: PUBKEY };
+    const res = await call("POST", "/v1/conductors", { body });
+    expect(res.status).toBe(201);
+    const { key } = (await res.json()) as Json;
+    const plan = (await (await call("GET", "/v1/plan", { key })).json()) as Json;
+    expect(plan.source).toBe("trial");
+    const days = (plan.expires - Date.now() / 1000) / 86400;
+    expect(days).toBeGreaterThan(89.9);
+    expect(days).toBeLessThanOrEqual(90);
+    expect(plan.simulation).toBe(false);
+    // Used: no second trial on another install.
+    await expectError(await call("POST", "/v1/conductors", { body }), 409, "plan_used");
+    // Ended and released: still no new trial.
+    await env.DB.prepare("UPDATE entitlements SET expires = 1, conductor_id = NULL WHERE email = 'trial@example.org'").run();
+    await expectError(await call("POST", "/v1/conductors", { body }), 402, "plan_expired");
+    expect((await entRow("trial@example.org"))!.expires).toBe(1);
+  });
+
+  it("cond_14 the owner's free plan gets no trial and no webhook changes it", async () => {
+    await env.DB.prepare("UPDATE entitlements SET conductor_id = NULL WHERE email = 'hans.hard@gmail.com'").run();
+    const res = await call("POST", "/v1/conductors", { body: { name: "H", email: "hans.hard@gmail.com", public_key: PUBKEY } });
+    expect(res.status).toBe(201);
+    const { key } = (await res.json()) as Json;
+    expect(((await (await call("GET", "/v1/plan", { key })).json()) as Json).simulation).toBe(true);
+    for (const ev of ["subscription_created", "subscription_expired"]) {
+      const r = await hook(lsEvent(ev, "hans.hard@gmail.com", { status: ev === "subscription_expired" ? "expired" : "active", renews_at: iso(1) }));
+      expect(r.status).toBe(200);
+    }
+    expect(await entRow("hans.hard@gmail.com")).toMatchObject({ source: "owner_free", expires: null, ls_subscription: null });
+  });
+
+  it("cond_14 the webhook needs a good X-Signature", async () => {
+    const ev = lsEvent("subscription_created", "sig@example.org", { status: "active", renews_at: iso(2_000_000_000) });
+    await expectError(await hook(ev, "00".repeat(32)), 401, "bad_signature");
+    await expectError(await hook(ev, await lsSign(JSON.stringify(ev), "wrong-secret")), 401, "bad_signature");
+    await expectError(await call("POST", "/v1/lemonsqueezy/webhook", { raw: JSON.stringify(ev) }), 401, "bad_signature");
+    expect(await entRow("sig@example.org")).toBeNull();
+    expect((await hook(ev)).status).toBe(200);
+    expect((await entRow("sig@example.org"))!.source).toBe("lemonsqueezy");
+  });
+
+  it("cond_14 created, updated, cancelled and expired set the plan; repeats change nothing", async () => {
+    const email = "sub@example.org";
+    const renew = Math.floor(Date.now() / 1000) + 30 * 86400;
+    const created = lsEvent("subscription_created", email, { status: "active", renews_at: iso(renew) });
+    expect((await hook(created)).status).toBe(200);
+    const a = await entRow(email);
+    expect(a).toMatchObject({ source: "lemonsqueezy", ls_subscription: "sub_1", ls_status: "active", period: "monthly", conductor_id: null });
+    expect(a!.expires).toBe(renew + 2 * 86400);
+    expect(a!.portal_url).toBe("https://choirbird.lemonsqueezy.com/billing?x=1");
+    // Idempotent.
+    expect((await hook(created)).status).toBe(200);
+    expect(await entRow(email)).toEqual(a);
+    // The plan connects without a code.
+    const res = await call("POST", "/v1/conductors", { body: { name: "S", email, public_key: PUBKEY } });
+    expect(res.status).toBe(201);
+    const { key } = (await res.json()) as Json;
+    // Updated to yearly.
+    const year = renew + 365 * 86400;
+    await hook(lsEvent("subscription_updated", email, { status: "active", renews_at: iso(year), variant_id: 222, variant_name: "Yearly" }));
+    expect(await entRow(email)).toMatchObject({ period: "yearly", expires: year + 2 * 86400 });
+    const mine = (await (await call("GET", "/v1/plan", { key })).json()) as Json;
+    expect(mine).toMatchObject({ source: "lemonsqueezy", period: "yearly", status: "active" });
+    // Cancelled: runs to ends_at.
+    const ends = renew + 10 * 86400;
+    await hook(lsEvent("subscription_cancelled", email, { status: "cancelled", renews_at: iso(year), ends_at: iso(ends) }));
+    expect(await entRow(email)).toMatchObject({ ls_status: "cancelled", expires: ends });
+    // Resumed.
+    await hook(lsEvent("subscription_resumed", email, { status: "active", renews_at: iso(year), ends_at: null }));
+    expect((await entRow(email))!.expires).toBe(year + 2 * 86400);
+    // A late "expired" of an older subscription does not end this one.
+    await hook(lsEvent("subscription_expired", email, { status: "expired", ends_at: iso(1) }, "sub_old"));
+    expect(await entRow(email)).toMatchObject({ ls_subscription: "sub_1", ls_status: "active" });
+    // Expired: now.
+    const before = Math.floor(Date.now() / 1000);
+    await hook(lsEvent("subscription_expired", email, { status: "expired", ends_at: iso(ends) }));
+    const e = await entRow(email);
+    expect(e!.ls_status).toBe("expired");
+    expect(e!.expires).toBeGreaterThanOrEqual(before);
+    expect(e!.expires).toBeLessThanOrEqual(before + 5);
+  });
+
+  it("cond_14 a trial becomes a subscription; payment success keeps it running; the customer email is used without custom data", async () => {
+    const email = "trial2@example.org";
+    const res = await call("POST", "/v1/conductors", { body: { name: "T2", email, public_key: PUBKEY } });
+    const { conductor_id } = (await res.json()) as Json;
+    const renew = Math.floor(Date.now() / 1000) + 31 * 86400;
+    await hook(lsEvent("subscription_created", email, { status: "active", renews_at: iso(renew) }, "sub_9", false));
+    expect(await entRow(email)).toMatchObject({ source: "lemonsqueezy", conductor_id, ls_subscription: "sub_9" });
+    await env.DB.prepare("UPDATE entitlements SET expires = 5 WHERE email = ?").bind(email).run();
+    const paid = lsEvent("subscription_payment_success", email, { subscription_id: 9, status: "paid" }, "inv_1");
+    expect((await hook(paid)).status).toBe(200);
+    expect((await entRow(email))!.expires).toBeGreaterThan(Date.now() / 1000 + 30 * 86400);
+  });
+
+  it("cond_14 unknown events are acknowledged and ignored", async () => {
+    const r = await hook(lsEvent("license_key_created", "x14@example.org", {}));
+    expect(r.status).toBe(200);
+    expect(((await r.json()) as Json).ignored).toBe("license_key_created");
+    expect(await entRow("x14@example.org")).toBeNull();
+  });
+
+  it("cond_14 checkout returns the hosted Lemon Squeezy URL with the email", async () => {
+    const r = await call("GET", "/v1/checkout?plan=yearly&email=Anna%2Bkor%40Example.org");
+    expect(r.status).toBe(200);
+    const u = new URL(((await r.json()) as Json).url);
+    expect(u.origin + u.pathname).toBe("https://choirbird.lemonsqueezy.com/checkout/buy/222");
+    expect(u.searchParams.get("checkout[email]")).toBe("anna+kor@example.org");
+    expect(u.searchParams.get("checkout[custom][email]")).toBe("anna+kor@example.org");
+    const m = (await (await call("GET", "/v1/checkout?plan=monthly&email=a%40b.se")).json()) as Json;
+    expect(m.url).toContain("/checkout/buy/111?");
+    await expectError(await call("GET", "/v1/checkout?plan=weekly&email=a%40b.se"), 400);
+    await expectError(await call("GET", "/v1/checkout?plan=monthly&email=nope"), 400);
+  });
+
+  it("cond_14 checkout is not_configured without the store and variant vars", async () => {
+    expect(checkoutUrl({}, "monthly", "a@b.se")).toBeNull();
+    expect(checkoutUrl({ LEMONSQUEEZY_STORE: "choirbird", LEMONSQUEEZY_VARIANT_MONTHLY: "1" }, "yearly", "a@b.se")).toBeNull();
+    expect(checkoutUrl({ LEMONSQUEEZY_STORE: "evil.com/x", LEMONSQUEEZY_VARIANT_MONTHLY: "1" }, "monthly", "a@b.se")).toBeNull();
+    expect(await signatureOk(undefined, new Uint8Array([1]), "ab")).toBe(false);
   });
 });

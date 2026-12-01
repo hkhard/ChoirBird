@@ -3599,6 +3599,8 @@ mod lib_13_app {
     /// `CHOIRBIRD_EP69=<homr musicxml> cargo test --lib lib_13_real -- --ignored`
     #[test]
     #[ignore]
+            choir::conductor_checkout,
+            choir::open_url,
     fn lib_13_real_ep69_song_and_guitar() {
         let src = std::env::var("CHOIRBIRD_EP69").unwrap();
         let d = std::env::temp_dir().join(format!("cantor-l13r-{}", std::process::id()));

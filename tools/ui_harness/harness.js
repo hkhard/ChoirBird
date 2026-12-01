@@ -1588,7 +1588,7 @@ const H = Number(process.env.H || 1133)
     })
   })
 
-  await step('cond_01 cond_09 cond_10 cond_12 cond_13 ConductorBird connects in Settings with a bought plan, sets a 3-minute code with QR, writes rehearsal notes, invites a member and publishes the set', async () => {
+  await step('cond_01 cond_09 cond_10 cond_12 cond_13 cond_14 ConductorBird connects in Settings with a free trial, subscribes through Lemon Squeezy, sets a 3-minute code with QR, writes rehearsal notes, invites a member and publishes the set', async () => {
     await setEdition('conductor')
     // COND-12: Settings (Cmd+,) is a sidebar of panes; search filters them.
     // On a Mac the app menu's "Settings…" (Cmd+,) emits open-settings.
@@ -1605,19 +1605,44 @@ const H = Number(process.env.H || 1133)
     await page.fill('.settings input[autocomplete="email"]', 'hans@example.org')
     await page.click('.settings .actions button:has-text("Connect")')
     await page.waitForSelector('.settings [role=status] >> text=wrong registration code')
-    // COND-09: no code and no plan, then a (simulated) purchase, then Connect.
+    // COND-14: no code and a new email: a 90-day trial (the test purchase
+    // button before connecting is gone).
+    if (await page.locator('.settings button:has-text("Buy conductor plan")').count()) throw new Error('test purchase still shown')
     await page.fill('.settings input[type=password]', '')
     await page.click('.settings .actions button:has-text("Connect")')
-    await page.waitForSelector('.settings [role=status] >> text=No conductor plan')
-    await page.click('.settings button:has-text("Buy conductor plan")')
-    await page.waitForSelector('.settings [role=status] >> text=Conductor plan until')
-    await page.click('.settings .actions button:has-text("Connect")')
     await page.waitForSelector('.settings .group >> text=https://ch.example')
-    // COND-09: the plan shows the end date and renews a year.
+    await page.waitForSelector('.settings .plan >> text=/Free trial: (89|90) days left/')
+    // COND-14: subscribe buttons with euro prices open the checkout in the browser.
+    await page.click('.settings .plan button:has-text("Subscribe monthly €9.95")')
+    await page.waitForSelector('.settings [role=status] >> text=The checkout opened in your browser')
+    const opened = await page.evaluate(() => window.__store.openedUrl)
+    if (!opened.startsWith('https://choirbird.lemonsqueezy.com/checkout/buy/111?') || !opened.includes('hans%40example.org')) throw new Error('checkout url ' + opened)
+    await page.evaluate(() => (window.__store.lsNotConfigured = true))
+    await page.click('.settings .plan button:has-text("Subscribe yearly €95")')
+    await page.waitForSelector('.settings [role=status] >> text=Subscriptions are not open yet')
+    // The webhook made it a yearly subscription; Refresh shows it.
+    await page.evaluate(() => {
+      const s = window.__store
+      Object.assign(s, { planSource: 'lemonsqueezy', planPeriod: 'yearly', planStatus: 'active', planPortal: 'https://choirbird.lemonsqueezy.com/billing' })
+      s.planExpires = Math.floor(Date.now() / 1000) + 365 * 86400
+    })
+    await page.click('.settings .plan button:has-text("Refresh")')
+    await page.waitForSelector('.settings .plan >> text=Yearly plan')
+    await page.waitForSelector('.settings .plan >> text=Renews')
+    if (await page.locator('.settings .plan button:has-text("Subscribe")').count()) throw new Error('subscribe shown while subscribed')
+    await page.click('.settings .plan button:has-text("Manage subscription")')
+    await page.waitForFunction(() => window.__store.openedUrl === 'https://choirbird.lemonsqueezy.com/billing')
+    await shot('87-settings-account')
+    // COND-09: the test renewal shows only when the server allows simulation.
+    await page.evaluate(() => Object.assign(window.__store, { planSource: 'simulated', planPeriod: null, planStatus: null, planPortal: null }))
+    await page.click('.settings .plan button:has-text("Refresh")')
     await page.waitForSelector('.settings .plan >> text=Your conductor plan runs until')
     await page.click('.settings .plan button:has-text("Renew for a year")')
     await page.waitForSelector('.settings [role=status] >> text=Renewed. The plan runs until')
-    await shot('87-settings-account')
+    await page.evaluate(() => (window.__store.planSimulation = false))
+    await page.click('.settings .plan button:has-text("Refresh")')
+    await page.waitForSelector('.settings [role=status] >> text=The plan is up to date')
+    if (await page.locator('.settings .plan button:has-text("Renew for a year")').count()) throw new Error('test renewal shown without simulation')
     // A server choir, made in Settings > Choirs.
     await page.click('.settings nav button:has-text("Choirs")')
     await page.fill('.settings input[aria-label="New choir"]', 'Kammarkören')

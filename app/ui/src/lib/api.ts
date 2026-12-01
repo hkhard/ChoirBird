@@ -242,9 +242,23 @@ export const api = {
   /** COND-09: a conductor plan for the email (simulated purchase for now). */
   conductorPurchase: (server: string, email: string) =>
     invoke<{ plan: string; source: string; expires: number | null }>('conductor_purchase', { server, email }),
-  /** COND-09: the connected conductor's plan (plan null = connected by code). */
+  /** COND-09: the connected conductor's plan (plan null = connected by code).
+   *  COND-14: source 'trial' | 'lemonsqueezy' | ..., period, Lemon status. */
   conductorPlan: () =>
-    invoke<{ email: string | null; plan: string | null; source: string; expires: number | null }>('conductor_plan'),
+    invoke<{
+      email: string | null
+      plan: string | null
+      source: string
+      expires: number | null
+      period?: 'monthly' | 'yearly' | null
+      status?: string | null
+      portal_url?: string | null
+      simulation?: boolean
+    }>('conductor_plan'),
+  /** COND-14: Lemon Squeezy checkout URL for the plan. */
+  conductorCheckout: (period: 'monthly' | 'yearly', email: string) => invoke<string>('conductor_checkout', { period, email }),
+  /** COND-14: open an https lemonsqueezy.com page in the browser. */
+  openUrl: (url: string) => invoke<void>('open_url', { url }),
   conductorCreateChoir: (name: string) => invoke<ConductorChoir>('conductor_create_choir', { name }),
   conductorSetName: (name: string) => invoke<ConductorInfo>('conductor_set_name', { name }),
   conductorCreateLocalChoir: (name: string, folder: string) =>

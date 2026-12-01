@@ -7,7 +7,16 @@
   "main": "src/index.ts",
   "compatibility_date": "2025-09-01",
   "workers_dev": true,
-  "vars": { "PUBLIC_URL": "https://choirbird-clearinghouse.hans-hard.workers.dev", "SIMULATED_PURCHASES": "hans.hard@gmail.com" },
+  "vars": {
+    "PUBLIC_URL": "https://choirbird-clearinghouse.hans-hard.workers.dev",
+    "SIMULATED_PURCHASES": "hans.hard@gmail.com",
+    // COND-14 (docs/lemonsqueezy.md): store subdomain and the two variant ids.
+    // Empty = GET /v1/checkout answers 503 not_configured. The webhook secret
+    // is a wrangler secret: npx wrangler secret put LEMONSQUEEZY_WEBHOOK_SECRET
+    "LEMONSQUEEZY_STORE": "",
+    "LEMONSQUEEZY_VARIANT_MONTHLY": "",
+    "LEMONSQUEEZY_VARIANT_YEARLY": ""
+  },
   "d1_databases": [
     {
       "binding": "DB",

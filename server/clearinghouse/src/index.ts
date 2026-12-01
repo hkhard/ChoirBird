@@ -14,11 +14,14 @@ import {
   verifyEd25519,
   verifyTotp,
 } from "./crypto";
+import { checkoutUrl, planChange, signatureOk, type LemonVars } from "./lemon";
 import { joinPage, passPage } from "./page";
 import { bundleStore, type BundleStore } from "./store";
 
-export interface Env {
+export interface Env extends LemonVars {
   DB: D1Database;
+  /** COND-14: Lemon Squeezy webhook signing secret (wrangler secret). */
+  LEMONSQUEEZY_WEBHOOK_SECRET?: string;
   /** Bundles in R2 if the account has it, else in KV (src/store.ts). */
   BUNDLES?: R2Bucket;
   BUNDLES_KV?: KVNamespace;
@@ -36,6 +39,8 @@ export interface Env {
 const INVITE_DAYS = 14;
 const MAX_FAILURES = 5;
 const MAX_BUNDLE_BYTES = 100 * 1024 * 1024;
+/** COND-14: free trial for a new email, once. */
+const TRIAL_DAYS = 90;
 
 const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 
@@ -153,6 +158,55 @@ async function choirReader(req: Request, env: Env, choirId: string): Promise<Cal
   return c;
 }
 
+function simulatedFor(env: Env, email: string): boolean {
+  return (env.SIMULATED_PURCHASES ?? "")
+    .split(",")
+    .map((x) => x.trim().toLowerCase())
+    .filter(Boolean)
+    .includes(email.toLowerCase());
+}
+
+/** COND-14: store what a Lemon Squeezy event says. Same event twice: same
+ *  row. The operator's free plan is never touched. A late "ended" event of an
+ *  older subscription does not end a newer running one. */
+async function applyPlanChange(env: Env, ch: import("./lemon").PlanChange) {
+  const cur = await env.DB.prepare("SELECT source, expires, ls_subscription, period FROM entitlements WHERE email = ?")
+    .bind(ch.email)
+    .first<{ source: string; expires: number | null; ls_subscription: string | null; period: string | null }>();
+  if (cur?.source === "owner_free") return { ok: true, unchanged: "owner_free" };
+  let expires = ch.expires;
+  if (expires === -1) {
+    // Payment without dates: at least one billing period from now.
+    const per = (cur?.period ?? ch.period) === "yearly" ? 366 : 32;
+    expires = Math.max(cur?.expires ?? 0, now() + per * 86400);
+  }
+  const ending = ch.status === "expired" || ch.status === "cancelled";
+  if (
+    cur?.ls_subscription &&
+    ch.subscription &&
+    cur.ls_subscription !== ch.subscription &&
+    ending &&
+    (cur.expires ?? 0) > expires
+  )
+    return { ok: true, unchanged: "other_subscription" };
+  if (!cur) {
+    await env.DB.prepare(
+      `INSERT INTO entitlements (email, plan, source, expires, conductor_id, created, ls_subscription, ls_status, period, portal_url)
+       VALUES (?, 'conductor', 'lemonsqueezy', ?, NULL, ?, ?, ?, ?, ?)`,
+    )
+      .bind(ch.email, expires, now(), ch.subscription || null, ch.status, ch.period, ch.portal)
+      .run();
+  } else {
+    await env.DB.prepare(
+      `UPDATE entitlements SET source = 'lemonsqueezy', expires = ?, ls_subscription = COALESCE(?, ls_subscription),
+         ls_status = ?, period = COALESCE(?, period), portal_url = COALESCE(?, portal_url) WHERE email = ?`,
+    )
+      .bind(expires, ch.subscription || null, ch.status, ch.period, ch.portal, ch.email)
+      .run();
+  }
+  return { ok: true, email: ch.email, status: ch.status, expires };
+}
+
 const r2Key = (choir: string, set: string) => `choirs/${choir}/sets/${set}.cantorset`;
 
 async function route(req: Request, env: Env): Promise<Response> {
@@ -219,6 +273,15 @@ async function route(req: Request, env: Env): Promise<Response> {
       )
         .bind(id, email.toLowerCase(), now())
         .run();
+      // COND-14: an email never seen before gets one free 90-day trial.
+      if (!taken.meta.changes) {
+        const trial = await env.DB.prepare(
+          "INSERT OR IGNORE INTO entitlements (email, plan, source, expires, conductor_id, created, trial_used) VALUES (?, 'conductor', 'trial', ?, ?, ?, 1)",
+        )
+          .bind(email.toLowerCase(), now() + TRIAL_DAYS * 86400, id, now())
+          .run();
+        if (trial.meta.changes) taken.meta.changes = 1;
+      }
       if (!taken.meta.changes) {
         const e = await env.DB.prepare("SELECT conductor_id, expires FROM entitlements WHERE email = ?")
           .bind(email.toLowerCase())
@@ -255,11 +318,7 @@ async function route(req: Request, env: Env): Promise<Response> {
     const product = str(body, "product", 64);
     if (product !== "conductor_year") fail(400, "bad_field", "Unknown product.");
     const receipt = str(body, "receipt", 20000);
-    const allowed = (env.SIMULATED_PURCHASES ?? "")
-      .split(",")
-      .map((x) => x.trim().toLowerCase())
-      .filter(Boolean);
-    if (receipt !== "simulated" || !allowed.includes(email))
+    if (receipt !== "simulated" || !simulatedFor(env, email))
       fail(402, "purchase_unverified", "This purchase could not be verified.");
     const year = now() + 365 * 86400;
     const cur = await env.DB.prepare("SELECT source, expires FROM entitlements WHERE email = ?")
@@ -285,12 +344,55 @@ async function route(req: Request, env: Env): Promise<Response> {
   // GET /v1/plan: the calling conductor's plan. Connected by code: no plan.
   if (r.length === 1 && r[0] === "plan" && m === "GET") {
     const c = await conductorOnly(req, env);
-    const e = await env.DB.prepare("SELECT email, plan, source, expires FROM entitlements WHERE conductor_id = ?")
+    const e = await env.DB.prepare(
+      "SELECT email, plan, source, expires, period, ls_status AS status, portal_url FROM entitlements WHERE conductor_id = ?",
+    )
       .bind(c.id)
       .first<{ email: string; plan: string; source: string; expires: number | null }>();
-    if (e) return json(e);
+    // COND-14: the app shows the test purchase only when it would work.
+    const simulation = (who: string | null) => !!who && simulatedFor(env, who);
+    if (e) return json({ ...e, simulation: simulation(e.email) });
     const me = await env.DB.prepare("SELECT email FROM conductors WHERE id = ?").bind(c.id).first<{ email: string }>();
-    return json({ email: me?.email ?? null, plan: null, source: "code", expires: null });
+    return json({
+      email: me?.email ?? null,
+      plan: null,
+      source: "code",
+      expires: null,
+      period: null,
+      status: null,
+      portal_url: null,
+      simulation: simulation(me?.email ?? null),
+    });
+  }
+
+  // COND-14: GET /v1/checkout?plan=monthly|yearly&email= -> a Lemon Squeezy
+  // hosted checkout URL with the email prefilled and in custom data.
+  if (r.length === 1 && r[0] === "checkout" && m === "GET") {
+    const period = url.searchParams.get("plan");
+    if (period !== "monthly" && period !== "yearly") fail(400, "bad_field", "plan must be monthly or yearly.");
+    const email = (url.searchParams.get("email") ?? "").trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+$/.test(email) || email.length > 254) fail(400, "bad_field", "Invalid email.");
+    const link = checkoutUrl(env, period as "monthly" | "yearly", email);
+    if (!link) fail(503, "not_configured", "Subscriptions are not set up on this server yet.");
+    return json({ url: link });
+  }
+
+  // COND-14: POST /v1/lemonsqueezy/webhook, signed with X-Signature.
+  if (r.length === 2 && r[0] === "lemonsqueezy" && r[1] === "webhook" && m === "POST") {
+    const raw = new Uint8Array(await req.arrayBuffer());
+    if (raw.byteLength > 256 * 1024) fail(413, "too_large", "Body too large.");
+    if (!(await signatureOk(env.LEMONSQUEEZY_WEBHOOK_SECRET, raw, req.headers.get("x-signature"))))
+      fail(401, "bad_signature", "Bad signature.");
+    let payload: any;
+    try {
+      payload = JSON.parse(new TextDecoder().decode(raw));
+    } catch {
+      return fail(400, "bad_json", "Body is not JSON.");
+    }
+    const event = String(payload?.meta?.event_name ?? req.headers.get("x-event-name") ?? "");
+    const ch = planChange(env, event, payload, now());
+    if (!ch) return json({ ok: true, ignored: event || "unknown" });
+    return json(await applyPlanChange(env, ch));
   }
 
   // /v1/choirs

@@ -167,7 +167,11 @@ exports.setup = async function setup(page, dir) {
           if (code) {
             if (code !== 'rc') throw 'wrong registration code (401)'
           } else if (!(store.plans ?? []).includes(email.toLowerCase())) {
-            throw 'No conductor plan for this email. Buy one, or type a registration code. (402)'
+            // COND-14: a new email gets one 90-day trial.
+            if ((store.trialUsed ?? []).includes(email.toLowerCase())) throw 'This email\'s conductor plan has expired. (402)'
+            store.trialUsed = [...(store.trialUsed ?? []), email.toLowerCase()]
+            store.planSource = 'trial'
+            store.planExpires = Math.floor(Date.now() / 1000) + 90 * 86400
           }
           store.conductor = { registered: true, server, name, email, public_key: 'PK', fingerprint: 'K7QM-2XPA', choirs: [] }
           return store.conductor
@@ -178,7 +182,26 @@ exports.setup = async function setup(page, dir) {
           store.planExpires = Math.max(store.planExpires ?? now, now) + 365 * 86400
           return { plan: 'conductor', source: 'simulated', expires: store.planExpires }
         },
-        conductor_plan: () => ({ email: store.conductor?.email ?? null, plan: 'conductor', source: 'simulated', expires: store.planExpires ?? null }),
+        conductor_plan: () => ({
+          email: store.conductor?.email ?? null,
+          plan: 'conductor',
+          source: store.planSource ?? 'simulated',
+          expires: store.planExpires ?? null,
+          period: store.planPeriod ?? null,
+          status: store.planStatus ?? null,
+          portal_url: store.planPortal ?? null,
+          simulation: store.planSimulation ?? true,
+        }),
+        // COND-14: Lemon Squeezy checkout link and the browser opener.
+        conductor_checkout: ({ period, email }) => {
+          if (store.lsNotConfigured) throw 'Subscriptions are not set up on this server yet. (503)'
+          const v = period === 'yearly' ? '222' : '111'
+          return `https://choirbird.lemonsqueezy.com/checkout/buy/${v}?checkout%5Bemail%5D=${encodeURIComponent(email)}`
+        },
+        open_url: ({ url }) => {
+          if (!/^https:\/\/([a-z0-9-]+\.)*lemonsqueezy\.com\//.test(url)) throw 'not a Lemon Squeezy address'
+          store.openedUrl = url
+        },
         conductor_create_choir: ({ name }) => {
           const c = { choir_id: 'ch' + (store.conductor.choirs.length + 1), name, folder: null, local: false }
           store.conductor.choirs.push(c)

@@ -323,6 +323,19 @@ impl<'a, T: Transport> Client<'a, T> {
         self.json("GET", "/v1/plan", Some(key), None)
     }
 
+    /// COND-14: the Lemon Squeezy checkout URL for `period` ("monthly" or
+    /// "yearly") with `email` filled in. 503 `not_configured` until the
+    /// operator has set up the store.
+    pub fn checkout(&self, period: &str, email: &str) -> Result<String, ApiError> {
+        let path = format!(
+            "/v1/checkout?plan={}&email={}",
+            uri_encode(period),
+            uri_encode(email)
+        );
+        let c: Checkout = self.json("GET", &path, None, None)?;
+        Ok(c.url)
+    }
+
     pub fn create_choir(&self, key: &str, name: &str) -> Result<Choir, ApiError> {
         self.json(
             "POST",
@@ -527,12 +540,28 @@ pub struct Plan {
 }
 
 /// COND-09: the plan of a connected conductor.
+/// COND-14: `source` "trial" or "lemonsqueezy"; `period` monthly/yearly,
+/// `status` the Lemon Squeezy status, `simulation` whether the server
+/// accepts the test purchase for this email.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MyPlan {
     pub email: Option<String>,
     pub plan: Option<String>,
     pub source: String,
     pub expires: Option<i64>,
+    #[serde(default)]
+    pub period: Option<String>,
+    #[serde(default)]
+    pub status: Option<String>,
+    #[serde(default)]
+    pub portal_url: Option<String>,
+    #[serde(default)]
+    pub simulation: bool,
+}
+
+#[derive(Deserialize)]
+struct Checkout {
+    url: String,
 }
 
 /// An invite link taken apart: `https://<server>/j/<invite>#<token>` or
@@ -696,6 +725,28 @@ pub fn invite_email(
             ),
         )
     }
+}
+
+/// COND-14: a URL the app may open in the browser for plans: an https page
+/// on lemonsqueezy.com or one of its subdomains, nothing else.
+pub fn is_checkout_url(url: &str) -> bool {
+    let Some(rest) = url.strip_prefix("https://") else {
+        return false;
+    };
+    if url.len() > 4000 || url.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return false;
+    }
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if host.contains('@') || host.contains(':') {
+        return false;
+    }
+    host == "lemonsqueezy.com"
+        || host.strip_suffix(".lemonsqueezy.com").is_some_and(|s| {
+            !s.is_empty()
+                && s.split('.').all(|l| {
+                    !l.is_empty() && l.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                })
+        })
 }
 
 /// `mailto:` URL for the invite email.
@@ -872,6 +923,47 @@ pub(crate) mod tests {
         let sent = f.sent.borrow();
         assert_eq!(sent[0].url, "https://h.example/v1/plan");
         assert_eq!(sent[0].bearer.as_deref(), Some("K"));
+    }
+
+    #[test]
+    fn cond_14_checkout_reads_the_url_and_plan_has_the_subscription() {
+        let f = Fake::new(vec![
+            ok(r#"{"url":"https://choirbird.lemonsqueezy.com/checkout/buy/222?checkout%5Bemail%5D=a%2Bb%40x.se"}"#),
+            Ok(Response {
+                status: 503,
+                body: br#"{"error":"not_configured","message":"Subscriptions are not set up on this server yet."}"#.to_vec(),
+            }),
+            ok(r#"{"email":"a@x","plan":"conductor","source":"lemonsqueezy","expires":1800000000,"period":"yearly","status":"active","portal_url":null,"simulation":false}"#),
+        ]);
+        let c = Client::new("https://h.example", &f);
+        let u = c.checkout("yearly", "a+b@x.se").unwrap();
+        assert!(is_checkout_url(&u));
+        assert_eq!(
+            c.checkout("monthly", "a@x").unwrap_err().code,
+            "not_configured"
+        );
+        let p = c.my_plan("K").unwrap();
+        assert_eq!(
+            (p.period.as_deref(), p.status.as_deref(), p.simulation),
+            (Some("yearly"), Some("active"), false)
+        );
+        let sent = f.sent.borrow();
+        assert_eq!(
+            sent[0].url,
+            "https://h.example/v1/checkout?plan=yearly&email=a%2Bb%40x.se"
+        );
+        assert_eq!(sent[0].bearer, None);
+        // Only https Lemon Squeezy pages may be opened.
+        assert!(is_checkout_url(
+            "https://choirbird.lemonsqueezy.com/billing"
+        ));
+        assert!(!is_checkout_url("http://choirbird.lemonsqueezy.com/x"));
+        assert!(!is_checkout_url("https://lemonsqueezy.com.evil.example/x"));
+        assert!(!is_checkout_url("https://evil.example/?lemonsqueezy.com/"));
+        assert!(!is_checkout_url(
+            "https://a@evil.example/.lemonsqueezy.com/"
+        ));
+        assert!(!is_checkout_url("https://x.lemonsqueezy.com/a b"));
     }
 
     #[test]

@@ -158,6 +158,13 @@ Pricing that works with these rules:
 - **The free client** stays fully useful offline: reading, playback,
   annotations, setlists, folder sync.
 
+**Decision 2026-12-01 (COND-14):** ConductorBird plans are sold through
+Lemon Squeezy (merchant of record: it handles VAT and receipts), 3 months
+free, then €9.95 a month or €95 a year. ConductorBird is distributed
+outside the Mac App Store, so a purchase outside the store is allowed. If a
+ConductorBird build ever goes into an Apple store, the rules above apply to
+it again. Setup: `docs/lemonsqueezy.md`.
+
 ## 4. Engineering feasibility per edition
 
 | Edition | Needs | Exists today | Missing |
