@@ -184,7 +184,33 @@ exports.setup = async function setup(page, dir) {
           store.conductor.choirs.push(c)
           return c
         },
-        conductor_rehearsal_code: () => ({ code: '482913', seconds_left: 17 }),
+        conductor_rehearsal_code: () => {
+          const st = store.conductorSettings ?? { code_step: 30, qr_join: true }
+          const qr = st.qr_join && store.conductor?.registered
+          return {
+            code: '482913',
+            seconds_left: 17,
+            step: st.code_step,
+            pass_url: qr ? 'https://ch.example/p#v1.ch1.1800000000.c2ln' : null,
+            qr_svg: qr ? '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 4"><rect width="4" height="4" fill="#fff"/><rect width="2" height="2" fill="#000"/></svg>' : null,
+          }
+        },
+        conductor_settings: () => store.conductorSettings ?? { code_step: 30, qr_join: true },
+        conductor_save_settings: ({ settings }) => {
+          if (![30, 60, 180].includes(settings.code_step)) throw 'the code interval must be 30 s, 1 min or 3 min'
+          store.conductorSettings = { ...settings }
+          return store.conductorSettings
+        },
+        choir_parse_pass: ({ link }) => {
+          const m = /^choirbird:\/\/pass\?server=([^&]+)&pass=(v1\.[\w-]+\.\d+\.[\w-]+)$/.exec(link.trim())
+          return m ? { server: decodeURIComponent(m[1]), pass: m[2] } : null
+        },
+        choir_pass_join: ({ link, name, part }) => {
+          if (!name.trim()) throw 'type your name'
+          const m = { choir_id: 'qr1', choir_name: 'Rehearsal Choir', conductor_name: 'Hans', name, part, server: 'https://ch.example', folder: null, fingerprint: 'K7QM-2XPA' }
+          store.memberships = [...(store.memberships ?? []), m]
+          return m
+        },
         conductor_roster: () => store.roster ?? { members: [], invites: [] },
         conductor_suggest_password: () => 'viola-lark-motet-42',
         conductor_invite: ({ name, part, email, method }) => {

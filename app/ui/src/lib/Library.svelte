@@ -26,6 +26,7 @@
   import Instructions from './Instructions.svelte'
   import RehearsalNotes from './RehearsalNotes.svelte'
   import Choir from './Choir.svelte'
+  import ConductorSettings from './ConductorSettings.svelte'
   import { isConductor, conductorContentVisible, appName } from './edition.svelte'
 
   interface Props {
@@ -182,6 +183,16 @@
     nudgeBusy = false
   }
   let choirOpen = $state(false)
+  // COND-12: ConductorBird's Settings window (also Cmd/Ctrl + comma).
+  let settingsPane: 'general' | 'account' | 'choirs' | 'code' | null = $state(null)
+  // The choir dialog reloads after Settings closes (a new choir, a connection).
+  let settingsSeen = $state(0)
+  function settingsKey(e: KeyboardEvent) {
+    if (isConductor() && e.key === ',' && (e.metaKey || e.ctrlKey)) {
+      e.preventDefault()
+      settingsPane = settingsPane ?? 'general'
+    }
+  }
   // COND-05: an invite opened from the join page (choirbird://join?…).
   let choirLink = $state('')
   const openChoirLink = (l: string | null | undefined) => {
@@ -583,6 +594,8 @@
       api.choirPendingLink().catch(() => {})
       openChoirLink(ev.payload)
     }).catch(() => undefined)
+    // COND-12: ConductorBird > Settings… (Cmd+,) in the Mac app menu.
+    const unlistenSettings = listen('open-settings', () => (settingsPane = settingsPane ?? 'general')).catch(() => undefined)
     // Files dropped in through the Files app arrive while Cantor is in the
     // background: look again when it comes back.
     // DATA-02: sync with the chosen folder on launch and when coming back.
@@ -601,6 +614,7 @@
     return () => {
       document.removeEventListener('visibilitychange', onVis)
       unlisten.then((f) => f?.())
+      unlistenSettings.then((f) => f?.())
     }
   })
   // Imports (also from the share sheet) can add setlists.
@@ -1266,8 +1280,9 @@
     }}
   />
 {/if}
-{#if choirOpen}<Choir
+{#if choirOpen}{#key settingsSeen}<Choir
     initialLink={choirLink}
+    onsettings={(p) => (settingsPane = p)}
     onclose={() => {
       choirOpen = false
       choirLink = ''
@@ -1280,7 +1295,15 @@
         tab = ids[0]
       }
     }}
+  />{/key}{/if}
+{#if settingsPane}<ConductorSettings
+    pane={settingsPane}
+    onclose={() => {
+      settingsPane = null
+      settingsSeen++
+    }}
   />{/if}
+<svelte:window onkeydown={settingsKey} />
 {#if aboutOpen}<About
     onclose={() => (aboutOpen = false)}
     onstarted={async () => {

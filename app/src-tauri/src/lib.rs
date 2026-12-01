@@ -3185,6 +3185,29 @@ pub fn run() {
                     .on_open_url(move |e| take(e.urls().iter().map(|u| u.to_string()).collect()));
             }
             app.manage(start_converter(app.handle().clone()));
+            // COND-12: on a Mac, ConductorBird's Settings live where every
+            // Mac app has them: the app-name menu, "Settings…" with Cmd+,.
+            #[cfg(all(target_os = "macos", feature = "conductor"))]
+            {
+                use tauri::menu::{Menu, MenuItemBuilder, MenuItemKind, PredefinedMenuItem};
+                use tauri::Emitter;
+                let h = app.handle();
+                let menu = Menu::default(h)?;
+                let settings = MenuItemBuilder::with_id("settings", "Settings…")
+                    .accelerator("CmdOrCtrl+,")
+                    .build(h)?;
+                if let Some(MenuItemKind::Submenu(app_menu)) = menu.items()?.first() {
+                    // After "About ConductorBird" and its separator.
+                    app_menu.insert(&settings, 2)?;
+                    app_menu.insert(&PredefinedMenuItem::separator(h)?, 3)?;
+                }
+                app.set_menu(menu)?;
+                app.on_menu_event(|h, e| {
+                    if e.id() == "settings" {
+                        let _ = h.emit("open-settings", ());
+                    }
+                });
+            }
             // NFR-02 soak on a device: launched with
             // CHOIRBIRD_SOAK_SELFTEST=<score id>[:<minutes>] (default 120),
             // the app opens the score through the real command, plays it
@@ -3409,6 +3432,10 @@ pub fn run() {
             choir::conductor_register,
             choir::conductor_purchase,
             choir::conductor_plan,
+            choir::conductor_settings,
+            choir::conductor_save_settings,
+            choir::choir_parse_pass,
+            choir::choir_pass_join,
             choir::conductor_create_choir,
             choir::conductor_rehearsal_code,
             choir::conductor_roster,

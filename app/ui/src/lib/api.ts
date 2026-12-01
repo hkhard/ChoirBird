@@ -152,6 +152,23 @@ export interface ConductorChoir {
   local: boolean
 }
 
+/** COND-12: ConductorBird's settings. */
+export interface ConductorSettings {
+  /** COND-10: seconds per rehearsal code: 30, 60 or 180. */
+  code_step: number
+  /** COND-11: show the room QR code that lets singers join. */
+  qr_join: boolean
+}
+
+/** COND-05/10/11: what the rehearsal screen shows. */
+export interface RoomCode {
+  code: string
+  seconds_left: number
+  step: number
+  pass_url: string | null
+  qr_svg: string | null
+}
+
 export interface ConductorInfo {
   registered: boolean
   server: string
@@ -164,7 +181,7 @@ export interface ConductorInfo {
 }
 
 export interface Roster {
-  members: { member_id: string; name: string; part: string; device_name: string; joined: string; revoked: boolean }[]
+  members: { member_id: string; name: string; part: string; device_name: string; joined: string; revoked: boolean; via?: string | null }[]
   invites: { invite_id: string; name: string; part: string; email: string; method: string; expires: string; used: boolean; locked: boolean }[]
 }
 
@@ -181,6 +198,8 @@ export interface InstructionsData {
   member: string
   member_part: string | null
   practice: { part: string; url: string }[]
+  /** COND-01: the set's notes for this score and whole-set notes, newest first. */
+  notes?: RehearsalNote[]
 }
 
 export interface Preset {
@@ -198,8 +217,6 @@ export interface ScoreSettings {
   transpose: number
   hidden_parts: number[]
   concert_pitch: boolean
-  /** COND-01: the set's notes for this score and whole-set notes, newest first. */
-  notes?: RehearsalNote[]
   programs?: (number | null)[]
   voice_set?: string | null
 }
@@ -236,7 +253,13 @@ export const api = {
   choirPickFolder: () => invoke<string | null>('choir_pick_folder'),
   choirJoinFolder: (folder: string, name: string, part: string) =>
     invoke<Membership>('choir_join_folder', { folder, name, part }),
-  conductorRehearsalCode: (choir: string) => invoke<{ code: string; seconds_left: number }>('conductor_rehearsal_code', { choir }),
+  conductorRehearsalCode: (choir: string) => invoke<RoomCode>('conductor_rehearsal_code', { choir }),
+  conductorSettings: () => invoke<ConductorSettings>('conductor_settings'),
+  conductorSaveSettings: (settings: ConductorSettings) => invoke<ConductorSettings>('conductor_save_settings', { settings }),
+  /** COND-11: a scanned room QR code (server and pass), or null. */
+  choirParsePass: (link: string) => invoke<{ server: string; pass: string } | null>('choir_parse_pass', { link }),
+  choirPassJoin: (link: string, name: string, part: string, deviceName: string) =>
+    invoke<Membership>('choir_pass_join', { link, name, part, deviceName }),
   conductorRoster: (choir: string) => invoke<Roster>('conductor_roster', { choir }),
   conductorSuggestPassword: () => invoke<string>('conductor_suggest_password'),
   conductorInvite: (choir: string, name: string, part: string, email: string, method: 'password' | 'code', password: string | null, swedish: boolean) =>

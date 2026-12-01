@@ -1,0 +1,499 @@
+<script lang="ts">
+  // COND-12: ConductorBird's Settings window, laid out like the system's own
+  // settings: a searchable sidebar of panes on the left, grouped rows on the
+  // right, and changes take effect at once (no Save button).
+  // Panes: General (name, language, appearance, check code), Account (server
+  // connection and conductor plan, COND-04/09), Choirs (server and folder
+  // choirs, COND-04/07), Rehearsal code (interval and QR join, COND-10/11).
+  import { api, type ConductorInfo, type ConductorSettings } from './api'
+  import Appearance from './Appearance.svelte'
+  import { t, i18n, setLang } from './i18n.svelte'
+
+  export type Pane = 'general' | 'account' | 'choirs' | 'code'
+  let { onclose, pane: start = 'general' }: { onclose: () => void; pane?: Pane } = $props()
+
+  // svelte-ignore state_referenced_locally
+  let pane: Pane = $state(start)
+  let search = $state('')
+  let msg = $state('')
+  let busy = $state(false)
+  let info: ConductorInfo | null = $state(null)
+  let settings: ConductorSettings | null = $state(null)
+  let name = $state('')
+
+  async function run(f: () => Promise<void>) {
+    busy = true
+    msg = ''
+    try {
+      await f()
+    } catch (e) {
+      msg = t('choir.failed', { e: String(e) })
+    }
+    busy = false
+  }
+
+  async function load() {
+    info = await api.conductorInfo()
+    settings = await api.conductorSettings()
+    name = info.name
+    if (reg.server === 'https://' && info.default_server) reg.server = info.default_server
+    if (!reg.name) reg.name = info.name
+    plan = info.registered ? await api.conductorPlan().catch(() => null) : null
+  }
+  load().catch((e) => (msg = String(e)))
+
+  const panes: { id: Pane; icon: string; words: string }[] = [
+    { id: 'general', icon: '⚙︎', words: 'name language appearance theme check code namn språk utseende tema kontrollkod' },
+    { id: 'account', icon: '☁︎', words: 'server account plan buy renew email konto köp förnya e-post anslut connect' },
+    { id: 'choirs', icon: '♫', words: 'choir choirs folder dropbox drive kör körer mapp' },
+    { id: 'code', icon: '⏱︎', words: 'rehearsal code qr interval seconds minutes join övningskod intervall sekunder minuter gå med' },
+  ]
+  const paneName = (p: Pane) => t(`cfg.pane.${p}` as Parameters<typeof t>[0])
+  const shown = $derived(
+    panes.filter((p) => {
+      const q = search.trim().toLowerCase()
+      return !q || paneName(p.id).toLowerCase().includes(q) || p.words.includes(q)
+    }),
+  )
+
+  // ------------------------------------------------------------- general
+  const saveName = () =>
+    run(async () => {
+      if (!name.trim() || name.trim() === info?.name) return
+      info = await api.conductorSetName(name.trim())
+      msg = t('cfg.saved')
+    })
+
+  // ------------------------------------------------------------- account
+  let reg = $state({ server: 'https://', code: '', name: '', email: '' })
+  type MyPlan = { email: string | null; plan: string | null; source: string; expires: number | null }
+  let plan: MyPlan | null = $state(null)
+  const planDays = $derived(plan?.expires == null ? null : Math.floor((plan.expires - Date.now() / 1000) / 86400))
+  const planDate = (s: number) => new Date(s * 1000).toLocaleDateString(i18n.lang)
+  const register = () =>
+    run(async () => {
+      info = await api.conductorRegister(reg.server.trim(), reg.code.trim(), reg.name.trim(), reg.email.trim())
+      plan = await api.conductorPlan().catch(() => null)
+      msg = t('cond.registered')
+    })
+  const purchase = () =>
+    run(async () => {
+      if (!reg.email.trim()) {
+        msg = t('cond.planNeedsEmail')
+        return
+      }
+      const p = await api.conductorPurchase(reg.server.trim(), reg.email.trim())
+      msg = p.expires === null ? t('cond.planForever') : t('cond.planUntil', { date: planDate(p.expires) })
+    })
+  const renew = () =>
+    run(async () => {
+      if (!info) return
+      await api.conductorPurchase(info.server, plan?.email ?? info.email)
+      plan = await api.conductorPlan()
+      msg = plan.expires === null ? t('cond.planForever2') : t('cond.planRenewed', { date: planDate(plan.expires) })
+    })
+
+  // -------------------------------------------------------------- choirs
+  let newChoir = $state('')
+  let local = $state({ name: '', folder: '' })
+  let folders: Record<string, string> = $state({})
+  $effect(() => {
+    for (const c of info?.choirs ?? []) if (!(c.choir_id in folders)) folders[c.choir_id] = c.folder ?? ''
+  })
+  const createChoir = () =>
+    run(async () => {
+      if (!newChoir.trim()) return
+      const c = await api.conductorCreateChoir(newChoir.trim())
+      newChoir = ''
+      await load()
+      msg = t('cfg.choirMade', { choir: c.name })
+    })
+  const createLocal = () =>
+    run(async () => {
+      if (!info?.name && name.trim()) info = await api.conductorSetName(name.trim())
+      const c = await api.conductorCreateLocalChoir(local.name.trim(), local.folder.trim())
+      local = { name: '', folder: '' }
+      await load()
+      msg = t('cond.localMade', { choir: c.name })
+    })
+  const saveFolder = (id: string) =>
+    run(async () => {
+      const f = (folders[id] ?? '').trim()
+      await api.conductorSetFolder(id, f || null)
+      await load()
+      msg = f ? t('cond.folderSet') : t('cond.folderOff')
+    })
+
+  // ------------------------------------------------------ rehearsal code
+  const STEPS = [30, 60, 180] as const
+  const stepName = (s: number) => (s === 30 ? t('cfg.step30') : s === 60 ? t('cfg.step60') : t('cfg.step180'))
+  const saveSettings = (patch: Partial<ConductorSettings>) =>
+    run(async () => {
+      if (!settings) return
+      settings = await api.conductorSaveSettings({ ...settings, ...patch })
+      msg = t('cfg.saved')
+    })
+
+  function key(e: KeyboardEvent) {
+    if (e.key === 'Escape') onclose()
+  }
+</script>
+
+<div class="sheetbg" role="presentation" onclick={onclose}></div>
+<div class="settings glass" role="dialog" aria-modal="true" aria-labelledby="settings-h" tabindex="-1" onkeydown={key}>
+  <nav class="side" aria-label={t('cfg.title')}>
+    <h2 id="settings-h">{t('cfg.title')}</h2>
+    <input class="search" type="search" bind:value={search} placeholder={t('cfg.search')} aria-label={t('cfg.search')} />
+    <ul>
+      {#each shown as p (p.id)}
+        <li>
+          <button class:on={pane === p.id} aria-current={pane === p.id ? 'page' : undefined} onclick={() => (pane = p.id)}
+            ><span class="ico" aria-hidden="true">{p.icon}</span>{paneName(p.id)}</button
+          >
+        </li>
+      {/each}
+    </ul>
+  </nav>
+
+  <section class="pane" aria-labelledby="pane-h">
+    <header>
+      <h3 id="pane-h">{paneName(pane)}</h3>
+      <button class="close" onclick={onclose}>{t('common.close')}</button>
+    </header>
+
+    {#if !info || !settings}
+      <p class="hint">…</p>
+    {:else if pane === 'general'}
+      <div class="group">
+        <label class="item"
+          ><span>{t('cond.name')}</span>
+          <input bind:value={name} autocomplete="name" onchange={saveName} /></label
+        >
+        <label class="item"
+          ><span>{t('about.language')}</span>
+          <select value={i18n.lang} onchange={(e) => setLang((e.target as HTMLSelectElement).value as 'sv' | 'en')}>
+            <option value="sv">{t('lang.sv')}</option>
+            <option value="en">{t('lang.en')}</option>
+          </select></label
+        >
+        <div class="item"><span id="appearance-l">{t('read.appearance')}</span><Appearance /></div>
+      </div>
+      <div class="group">
+        <div class="item"><span>{t('cond.checkCode')}</span><b class="mono">{info.fingerprint}</b></div>
+      </div>
+      <p class="foot">{t('cfg.checkCodeHint')}</p>
+    {:else if pane === 'account'}
+      {#if info.registered}
+        <div class="group">
+          <div class="item"><span>{t('cond.server')}</span><span class="val">{info.server}</span></div>
+          <div class="item"><span>{t('cond.name')}</span><span class="val">{info.name}</span></div>
+          <div class="item"><span>{t('cond.email')}</span><span class="val">{info.email}</span></div>
+        </div>
+        <h4>{t('cond.planTitle')}</h4>
+        <div class="group plan">
+          <div class="item">
+            {#if !plan}
+              <span class="hint">{t('cfg.planUnknown')}</span>
+            {:else if plan.plan === null}
+              <span>{t('cond.planByCode')}</span>
+            {:else if plan.expires === null}
+              <span>{t('cond.planNoEnd')}</span>
+            {:else if planDays !== null && planDays < 0}
+              <span role="alert">{t('cond.planExpired', { date: planDate(plan.expires) })}</span>
+            {:else}
+              <span role={planDays !== null && planDays <= 30 ? 'alert' : undefined}
+                >{t(planDays !== null && planDays <= 30 ? 'cond.planEndsSoon' : 'cond.planEnds', { date: planDate(plan.expires), days: String(planDays) })}</span
+              >
+            {/if}
+          </div>
+          {#if plan && plan.plan !== null && plan.expires !== null}
+            <div class="item"><span></span><button disabled={busy} onclick={renew}>{t('cond.planRenew')}</button></div>
+          {/if}
+        </div>
+        {#if plan && plan.plan !== null && plan.expires !== null}<p class="foot">{t('cond.planTestNote')}</p>{/if}
+      {:else}
+        <p class="foot">{t('cond.registerIntro')}</p>
+        <div class="group">
+          <label class="item"><span>{t('cond.server')}</span><input bind:value={reg.server} autocomplete="url" /></label>
+          <label class="item"><span>{t('cond.code')}</span><input bind:value={reg.code} type="password" autocomplete="off" /></label>
+          <label class="item"><span>{t('cond.name')}</span><input bind:value={reg.name} autocomplete="name" /></label>
+          <label class="item"><span>{t('cond.email')}</span><input bind:value={reg.email} type="email" autocomplete="email" /></label>
+        </div>
+        <div class="actions">
+          <button disabled={busy} onclick={purchase}>{t('cond.buy')}</button>
+          <button class="primary" disabled={busy} onclick={register}>{t('cond.register')}</button>
+        </div>
+      {/if}
+    {:else if pane === 'choirs'}
+      {#if info.choirs.length}
+        <div class="group">
+          {#each info.choirs as c (c.choir_id)}
+            <div class="item choirrow">
+              <span><b>{c.name}</b> <span class="hint">{c.local ? t('cfg.kindFolder') : t('cfg.kindServer')}</span></span>
+              <span class="folderctl">
+                <input bind:value={folders[c.choir_id]} placeholder="~/Dropbox/Kören" aria-label={t('cfg.folderFor', { choir: c.name })} />
+                <button disabled={busy} onclick={() => saveFolder(c.choir_id)}>{t('common.save')}</button>
+              </span>
+            </div>
+          {/each}
+        </div>
+        <p class="foot">{t('cond.folderHint')}</p>
+      {:else}
+        <p class="foot">{t('cfg.noChoirs')}</p>
+      {/if}
+      {#if info.registered}
+        <h4>{t('cond.newChoir')}</h4>
+        <div class="group">
+          <label class="item"
+            ><span>{t('cond.choirName')}</span><input bind:value={newChoir} placeholder={t('cond.newChoirPh')} aria-label={t('cond.newChoir')} /></label
+          >
+        </div>
+        <div class="actions"><button class="primary" disabled={busy || !newChoir.trim()} onclick={createChoir}>{t('cond.newChoir')}</button></div>
+      {/if}
+      <h4>{t('cond.localTitle')}</h4>
+      <p class="foot">{t('cond.localIntro')}</p>
+      <div class="group">
+        <label class="item"><span>{t('cond.choirName')}</span><input bind:value={local.name} aria-label={t('cfg.localName')} /></label>
+        <label class="item"><span>{t('cond.folder')}</span><input bind:value={local.folder} placeholder="~/Dropbox/Kören" aria-label={t('cfg.localFolder')} /></label>
+      </div>
+      <div class="actions">
+        <button disabled={busy || !local.name.trim() || !local.folder.trim() || !(info.name || name.trim())} onclick={createLocal}>{t('cond.localCreate')}</button>
+      </div>
+    {:else if pane === 'code'}
+      <div class="group">
+        <div class="item">
+          <span id="step-l">{t('cfg.interval')}</span>
+          <div class="segmented" role="radiogroup" aria-labelledby="step-l">
+            {#each STEPS as s (s)}
+              <button role="radio" aria-checked={settings.code_step === s} class:on={settings.code_step === s} disabled={busy} onclick={() => saveSettings({ code_step: s })}
+                >{stepName(s)}</button
+              >
+            {/each}
+          </div>
+        </div>
+      </div>
+      <p class="foot">{t('cfg.intervalHint')}</p>
+      <div class="group">
+        <label class="item"
+          ><span>{t('cfg.qr')}</span>
+          <input type="checkbox" role="switch" class="switch" checked={settings.qr_join} disabled={busy} onchange={(e) => saveSettings({ qr_join: (e.target as HTMLInputElement).checked })} /></label
+        >
+      </div>
+      <p class="foot">{t('cfg.qrHint')}</p>
+    {/if}
+    {#if msg}<p role="status" class="msg">{msg}</p>{/if}
+  </section>
+</div>
+
+<style>
+  .sheetbg {
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.25);
+    z-index: 40;
+  }
+  .settings {
+    position: fixed;
+    z-index: 41;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    width: min(50rem, 94vw);
+    height: min(36rem, 88vh);
+    border-radius: 0.875rem;
+    display: grid;
+    grid-template-columns: 13rem 1fr;
+    overflow: hidden;
+  }
+  .side {
+    border-right: 0.0625rem solid var(--line, rgba(127, 127, 127, 0.3));
+    padding: 0.875rem 0.625rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    background: color-mix(in srgb, var(--fg, #000) 4%, transparent);
+  }
+  .side h2 {
+    font-size: 0.8125rem;
+    margin: 0 0.375rem;
+    opacity: 0.8;
+  }
+  .search {
+    font: inherit;
+    padding: 0.3125rem 0.5rem;
+    border-radius: 0.4375rem;
+  }
+  .side ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.125rem;
+  }
+  .side li button {
+    width: 100%;
+    display: flex;
+    gap: 0.5rem;
+    align-items: center;
+    text-align: left;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    padding: 0.375rem 0.5rem;
+    border-radius: 0.4375rem;
+    min-height: 2rem;
+  }
+  .side li button.on {
+    background: var(--accent);
+    color: var(--accent-ink);
+  }
+  .ico {
+    width: 1.25rem;
+    text-align: center;
+  }
+  .pane {
+    overflow: auto;
+    padding: 0.875rem 1.25rem 1.25rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+  }
+  header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  h3 {
+    margin: 0;
+    font-size: 1.0625rem;
+  }
+  h4 {
+    margin: 0.5rem 0 0;
+    font-size: 0.8125rem;
+    opacity: 0.85;
+  }
+  .group {
+    border-radius: 0.625rem;
+    background: color-mix(in srgb, var(--fg, #000) 5%, transparent);
+    display: flex;
+    flex-direction: column;
+  }
+  .item {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 1rem;
+    padding: 0.5rem 0.75rem;
+    min-height: 2.5rem;
+  }
+  .item + .item {
+    border-top: 0.0625rem solid var(--line, rgba(127, 127, 127, 0.25));
+  }
+  .item input:not([type='checkbox']),
+  .item select {
+    font: inherit;
+    min-width: 12rem;
+    text-align: right;
+  }
+  .val {
+    opacity: 0.8;
+    overflow-wrap: anywhere;
+    text-align: right;
+  }
+  .mono {
+    font-family: ui-monospace, monospace;
+    letter-spacing: 0.06em;
+  }
+  .foot {
+    margin: 0 0.75rem;
+    font-size: 0.8125rem;
+    opacity: 0.8;
+  }
+  .hint {
+    opacity: 0.8;
+    font-size: 0.875rem;
+  }
+  .actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 0.5rem;
+  }
+  .choirrow {
+    flex-wrap: wrap;
+  }
+  .folderctl {
+    display: flex;
+    gap: 0.375rem;
+  }
+  .segmented {
+    display: inline-flex;
+    border-radius: 0.5rem;
+    overflow: hidden;
+    border: 0.0625rem solid var(--line, rgba(127, 127, 127, 0.4));
+  }
+  .segmented button {
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    padding: 0.25rem 0.75rem;
+    min-height: 2rem;
+  }
+  .segmented button.on {
+    background: var(--accent);
+    color: var(--accent-ink);
+  }
+  .switch {
+    appearance: none;
+    width: 2.5rem;
+    height: 1.5rem;
+    border-radius: 0.75rem;
+    background: color-mix(in srgb, var(--fg, #000) 25%, transparent);
+    position: relative;
+    cursor: pointer;
+    flex: none;
+  }
+  .switch::after {
+    content: '';
+    position: absolute;
+    top: 0.125rem;
+    left: 0.125rem;
+    width: 1.25rem;
+    height: 1.25rem;
+    border-radius: 50%;
+    background: #fff;
+    transition: transform 0.15s;
+  }
+  .switch:checked {
+    background: var(--accent);
+  }
+  .switch:checked::after {
+    transform: translateX(1rem);
+  }
+  .switch:focus-visible,
+  button:focus-visible {
+    outline: 0.1875rem solid var(--accent);
+    outline-offset: 0.125rem;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .switch::after {
+      transition: none;
+    }
+  }
+  .msg {
+    margin-top: 0.5rem;
+  }
+  @media (max-width: 40rem) {
+    .settings {
+      grid-template-columns: 1fr;
+      grid-template-rows: auto 1fr;
+    }
+    .side ul {
+      flex-direction: row;
+      flex-wrap: wrap;
+    }
+  }
+</style>

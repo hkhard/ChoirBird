@@ -4,7 +4,7 @@
   // sets, leave. ConductorBird: register, create choirs, show the rehearsal
   // code, invite members (email with the link), manage members, set the
   // shared Dropbox / Google Drive folder.
-  import { api, type ConductorInfo, type Membership, type Roster } from './api'
+  import { api, type ConductorInfo, type Membership, type RoomCode, type Roster } from './api'
   import { isConductor, appName } from './edition.svelte'
   import { t, i18n, android } from './i18n.svelte'
   import { confirmBox } from './prompts.svelte'
@@ -14,7 +14,14 @@
     onclose,
     onsynced,
     initialLink = '',
-  }: { onclose: () => void; onsynced?: (setlists: string[]) => void; initialLink?: string } = $props()
+    onsettings,
+  }: {
+    onclose: () => void
+    onsynced?: (setlists: string[]) => void
+    initialLink?: string
+    /** COND-12: open ConductorBird's Settings at a pane. */
+    onsettings?: (pane: 'account' | 'choirs' | 'code') => void
+  } = $props()
 
   let msg = $state('')
   let busy = $state(false)
@@ -42,6 +49,30 @@
     const ua = navigator.userAgent
     return /iPad/.test(ua) ? 'iPad' : /iPhone/.test(ua) ? 'iPhone' : /Android/.test(ua) ? 'Android' : /Mac/.test(ua) ? 'Mac' : 'ChoirBird'
   }
+
+  // COND-11: a scanned room QR code asks for the singer's name instead.
+  let passFor: { server: string; pass: string } | null = $state(null)
+  let pj = $state({ name: '', part: '' })
+  $effect(() => {
+    const l = link.trim()
+    if (!l || isConductor()) {
+      passFor = null
+      return
+    }
+    api
+      .choirParsePass(l)
+      .then((p) => (passFor = p))
+      .catch(() => (passFor = null))
+  })
+  const passJoin = () =>
+    run(async () => {
+      const m = await api.choirPassJoin(link.trim(), pj.name.trim(), pj.part.trim(), deviceName())
+      link = ''
+      pj = { name: '', part: '' }
+      await refresh()
+      await sync()
+      msg = t('choir.joined', { choir: m.choir_name, part: m.part || '–' }) + ' ' + msg
+    })
 
   const join = () =>
     run(async () => {
@@ -111,114 +142,69 @@
 
   // ----------------------------------------------------------- conductor
   let info: ConductorInfo | null = $state(null)
-  let reg = $state({ server: 'https://', code: '', name: '', email: '' })
-  let newChoir = $state('')
   let current = $state('')
   let roster: Roster | null = $state(null)
-  let code: { code: string; seconds_left: number } | null = $state(null)
+  let code: RoomCode | null = $state(null)
   let showCode = $state(false)
+  /** COND-05/11: the code and QR code full screen, for the rehearsal room. */
+  let present = $state(false)
   let inv = $state({ name: '', part: '', email: '', method: 'password' as 'password' | 'code', password: '' })
   let made: { code: string; link: string; mailto: string; password: string | null; name: string } | null = $state(null)
-  let folder = $state('')
 
   async function loadInfo() {
     info = await api.conductorInfo()
-    if (reg.server === 'https://' && info.default_server) reg.server = info.default_server
-    if (!myName) myName = info.name
     if (!current && info.choirs.length) current = info.choirs[0].choir_id
-    folder = info.choirs.find((c) => c.choir_id === current)?.folder ?? ''
-    // COND-09: the plan is read from the server; offline it stays unknown.
-    if (info.registered) plan = await api.conductorPlan().catch(() => null)
   }
 
-  type MyPlan = { email: string | null; plan: string | null; source: string; expires: number | null }
-  let plan: MyPlan | null = $state(null)
-  const DAY = 86400
-  const planDays = $derived(plan?.expires == null ? null : Math.floor((plan.expires - Date.now() / 1000) / DAY))
-  const planDate = (s: number) => new Date(s * 1000).toLocaleDateString(i18n.lang)
-  // Renew adds a year to the plan of the connected email (simulated for now).
-  const renew = () =>
-    run(async () => {
-      if (!info) return
-      await api.conductorPurchase(info.server, plan?.email ?? info.email)
-      plan = await api.conductorPlan()
-      msg = plan.expires === null ? t('cond.planForever2') : t('cond.planRenewed', { date: planDate(plan.expires) })
-    })
   if (isConductor()) loadInfo().catch((e) => (msg = String(e)))
 
   $effect(() => {
     if (!isConductor() || !current || !info?.registered) return
     roster = null
     if (info.choirs.find((c) => c.choir_id === current)?.local) return
-    folder = info.choirs.find((c) => c.choir_id === current)?.folder ?? ''
     api
       .conductorRoster(current)
       .then((r) => (roster = r))
       .catch((e) => (msg = t('choir.failed', { e: String(e) })))
   })
 
-  // The rehearsal code ticks while shown.
+  // The rehearsal code (and QR code) is fetched when it changes; between
+  // changes only the countdown bar moves, so screen readers hear the new
+  // code once, not a number every second.
+  let left = $state(0)
   $effect(() => {
-    if (!showCode || !current) return
+    if (!(showCode || present) || !current) return
     let stop = false
-    const tick = async () => {
+    let timer = 0
+    const fetchCode = async () => {
       if (stop) return
       try {
         code = await api.conductorRehearsalCode(current)
+        left = code.seconds_left
       } catch (e) {
         msg = String(e)
       }
-      setTimeout(tick, 1000)
     }
-    tick()
-    return () => (stop = true)
+    const tick = async () => {
+      if (stop) return
+      left -= 1
+      if (left <= 0) await fetchCode()
+      timer = setTimeout(tick, 1000) as unknown as number
+    }
+    fetchCode().then(() => (timer = setTimeout(tick, 1000) as unknown as number))
+    return () => {
+      stop = true
+      clearTimeout(timer)
+    }
   })
+  const stepText = (s: number) => (s === 30 ? t('cfg.step30') : s === 60 ? t('cfg.step60') : t('cfg.step180'))
 
-  // COND-07: no server; choirs shared through a Dropbox/Drive folder.
   let myName = $state('')
-  let local = $state({ name: '', folder: '' })
-  let showServer = $state(false)
   const saveName = () =>
     run(async () => {
       info = await api.conductorSetName(myName.trim())
     })
-  const createLocal = () =>
-    run(async () => {
-      if (!info?.name && myName.trim()) info = await api.conductorSetName(myName.trim())
-      const c = await api.conductorCreateLocalChoir(local.name.trim(), local.folder.trim())
-      local = { name: '', folder: '' }
-      await loadInfo()
-      current = c.choir_id
-      msg = t('cond.localMade', { choir: c.name })
-    })
   const cur = $derived(info?.choirs.find((c) => c.choir_id === current) ?? null)
-
-  const register = () =>
-    run(async () => {
-      info = await api.conductorRegister(reg.server.trim(), reg.code.trim(), reg.name.trim(), reg.email.trim())
-      plan = await api.conductorPlan().catch(() => null)
-      msg = t('cond.registered')
-    })
-
-  // COND-09: buy a plan (simulated), then connect without a code.
-  const purchase = () =>
-    run(async () => {
-      if (!reg.email.trim()) {
-        msg = t('cond.planNeedsEmail')
-        return
-      }
-      const p = await api.conductorPurchase(reg.server.trim(), reg.email.trim())
-      msg = p.expires === null ? t('cond.planForever') : t('cond.planUntil', { date: new Date(p.expires * 1000).toLocaleDateString(i18n.lang) })
-    })
-
-  const createChoir = () =>
-    run(async () => {
-      if (!newChoir.trim()) return
-      const c = await api.conductorCreateChoir(newChoir.trim())
-      newChoir = ''
-      await loadInfo()
-      current = c.choir_id
-    })
 
   const suggest = () =>
     run(async () => {
@@ -272,38 +258,27 @@
       await api.conductorDeleteInvite(current, id)
       roster = await api.conductorRoster(current)
     })
-
-  const saveFolder = () =>
-    run(async () => {
-      await api.conductorSetFolder(current, folder.trim() || null)
-      await loadInfo()
-      msg = folder.trim() ? t('cond.folderSet') : t('cond.folderOff')
-    })
 </script>
 
+<svelte:window onkeydown={(e) => present && e.key === 'Escape' && (present = false)} />
 <div class="sheetbg" role="presentation" onclick={onclose}></div>
 <div class="choir glass" role="dialog" aria-label={t('choir.title')}>
   <h3>{isConductor() ? t('cond.title') : t('choir.title')}</h3>
 
   {#if isConductor()}
     {#if info}
-      {#if info.choirs.length || info.registered}
+      {#if info.choirs.length}
         <p class="hint">
           {info.registered ? t('cond.signedIn', { name: info.name, server: info.server }) : t('cond.noServer', { name: info.name })}
         </p>
         <div class="row">
-          {#if info.choirs.length}
-            <label
-              >{t('cond.choir')}
-              <select bind:value={current} aria-label={t('cond.choir')}>
-                {#each info.choirs as c (c.choir_id)}<option value={c.choir_id}>{c.local ? t('cond.choirFolder', { name: c.name }) : c.name}</option>{/each}
-              </select>
-            </label>
-          {/if}
-          {#if info.registered}
-            <input bind:value={newChoir} placeholder={t('cond.newChoirPh')} aria-label={t('cond.newChoir')} />
-            <button disabled={busy || !newChoir.trim()} onclick={createChoir}>{t('cond.newChoir')}</button>
-          {/if}
+          <label
+            >{t('cond.choir')}
+            <select bind:value={current} aria-label={t('cond.choir')}>
+              {#each info.choirs as c (c.choir_id)}<option value={c.choir_id}>{c.local ? t('cond.choirFolder', { name: c.name }) : c.name}</option>{/each}
+            </select>
+          </label>
+          <button onclick={() => onsettings?.('choirs')}>{t('cfg.manageChoirs')}</button>
         </div>
         <!-- A folder choir has no invitations; say how to get them. -->
         {#if info.registered && (!cur || cur.local)}
@@ -312,79 +287,45 @@
       {:else}
         <p>{t('cond.startIntro')}</p>
         <label>{t('cond.name')} <input bind:value={myName} autocomplete="name" onblur={() => myName.trim() && myName.trim() !== info?.name && saveName()} /></label>
-      {/if}
-
-      <details open={!info.choirs.length}>
-        <summary>{t('cond.localTitle')}</summary>
-        <p class="hint">{t('cond.localIntro')}</p>
-        <div class="grid">
-          <label>{t('cond.choirName')} <input bind:value={local.name} /></label>
-          <label>{t('cond.folder')} <input bind:value={local.folder} placeholder="~/Dropbox/Kören" class="wide" /></label>
-        </div>
         <div class="row">
-          <button class="primary" disabled={busy || !local.name.trim() || !local.folder.trim() || !(info.name || myName.trim())} onclick={createLocal}
-            >{t('cond.localCreate')}</button
-          >
+          <button class="primary" onclick={() => onsettings?.('choirs')}>{t('cfg.makeChoir')}</button>
+          {#if !info.registered}<button onclick={() => onsettings?.('account')}>{t('cfg.connect')}</button>{/if}
         </div>
-      </details>
-
-      {#if info.registered && plan}
-        <section class="plan" aria-labelledby="plan-h">
-          <h4 id="plan-h">{t('cond.planTitle')}</h4>
-          {#if plan.plan === null}
-            <p class="hint">{t('cond.planByCode')}</p>
-          {:else if plan.expires === null}
-            <p>{t('cond.planNoEnd')}</p>
-          {:else if planDays !== null && planDays < 0}
-            <p role="alert">{t('cond.planExpired', { date: planDate(plan.expires) })}</p>
-          {:else}
-            <p role={planDays !== null && planDays <= 30 ? 'alert' : undefined}>
-              {t(planDays !== null && planDays <= 30 ? 'cond.planEndsSoon' : 'cond.planEnds', { date: planDate(plan.expires), days: String(planDays) })}
-            </p>
-          {/if}
-          {#if plan.plan !== null && plan.expires !== null}
-            <div class="row"><button disabled={busy} onclick={renew}>{t('cond.planRenew')}</button></div>
-            <p class="hint">{t('cond.planTestNote')}</p>
-          {/if}
-        </section>
       {/if}
-
-      {#if !info.registered}
-        <details bind:open={showServer}>
-          <summary>{t('cond.serverTitle')}</summary>
-          <p class="hint">{t('cond.registerIntro')}</p>
-          <label>{t('cond.server')} <input bind:value={reg.server} autocomplete="url" /></label>
-          <label>{t('cond.code')} <input bind:value={reg.code} type="password" autocomplete="off" /></label>
-          <label>{t('cond.name')} <input bind:value={reg.name} autocomplete="name" /></label>
-          <label>{t('cond.email')} <input bind:value={reg.email} type="email" autocomplete="email" /></label>
-          <div class="row">
-            <button class="primary" disabled={busy} onclick={register}>{t('cond.register')}</button>
-            <button disabled={busy} onclick={purchase}>{t('cond.buy')}</button>
-          </div>
-        </details>
+      {#if info.choirs.length && !info.registered}
+        <p class="hint">{t('cfg.connectHint')} <button class="link" onclick={() => onsettings?.('account')}>{t('cfg.connect')}</button></p>
       {/if}
 
       {#if cur?.local}
         <h4>{t('cond.localJoinTitle')}</h4>
         <p class="hint">{t('cond.localJoinHint', { folder: cur.folder ?? '' })}</p>
         <p class="fp">{t('cond.checkCode')} <b class="pw">{info.fingerprint}</b></p>
-        <h4>{t('cond.folder')}</h4>
-        <div class="row">
-          <input bind:value={folder} aria-label={t('cond.folder')} class="wide" />
-          <button onclick={saveFolder} disabled={busy || !folder.trim()}>{t('common.save')}</button>
-        </div>
       {/if}
       {#if current && cur && !cur.local}
         <h4>{t('cond.codeTitle')}</h4>
         <p class="hint">{t('cond.codeHint')}</p>
         <div class="row">
           <button aria-pressed={showCode} onclick={() => (showCode = !showCode)}>{showCode ? t('cond.hideCode') : t('cond.showCode')}</button>
+          <button onclick={() => (present = true)}>{t('cond.present')}</button>
+          <button class="link" onclick={() => onsettings?.('code')}>{t('cfg.codeSettings')}</button>
         </div>
         {#if showCode && code}
-          <p class="bigcode" aria-live="polite" aria-label={t('cond.codeNow', { code: code.code.split('').join(' ') })}>
-            {code.code.slice(0, 3)}&nbsp;{code.code.slice(3)}
-          </p>
-          <p class="hint">{t('cond.codeLeft', { n: code.seconds_left })}</p>
+          <div class="codebox">
+            <div>
+              <p class="bigcode" aria-live="polite" aria-label={t('cond.codeNow', { code: code.code.split('').join(' ') })}>
+                {code.code.slice(0, 3)}&nbsp;{code.code.slice(3)}
+              </p>
+              <div class="bar" aria-hidden="true"><span style="transform: scaleX({Math.max(0, left) / code.step})"></span></div>
+              <p class="hint">{t('cond.codeEvery', { step: stepText(code.step) })}</p>
+            </div>
+            {#if code.qr_svg}
+              <figure class="qr">
+                <!-- eslint-disable-next-line svelte/no-at-html-tags -- SVG made by our own Rust QR encoder -->
+                <div class="qrimg" role="img" aria-label={t('cond.qrLabel')}>{@html code.qr_svg}</div>
+                <figcaption class="hint">{t('cond.qrCaption')}</figcaption>
+              </figure>
+            {/if}
+          </div>
         {/if}
 
         <h4>{t('cond.invite')}</h4>
@@ -423,7 +364,7 @@
             <ul class="people">
               {#each roster.members as m (m.member_id)}
                 <li>
-                  <span><b>{m.name}</b> · {m.part || '–'} · {m.device_name}{m.revoked ? ` · ${t('cond.revoked')}` : ''}</span>
+                  <span><b>{m.name}</b> · {m.part || '–'} · {m.device_name}{m.via === 'qr' ? ` · ${t('cond.viaQr')}` : ''}{m.revoked ? ` · ${t('cond.revoked')}` : ''}</span>
                   {#if !m.revoked}<button onclick={() => revoke(m.member_id, m.name)} aria-label={t('cond.revokeOne', { name: m.name })}
                       >{t('cond.revoke')}</button
                     >{/if}
@@ -444,12 +385,6 @@
           {/if}
         {/if}
 
-        <h4>{t('cond.folder')}</h4>
-        <p class="hint">{t('cond.folderHint')}</p>
-        <div class="row">
-          <input bind:value={folder} placeholder="~/Dropbox/Kören" aria-label={t('cond.folder')} class="wide" />
-          <button onclick={saveFolder} disabled={busy}>{t('common.save')}</button>
-        </div>
       {/if}
     {/if}
   {:else}
@@ -481,9 +416,17 @@
       >{t('choir.link')}
       <input bind:value={link} placeholder="KQ7M-2XPA" autocapitalize="characters" autocomplete="off" spellcheck="false" />
     </label>
-    <label>{t('choir.secret')} <input bind:value={secret} autocomplete="one-time-code" /></label>
-    <p class="hint">{t('choir.secretHint')}</p>
-    <div class="row"><button class="primary" disabled={busy || !link.trim() || !secret.trim()} onclick={join}>{t('choir.joinBtn')}</button></div>
+    {#if passFor}
+      <!-- COND-11: the room's QR code: just your name and part. -->
+      <p class="hint" role="note">{t('choir.passHint')}</p>
+      <label>{t('cond.memberName')} <input bind:value={pj.name} autocomplete="name" /></label>
+      <label>{t('cond.part')} <input bind:value={pj.part} placeholder="Alt 1" /></label>
+      <div class="row"><button class="primary" disabled={busy || !pj.name.trim()} onclick={passJoin}>{t('choir.joinBtn')}</button></div>
+    {:else}
+      <label>{t('choir.secret')} <input bind:value={secret} autocomplete="one-time-code" /></label>
+      <p class="hint">{t('choir.secretHint')}</p>
+      <div class="row"><button class="primary" disabled={busy || !link.trim() || !secret.trim()} onclick={join}>{t('choir.joinBtn')}</button></div>
+    {/if}
     {#if !android}
     <details>
       <summary>{t('choir.folderJoinTitle')}</summary>
@@ -511,7 +454,122 @@
   <button class="close" onclick={onclose}>{t('common.close')}</button>
 </div>
 
+{#if present && code && cur}
+  <!-- COND-05/11: the rehearsal screen: code and QR code, big. -->
+  <div class="present" role="dialog" aria-modal="true" aria-label={t('cond.presentTitle', { choir: cur.name })}>
+    <h2>{t('cond.presentTitle', { choir: cur.name })}</h2>
+    <div class="pbody">
+      {#if code.qr_svg}
+        <div class="pqr" role="img" aria-label={t('cond.qrLabel')}>
+          <!-- eslint-disable-next-line svelte/no-at-html-tags -- SVG made by our own Rust QR encoder -->
+          {@html code.qr_svg}
+        </div>
+      {/if}
+      <div class="pcode">
+        <p class="hint">{code.qr_svg ? t('cond.presentScan') : t('cond.presentType')}</p>
+        <p class="huge" aria-live="polite" aria-label={t('cond.codeNow', { code: code.code.split('').join(' ') })}>
+          {code.code.slice(0, 3)}&nbsp;{code.code.slice(3)}
+        </p>
+        <div class="bar" aria-hidden="true"><span style="transform: scaleX({Math.max(0, left) / code.step})"></span></div>
+        <p class="hint">{t('cond.codeEvery', { step: stepText(code.step) })}</p>
+      </div>
+    </div>
+    <button class="close" onclick={() => (present = false)}>{t('common.close')}</button>
+  </div>
+{/if}
+
 <style>
+  .codebox {
+    display: flex;
+    gap: 1rem;
+    align-items: center;
+    flex-wrap: wrap;
+  }
+  .bar {
+    height: 0.25rem;
+    border-radius: 0.125rem;
+    background: color-mix(in srgb, currentColor 15%, transparent);
+    overflow: hidden;
+    width: 100%;
+  }
+  .bar span {
+    display: block;
+    height: 100%;
+    background: var(--accent);
+    transform-origin: left;
+    transition: transform 1s linear;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .bar span {
+      transition: none;
+    }
+  }
+  .qr {
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.25rem;
+  }
+  .qrimg {
+    width: 10rem;
+    height: 10rem;
+  }
+  .qrimg :global(svg),
+  .pqr :global(svg) {
+    width: 100%;
+    height: 100%;
+  }
+  .link {
+    background: none;
+    border: 0;
+    color: var(--accent);
+    text-decoration: underline;
+    font: inherit;
+    padding: 0;
+    cursor: pointer;
+  }
+  .present {
+    position: fixed;
+    inset: 0;
+    z-index: 60;
+    background: var(--bg, #fff);
+    color: var(--fg, #000);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 1.5rem;
+    padding: 2rem;
+  }
+  .present h2 {
+    margin: 0;
+  }
+  .pbody {
+    display: flex;
+    gap: 3rem;
+    align-items: center;
+    justify-content: center;
+    flex-wrap: wrap;
+  }
+  .pqr {
+    width: min(60vh, 80vw);
+    height: min(60vh, 80vw);
+  }
+  .pcode {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    align-items: center;
+    min-width: 16rem;
+  }
+  .huge {
+    font-size: 6rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    font-variant-numeric: tabular-nums;
+    margin: 0;
+  }
   .sheetbg {
     position: fixed;
     inset: 0;

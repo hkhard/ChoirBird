@@ -330,7 +330,8 @@ pub struct PendingLink(pub std::sync::Mutex<Option<String>>);
 
 /// Keep an opened URL if it is an invite link; returns it for the event.
 pub fn offer_link(pending: &PendingLink, url: &str) -> Option<String> {
-    let ok = url.starts_with("choirbird://join") && client::parse_invite_link(url).is_some();
+    let ok = (url.starts_with("choirbird://join") && client::parse_invite_link(url).is_some())
+        || (url.starts_with("choirbird://pass") && client::parse_pass_link(url).is_some());
     if !ok {
         return None;
     }
@@ -369,6 +370,51 @@ pub async fn choir_join(
     ms.add(&server, j);
     ms.save(&p)?;
     // SET-03: the member's name picks their part from the hints.
+    let mut st = store(&paths);
+    if st.member().is_empty() {
+        st.set_member(&name);
+        save_store(&st)?;
+    }
+    views(&ms)
+        .into_iter()
+        .find(|v| v.choir_id == choir)
+        .ok_or_else(|| "joined, but not saved".into())
+}
+
+/// COND-11: what a scanned room QR code holds (server and pass), if it is one.
+#[tauri::command]
+pub fn choir_parse_pass(link: String) -> Option<client::PassLink> {
+    client::parse_pass_link(&link)
+}
+
+/// COND-11: join with the room's QR code: the singer types their name
+/// (and part); no invitation or password.
+#[tauri::command]
+pub async fn choir_pass_join(
+    link: String,
+    name: String,
+    part: String,
+    device_name: String,
+    app: tauri::AppHandle,
+) -> Result<MembershipView, String> {
+    use tauri::Manager;
+    let l = client::parse_pass_link(&link).ok_or("this is not a ChoirBird join code")?;
+    if name.trim().is_empty() {
+        return Err("type your name".into());
+    }
+    let server = l.server.clone();
+    let j = tauri::async_runtime::spawn_blocking(move || {
+        Client::new(&l.server, &Http).pass_join(&l.pass, &name, &part, &device_name)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(err)?;
+    let paths = app.state::<Paths>();
+    let p = memberships_path(&paths);
+    let mut ms = Memberships::load(&p);
+    let (choir, name) = (j.choir_id.clone(), j.name.clone());
+    ms.add(&server, j);
+    ms.save(&p)?;
     let mut st = store(&paths);
     if st.member().is_empty() {
         st.set_member(&name);
@@ -772,12 +818,6 @@ pub async fn conductor_create_choir(
     .await
 }
 
-#[derive(Serialize)]
-pub struct RehearsalCode {
-    code: String,
-    seconds_left: u64,
-}
-
 fn now() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -790,18 +830,53 @@ fn now() -> u64 {
 pub fn conductor_rehearsal_code(
     choir: String,
     paths: State<'_, Paths>,
-) -> Result<RehearsalCode, String> {
+) -> Result<cantor_choir::RoomCode, String> {
     need_conductor()?;
-    let st = load_conductor(&conductor_path(&paths));
-    let secret = st
-        .choir(&choir)
-        .and_then(|c| c.rehearsal_secret.clone())
-        .ok_or("unknown choir")?;
-    let t = now();
-    Ok(RehearsalCode {
-        code: cantor_choir::totp::rehearsal_code(&secret, t).ok_or("bad choir secret")?,
-        seconds_left: cantor_choir::totp::seconds_left(t),
-    })
+    let p = conductor_path(&paths);
+    let mut st = load_conductor(&p);
+    let had = !st.signing_seed.is_empty();
+    let r = st.room_code(&choir, now())?;
+    if !had {
+        save_conductor(&st, &p)?;
+    }
+    Ok(r)
+}
+
+/// COND-12: ConductorBird's settings.
+#[tauri::command]
+pub fn conductor_settings(
+    paths: State<'_, Paths>,
+) -> Result<cantor_choir::ConductorSettings, String> {
+    need_conductor()?;
+    Ok(load_conductor(&conductor_path(&paths)).settings)
+}
+
+/// COND-10/12: save the settings. A new code interval is sent to every
+/// server choir, so the clearinghouse checks codes with the same step.
+#[tauri::command]
+pub async fn conductor_save_settings(
+    settings: cantor_choir::ConductorSettings,
+    app: tauri::AppHandle,
+) -> Result<cantor_choir::ConductorSettings, String> {
+    if !cantor_choir::totp::STEPS.contains(&settings.code_step) {
+        return Err("the code interval must be 30 s, 1 min or 3 min".into());
+    }
+    join_conductor(with_conductor(&app, false, move |_, st| {
+        if st.registered() {
+            let client = Client::new(&st.server, &Http);
+            for c in st.choirs.iter_mut().filter(|c| !c.local) {
+                if c.code_step.unwrap_or(30) != settings.code_step {
+                    client
+                        .set_code_step(&st.api_key, &c.choir_id, settings.code_step)
+                        .map_err(err)?;
+                    c.code_step = Some(settings.code_step);
+                }
+            }
+        }
+        st.settings = settings.clone();
+        Ok(settings)
+    }))
+    .await
 }
 
 #[tauri::command]
@@ -1168,6 +1243,7 @@ mod cond_e2e {
             choir_id: "srv".into(),
             name: "S".into(),
             rehearsal_secret: None,
+            code_step: None,
             local: false,
         });
         assert!(publish_with(&cp, &mut st, &sl, "srv", &NoNet)
@@ -1412,5 +1488,19 @@ mod link_tests {
             assert!(offer_link(&p, bad).is_none(), "{bad}");
         }
         assert!(p.0.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn cond_11_opened_qr_pass_waits_for_the_ui() {
+        let p = PendingLink::default();
+        let url = "choirbird://pass?server=https%3A%2F%2Fch.example.workers.dev&pass=v1.ch1.1800000000.c2ln";
+        assert_eq!(offer_link(&p, url).as_deref(), Some(url));
+        assert_eq!(p.0.lock().unwrap().take().as_deref(), Some(url));
+        for bad in [
+            "choirbird://pass?server=http%3A%2F%2Fevil.example&pass=v1.a.1.b",
+            "choirbird://pass?server=https%3A%2F%2Fch.example&pass=nope",
+        ] {
+            assert!(offer_link(&p, bad).is_none(), "{bad}");
+        }
     }
 }
