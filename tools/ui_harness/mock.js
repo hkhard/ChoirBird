@@ -162,7 +162,7 @@ exports.setup = async function setup(page, dir) {
           return { imported: incoming.map((s) => s.name), errors: [], setlists: incoming.map((s) => s.id) }
         },
         conductor_info: () =>
-          store.conductor ?? { registered: false, server: '', name: '', email: '', public_key: 'PK', fingerprint: 'K7QM-2XPA', choirs: [] },
+          store.conductor ?? { registered: false, server: '', name: '', email: '', account_email: '', role: 'owner', public_key: 'PK', fingerprint: 'K7QM-2XPA', choirs: [] },
         conductor_register: ({ server, code, name, email }) => {
           if (code) {
             if (code !== 'rc') throw 'wrong registration code (401)'
@@ -173,8 +173,82 @@ exports.setup = async function setup(page, dir) {
             store.planSource = 'trial'
             store.planExpires = Math.floor(Date.now() / 1000) + 90 * 86400
           }
-          store.conductor = { registered: true, server, name, email, public_key: 'PK', fingerprint: 'K7QM-2XPA', choirs: [] }
+          store.conductor = { registered: true, server, name, email, account_email: email, role: 'owner', public_key: 'PK', fingerprint: 'K7QM-2XPA', choirs: [] }
           return store.conductor
+        },
+        // COND-16: sign in by a mailed link or 6-digit code ("123456" here),
+        // sign out, devices and score admins (3 seats).
+        conductor_sign_in_start: ({ server, email, lang }) => {
+          if (store.conductor?.registered) throw 'sign out first'
+          store.signinMails = [...(store.signinMails ?? []), { server, email: email.toLowerCase(), lang }]
+        },
+        conductor_sign_in_finish: ({ server, token, email, code }) => {
+          if (store.conductor?.registered) throw 'sign out first'
+          let who = (email || '').toLowerCase()
+          if (token) {
+            if (token !== store.signinToken?.token) throw 'This sign-in link is not valid. Ask for a new one. (401)'
+            who = store.signinToken.email
+            store.signinToken = null
+          } else if (code !== '123456' || !(store.signinMails ?? []).some((m) => m.email === who)) {
+            throw 'Wrong or old code. Ask for a new one. (401)'
+          }
+          // COND-14: a new email gets one 90-day trial, after the link worked.
+          if (!(store.trialUsed ?? []).includes(who) && !(store.plans ?? []).includes(who)) {
+            store.trialUsed = [...(store.trialUsed ?? []), who]
+            store.planSource = 'trial'
+            store.planExpires = Math.floor(Date.now() / 1000) + 90 * 86400
+          }
+          const local = (store.conductor?.choirs ?? []).filter((c) => c.local)
+          const owner = store.adminOf?.[who] ?? who
+          const saved = store.accountChoirs?.[owner] ?? []
+          store.conductor = {
+            registered: true,
+            server: server || 'https://ch.example',
+            name: store.conductor?.name || 'Hans',
+            email: who,
+            account_email: owner,
+            role: owner === who ? 'owner' : 'admin',
+            public_key: 'PK',
+            fingerprint: 'K7QM-2XPA',
+            choirs: [...local, ...saved],
+          }
+          store.devices = [{ device_id: 'd-this', name: 'MacBook Air', email: who, created: '1', last_seen: '1', current: true }, ...(store.otherDevices ?? [])]
+          return store.conductor
+        },
+        conductor_sign_in_link: ({ link }) => {
+          const m = /^conductorbird:\/\/signin\?server=([^&]+)&t=([A-Za-z0-9_-]{20,100})$/.exec(link)
+          if (!m) throw 'this is not a ConductorBird sign-in link'
+          return handlers.conductor_sign_in_finish({ server: decodeURIComponent(m[1]), token: m[2], email: '', code: '' })
+        },
+        conductor_sign_out: () => {
+          const c = store.conductor
+          if (c?.registered) {
+            store.accountChoirs = { ...(store.accountChoirs ?? {}), [c.account_email ?? c.email]: c.choirs.filter((x) => !x.local) }
+          }
+          store.signOuts = (store.signOuts ?? 0) + 1
+          store.conductor = { registered: false, server: '', name: c?.name ?? '', email: '', account_email: '', role: 'owner', public_key: 'PK2', fingerprint: 'M3XZ-8QPA', choirs: (c?.choirs ?? []).filter((x) => x.local) }
+          return true
+        },
+        conductor_devices: () => store.devices ?? [],
+        conductor_revoke_device: ({ device }) => {
+          store.devices = (store.devices ?? []).filter((d) => d.device_id !== device)
+          store.otherDevices = (store.otherDevices ?? []).filter((d) => d.device_id !== device)
+        },
+        conductor_seats: () => {
+          const admins = store.admins ?? []
+          const free = store.planSource === 'owner_free'
+          return { owner: store.conductor?.account_email ?? '', role: store.conductor?.role ?? 'owner', seats: free ? null : 3, used: (store.devices ?? []).filter((d) => d.email === store.conductor?.account_email).length + admins.length, admins }
+        },
+        conductor_add_admin: ({ email }) => {
+          const s = handlers.conductor_seats()
+          if (s.seats !== null && s.used + 1 > s.seats) throw 'All 3 seats are taken. Sign out a Mac or remove a score admin first. (409)'
+          store.admins = [...(store.admins ?? []), { email: email.toLowerCase(), added: '1', devices: 0 }]
+          store.adminOf = { ...(store.adminOf ?? {}), [email.toLowerCase()]: store.conductor.account_email }
+          return handlers.conductor_seats()
+        },
+        conductor_remove_admin: ({ email }) => {
+          store.admins = (store.admins ?? []).filter((a) => a.email !== email)
+          return handlers.conductor_seats()
         },
         conductor_purchase: ({ email }) => {
           store.plans = [...(store.plans ?? []), email.toLowerCase()]
@@ -183,7 +257,9 @@ exports.setup = async function setup(page, dir) {
           return { plan: 'conductor', source: 'simulated', expires: store.planExpires }
         },
         conductor_plan: () => ({
-          email: store.conductor?.email ?? null,
+          email: store.conductor?.account_email || store.conductor?.email || null,
+          signed_in_as: store.conductor?.email ?? null,
+          role: store.conductor?.role ?? 'owner',
           plan: 'conductor',
           source: store.planSource ?? 'simulated',
           expires: store.planExpires ?? null,

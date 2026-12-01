@@ -238,3 +238,18 @@ export function planChange(vars: StripeVars, event: any, nowS: number): PlanChan
   }
   return null;
 }
+
+/** COND-16: GET from the Stripe API (a Checkout Session for the thank-you page). */
+export async function stripeGet(vars: StripeVars, path: string): Promise<any> {
+  const res = await fetch(`https://api.stripe.com${path}`, {
+    headers: { authorization: `Bearer ${(vars.STRIPE_SECRET_KEY ?? "").trim()}` },
+  });
+  let body: any = null;
+  try {
+    body = await res.json();
+  } catch {
+    body = null;
+  }
+  if (!res.ok) throw new StripeError(res.status, String(body?.error?.message ?? `Stripe answered ${res.status}`));
+  return body;
+}

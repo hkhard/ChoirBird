@@ -140,8 +140,91 @@ const CHECKOUT_TEXT = {
   },
 } as const;
 
-export function checkoutPage(kind: "done" | "cancel" | "return", lang: "sv" | "en"): string {
+const STYLE = `
+  :root { color-scheme: light dark; --accent: #B83E26; --accent-ink: #fff; }
+  @media (prefers-color-scheme: dark) { :root { --accent: #FF7A5C; --accent-ink: #1a0d0a; } }
+  body { font: 1rem/1.5 system-ui, sans-serif; max-width: 36rem; margin: 2rem auto; padding: 0 1rem; }
+  a.button { display: inline-block; min-height: 2.75rem; padding: 0.6rem 1.2rem; border-radius: 0.5rem;
+    background: var(--accent); color: var(--accent-ink); text-decoration: none; }
+  a:focus-visible { outline: 0.1875rem solid var(--accent); outline-offset: 0.1875rem; }`;
+
+const escHtml = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
+const BUYER_TEXT = {
+  en: {
+    open: "Open in ConductorBird",
+    signIn: (email: string) => `Sign in to ConductorBird as ${email} on this Mac:`,
+    later: "The button works once, for 15 minutes. We also mailed you the same link and a code.",
+    mailed: (email: string) => `We mailed a sign-in link and a code to ${email}. Open it on your Mac, or type the code in ConductorBird under Settings, Account.`,
+  },
+  sv: {
+    open: "Öppna i ConductorBird",
+    signIn: (email: string) => `Logga in i ConductorBird som ${email} på den här Macen:`,
+    later: "Knappen fungerar en gång, i 15 minuter. Vi har också mejlat samma länk och en kod.",
+    mailed: (email: string) => `Vi har mejlat en inloggningslänk och en kod till ${email}. Öppna den på din Mac, eller skriv koden i ConductorBird under Inställningar, Konto.`,
+  },
+} as const;
+
+/** COND-16: GET /a#<token>: the sign-in link from the mail. The token stays
+ *  in the fragment; the page only hands it to ConductorBird. */
+export function signInPage(publicUrl: string, lang: "sv" | "en"): string {
+  const server = publicUrl.replace(/\/+$/, "");
+  const sv = lang === "sv";
+  const cfg = JSON.stringify({ server, bad: sv ? "Länken är ofullständig. Öppna hela länken från mejlet." : "This link is incomplete. Open the whole link from the mail." }).replace(/</g, "\\u003c");
+  return `<!doctype html>
+<html lang="${lang}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>${sv ? "Logga in i ConductorBird" : "Sign in to ConductorBird"}</title>
+<style>${STYLE}</style>
+</head>
+<body>
+<main>
+<h1>${sv ? "Logga in i ConductorBird" : "Sign in to ConductorBird"}</h1>
+<p id="openrow" hidden><a class="button" id="open" href="#">${BUYER_TEXT[lang].open}</a></p>
+<p>${
+    sv
+      ? "Öppnas inte ConductorBird? Skriv sexsiffriga koden från mejlet i ConductorBird under Inställningar, Konto. Länken och koden gäller en gång, i 15 minuter."
+      : "ConductorBird does not open? Type the 6-digit code from the mail in ConductorBird under Settings, Account. The link and the code work once, for 15 minutes."
+  }</p>
+<p id="status" role="status" aria-live="polite"></p>
+</main>
+<script>
+(function () {
+  var cfg = ${cfg};
+  var token = location.hash.replace(/^#/, "");
+  if (!/^[A-Za-z0-9_-]{20,100}$/.test(token)) {
+    document.getElementById("status").textContent = cfg.bad;
+    return;
+  }
+  var app = "conductorbird://signin?server=" + encodeURIComponent(cfg.server) + "&t=" + encodeURIComponent(token);
+  document.getElementById("open").href = app;
+  document.getElementById("openrow").hidden = false;
+  location.href = app;
+})();
+</script>
+</body>
+</html>
+`;
+}
+
+export function checkoutPage(
+  kind: "done" | "cancel" | "return",
+  lang: "sv" | "en",
+  signIn: { email: string; app: string | null } | null = null,
+): string {
   const [title, text] = CHECKOUT_TEXT[lang][kind];
+  // COND-16: a buyer without an account is signed in from here.
+  const t = BUYER_TEXT[lang];
+  const buyer = !signIn
+    ? ""
+    : signIn.app
+      ? `<p>${escHtml(t.signIn(signIn.email))}</p>
+<p><a class="button" href="${escHtml(signIn.app)}">${t.open}</a></p>
+<p>${t.later}</p>`
+      : `<p>${escHtml(t.mailed(signIn.email))}</p>`;
   return `<!doctype html>
 <html lang="${lang}">
 <head>
@@ -149,15 +232,13 @@ export function checkoutPage(kind: "done" | "cancel" | "return", lang: "sv" | "e
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <title>${title} · ChoirBird</title>
-<style>
-  :root { color-scheme: light dark; }
-  body { font: 1rem/1.5 system-ui, sans-serif; max-width: 36rem; margin: 2rem auto; padding: 0 1rem; }
-</style>
+<style>${STYLE}</style>
 </head>
 <body>
 <main>
 <h1>${title}</h1>
 <p>${text}</p>
+${buyer}
 </main>
 </body>
 </html>

@@ -5,13 +5,17 @@
   // Panes: General (name, language, appearance, check code), Account (server
   // connection and conductor plan, COND-04/09), Choirs (server and folder
   // choirs, COND-04/07), Rehearsal code (interval and QR join, COND-10/11).
-  import { api, type ConductorInfo, type ConductorSettings } from './api'
+  import { api, type ConductorDevice, type ConductorInfo, type ConductorSeats, type ConductorSettings } from './api'
   import Appearance from './Appearance.svelte'
   import { t, i18n, setLang } from './i18n.svelte'
   import { confirmBox } from './prompts.svelte'
 
   export type Pane = 'general' | 'account' | 'choirs' | 'code'
-  let { onclose, pane: start = 'general' }: { onclose: () => void; pane?: Pane } = $props()
+  let {
+    onclose,
+    pane: start = 'general',
+    signinLink = '',
+  }: { onclose: () => void; pane?: Pane; signinLink?: string } = $props()
 
   // svelte-ignore state_referenced_locally
   let pane: Pane = $state(start)
@@ -40,8 +44,37 @@
     if (reg.server === 'https://' && info.default_server) reg.server = info.default_server
     if (!reg.name) reg.name = info.name
     plan = info.registered ? await api.conductorPlan().catch(() => null) : null
+    await loadAccount()
   }
-  load().catch((e) => (msg = String(e)))
+  // COND-16: Devices and score admins of the signed-in account.
+  let devices: ConductorDevice[] = $state([])
+  let seats: ConductorSeats | null = $state(null)
+  async function loadAccount() {
+    devices = info?.registered ? await api.conductorDevices().catch(() => []) : []
+    seats = info?.registered ? await api.conductorSeats().catch(() => null) : null
+  }
+  // COND-16: a conductorbird://signin link (mail or thank-you page) signs in at once.
+  // svelte-ignore state_referenced_locally
+  const startLink = signinLink
+  load()
+    .then(async () => {
+      if (!startLink) return
+      pane = 'account'
+      await run(async () => {
+        msg = t('acct.signingIn')
+        if (info?.registered) {
+          if (!(await confirmBox(t('acct.switchAsk')))) {
+            msg = ''
+            return
+          }
+          await api.conductorSignOut()
+        }
+        info = await api.conductorSignInLink(startLink)
+        await load()
+        msg = t('acct.signedIn', { email: info?.email ?? '' })
+      })
+    })
+    .catch((e) => (msg = String(e)))
 
   const panes: { id: Pane; icon: string; words: string }[] = [
     { id: 'general', icon: '⚙︎', words: 'name language appearance theme check code namn språk utseende tema kontrollkod' },
@@ -67,6 +100,66 @@
 
   // ------------------------------------------------------------- account
   let reg = $state({ server: 'https://', code: '', name: '', email: '' })
+  // COND-16: sign in by email: a link and a 6-digit code by mail.
+  let signin = $state({ email: '', code: '', sent: false })
+  let adminEmail = $state('')
+  const isOwner = $derived((info as ConductorInfo | null)?.role !== 'admin')
+  const seatsFull = (e: unknown) => String(e).includes('(409)')
+  const sendLink = () =>
+    run(async () => {
+      const email = signin.email.trim()
+      if (!email) return
+      await api.conductorSignInStart(reg.server.trim(), email, i18n.lang)
+      signin.sent = true
+      msg = t('acct.sent', { email })
+    })
+  const signInCode = () =>
+    run(async () => {
+      try {
+        info = await api.conductorSignInCode(reg.server.trim(), signin.email.trim(), signin.code.trim())
+      } catch (e) {
+        msg = seatsFull(e) ? t('acct.seatsFull') : t('choir.failed', { e: String(e) })
+        return
+      }
+      signin = { email: '', code: '', sent: false }
+      await load()
+      msg = t('acct.signedIn', { email: info?.email ?? '' })
+    })
+  const signOut = (switching: boolean) =>
+    run(async () => {
+      if (!(await confirmBox(t(switching ? 'acct.switchAsk' : 'acct.signOutAsk')))) return
+      const told = await api.conductorSignOut()
+      await load()
+      msg = told ? t('acct.signedOut') : t('acct.signedOutOffline')
+      if (switching) document.querySelector<HTMLInputElement>('.settings input[autocomplete="email"]')?.focus()
+    })
+  const revoke = (d: ConductorDevice) =>
+    run(async () => {
+      if (!(await confirmBox(t('acct.revokeAsk', { name: d.name })))) return
+      await api.conductorRevokeDevice(d.device_id)
+      await loadAccount()
+      msg = t('acct.revoked', { name: d.name })
+    })
+  const addAdmin = () =>
+    run(async () => {
+      const email = adminEmail.trim()
+      if (!email) return
+      try {
+        seats = await api.conductorAddAdmin(email)
+      } catch (e) {
+        msg = seatsFull(e) ? t('acct.seatsFull') : t('choir.failed', { e: String(e) })
+        return
+      }
+      adminEmail = ''
+      msg = t('acct.adminAdded', { email })
+    })
+  const removeAdmin = (email: string) =>
+    run(async () => {
+      if (!(await confirmBox(t('acct.removeAdminAsk', { email })))) return
+      seats = await api.conductorRemoveAdmin(email)
+      await loadAccount()
+      msg = t('acct.adminRemoved', { email })
+    })
   type MyPlan = Awaited<ReturnType<typeof api.conductorPlan>>
   let plan: MyPlan | null = $state(null)
   const planDays = $derived(plan?.expires == null ? null : Math.floor((plan.expires - Date.now() / 1000) / 86400))
@@ -223,9 +316,19 @@
     {:else if pane === 'account'}
       {#if info.registered}
         <div class="group">
+          <div class="item"><span>{t('acct.signedInAs')}</span><span class="val">{info.email}</span></div>
+          {#if info.role === 'admin'}
+            <div class="item"><span></span><span class="hint">{t('acct.adminOf', { owner: info.account_email })}</span></div>
+          {/if}
           <div class="item"><span>{t('cond.server')}</span><span class="val">{info.server}</span></div>
           <div class="item"><span>{t('cond.name')}</span><span class="val">{info.name}</span></div>
-          <div class="item"><span>{t('cond.email')}</span><span class="val">{info.email}</span></div>
+          <div class="item">
+            <span></span>
+            <span class="subbtns">
+              <button disabled={busy} onclick={() => signOut(true)}>{t('acct.switch')}</button>
+              <button class="danger" disabled={busy} onclick={() => signOut(false)}>{t('acct.signOut')}</button>
+            </span>
+          </div>
         </div>
         <h4>{t('cond.planTitle')}</h4>
         <div class="group plan">
@@ -272,17 +375,79 @@
           <div class="item"><span></span><button disabled={busy} onclick={refresh}>{t('cond.planRefresh')}</button></div>
         </div>
         {#if plan && plan.plan !== null && plan.expires !== null && !subscribed}<p class="foot">{t('cond.subNote')}</p>{/if}
+        <h4>{t('acct.devices')}</h4>
+        <div class="group devices">
+          {#each devices as d (d.device_id)}
+            <div class="item">
+              <span>{d.name} <span class="hint">{d.current ? t('acct.thisMac') : d.email}</span></span>
+              {#if !d.current && (isOwner || d.email === info.email)}
+                <button disabled={busy} onclick={() => revoke(d)} aria-label={t('acct.revokeOne', { name: d.name })}>{t('acct.signOut')}</button>
+              {/if}
+            </div>
+          {/each}
+        </div>
+        <h4>{t('acct.admins')}</h4>
+        <div class="group admins">
+          <div class="item">
+            <span>{seats?.seats == null ? t('acct.seatsFree') : t('acct.seatsUsed', { used: String(seats.used), seats: String(seats.seats) })}</span>
+          </div>
+          {#each seats?.admins ?? [] as a (a.email)}
+            <div class="item">
+              <span>{a.email}</span>
+              {#if isOwner}
+                <button class="danger" disabled={busy} onclick={() => removeAdmin(a.email)} aria-label={t('acct.removeAdmin', { email: a.email })}
+                  >{t('common.delete')}</button
+                >
+              {/if}
+            </div>
+          {:else}
+            <div class="item"><span class="hint">{t('acct.noAdmins')}</span></div>
+          {/each}
+          {#if isOwner}
+            <div class="item">
+              <label for="admin-email">{t('acct.adminEmail')}</label>
+              <span class="folderctl">
+                <input id="admin-email" type="email" bind:value={adminEmail} autocomplete="off" />
+                <button disabled={busy || !adminEmail.trim()} onclick={addAdmin}>{t('acct.addAdmin')}</button>
+              </span>
+            </div>
+          {/if}
+        </div>
+        <p class="foot">{t('acct.adminsIntro')}{#if !isOwner}{' '}{t('acct.ownerOnly')}{/if}</p>
       {:else}
-        <p class="foot">{t('cond.registerIntro')}</p>
+        <p class="foot">{t('acct.intro')}</p>
         <div class="group">
-          <label class="item"><span>{t('cond.server')}</span><input bind:value={reg.server} autocomplete="url" /></label>
-          <label class="item"><span>{t('cond.code')}</span><input bind:value={reg.code} type="password" autocomplete="off" /></label>
-          <label class="item"><span>{t('cond.name')}</span><input bind:value={reg.name} autocomplete="name" /></label>
-          <label class="item"><span>{t('cond.email')}</span><input bind:value={reg.email} type="email" autocomplete="email" /></label>
+          <label class="item"><span>{t('cond.email')}</span><input bind:value={signin.email} type="email" autocomplete="email" /></label>
+          {#if signin.sent}
+            <label class="item"
+              ><span>{t('acct.code')}</span><input
+                bind:value={signin.code}
+                inputmode="numeric"
+                autocomplete="one-time-code"
+                maxlength="7"
+              /></label
+            >
+          {/if}
         </div>
         <div class="actions">
-          <button class="primary" disabled={busy} onclick={register}>{t('cond.register')}</button>
+          <button class:primary={!signin.sent} disabled={busy || !signin.email.trim()} onclick={sendLink}>{t('acct.send')}</button>
+          {#if signin.sent}
+            <button class="primary" disabled={busy || !signin.code.trim()} onclick={signInCode}>{t('acct.signIn')}</button>
+          {/if}
         </div>
+        <details class="testconn">
+          <summary>{t('acct.testConnect')}</summary>
+          <p class="foot">{t('cond.registerIntro')}</p>
+          <div class="group">
+            <label class="item"><span>{t('cond.server')}</span><input bind:value={reg.server} autocomplete="url" /></label>
+            <label class="item"><span>{t('cond.code')}</span><input bind:value={reg.code} type="password" autocomplete="off" /></label>
+            <label class="item"><span>{t('cond.name')}</span><input bind:value={reg.name} autocomplete="name" /></label>
+            <label class="item"><span>{t('cond.email')}</span><input bind:value={reg.email} type="email" autocomplete="off" /></label>
+          </div>
+          <div class="actions">
+            <button disabled={busy} onclick={register}>{t('cond.register')}</button>
+          </div>
+        </details>
       {/if}
     {:else if pane === 'choirs'}
       {#if info.choirs.length}
@@ -555,6 +720,13 @@
     .switch::after {
       transition: none;
     }
+  }
+  .testconn {
+    margin-top: 1.5rem;
+  }
+  .testconn summary {
+    cursor: pointer;
+    padding: 0.5rem 0;
   }
   .msg {
     margin-top: 0.5rem;

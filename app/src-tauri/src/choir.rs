@@ -157,6 +157,12 @@ mod keychain {
         set_generic_password(SERVICE, &account(path, what), v.as_bytes())
             .map_err(|e| format!("Keychain: {e}"))
     }
+    /// COND-16: sign-out removes the secret (a missing one is fine).
+    #[cfg_attr(test, allow(dead_code))]
+    pub fn delete(path: &std::path::Path, what: &str) {
+        let _ =
+            security_framework::passwords::delete_generic_password(SERVICE, &account(path, what));
+    }
 
     /// Writes to the real login Keychain: run by hand.
     #[test]
@@ -188,7 +194,7 @@ fn load_conductor(p: &std::path::Path) -> ConductorState {
         // with an error instead of making a new key members do not know.
         const MARK: &str = "keychain";
         let plain = |v: &str| !v.is_empty() && v != MARK;
-        if plain(&st.api_key) || plain(&st.signing_seed) {
+        if plain(&st.api_key) || plain(&st.signing_seed) || plain(&st.folder_seed) {
             // From before: move them over (save checks the Keychain kept them).
             let _ = save_conductor(&st, p);
         }
@@ -198,6 +204,9 @@ fn load_conductor(p: &std::path::Path) -> ConductorState {
         if st.signing_seed == MARK {
             st.signing_seed = keychain::get(p, "signing_seed").unwrap_or_else(|| MARK.into());
         }
+        if st.folder_seed == MARK {
+            st.folder_seed = keychain::get(p, "folder_seed").unwrap_or_else(|| MARK.into());
+        }
     }
     st
 }
@@ -205,7 +214,15 @@ fn load_conductor(p: &std::path::Path) -> ConductorState {
 fn save_conductor(st: &ConductorState, p: &std::path::Path) -> Result<(), String> {
     #[cfg(all(target_os = "macos", not(test)))]
     {
-        for (what, v) in [("api_key", &st.api_key), ("signing_seed", &st.signing_seed)] {
+        for (what, v) in [
+            ("api_key", &st.api_key),
+            ("signing_seed", &st.signing_seed),
+            ("folder_seed", &st.folder_seed),
+        ] {
+            // COND-16: signed out: the secret leaves the Keychain too.
+            if v.is_empty() {
+                keychain::delete(p, what);
+            }
             if !v.is_empty() && v != "keychain" {
                 keychain::set(p, what, v)?;
                 if keychain::get(p, what).as_deref() != Some(v.as_str()) {
@@ -214,7 +231,7 @@ fn save_conductor(st: &ConductorState, p: &std::path::Path) -> Result<(), String
             }
         }
         let mut f = st.clone();
-        for v in [&mut f.api_key, &mut f.signing_seed] {
+        for v in [&mut f.api_key, &mut f.signing_seed, &mut f.folder_seed] {
             if !v.is_empty() {
                 *v = "keychain".into();
             }
@@ -331,7 +348,9 @@ pub struct PendingLink(pub std::sync::Mutex<Option<String>>);
 /// Keep an opened URL if it is an invite link; returns it for the event.
 pub fn offer_link(pending: &PendingLink, url: &str) -> Option<String> {
     let ok = (url.starts_with("choirbird://join") && client::parse_invite_link(url).is_some())
-        || (url.starts_with("choirbird://pass") && client::parse_pass_link(url).is_some());
+        || (url.starts_with("choirbird://pass") && client::parse_pass_link(url).is_some())
+        // COND-16: the sign-in link, in ConductorBird.
+        || (is_conductor() && url.starts_with("conductorbird://signin") && client::parse_signin_link(url).is_some());
     if !ok {
         return None;
     }
@@ -542,7 +561,20 @@ pub async fn choir_sync(app: tauri::AppHandle) -> Result<ChoirSyncReport, String
 
 pub fn choir_sync_with<T: Transport>(paths: &Paths, t: &T) -> ChoirSyncReport {
     let mut rep = ChoirSyncReport::default();
-    let ms = Memberships::load(&memberships_path(paths));
+    let mut ms = Memberships::load(&memberships_path(paths));
+    // COND-16: the conductor's signed-in Macs, fetched over TLS; a Mac that
+    // signed out drops out. Offline, the cached list stays.
+    let ids: Vec<String> = ms.choirs.iter().map(|m| m.choir_id.clone()).collect();
+    let mut changed = false;
+    for id in &ids {
+        changed |= cantor_choir::refresh_keys(t, &mut ms, id).unwrap_or(false);
+    }
+    if changed {
+        if let Err(e) = ms.save(&memberships_path(paths)) {
+            rep.errors.push(e);
+        }
+    }
+    let ms = ms;
     let mut incoming: Vec<(String, Vec<u8>)> = Vec::new();
     for m in &ms.choirs {
         match cantor_choir::pull(t, &ms, &m.choir_id) {
@@ -616,6 +648,9 @@ pub struct ConductorView {
     /// The server to suggest when connecting (the ChoirBird clearinghouse).
     default_server: String,
     choirs: Vec<ChoirView>,
+    /// COND-16: the account's owner email, and "owner" or "admin".
+    account_email: String,
+    role: String,
 }
 
 #[derive(Serialize)]
@@ -637,6 +672,16 @@ fn conductor_view(st: &mut ConductorState) -> Result<ConductorView, String> {
         fingerprint: cantor_choir::fingerprint(&key),
         default_server: default_server(),
         public_key: key,
+        account_email: if st.account_email.is_empty() {
+            st.email.clone()
+        } else {
+            st.account_email.clone()
+        },
+        role: if st.is_admin() {
+            "admin".into()
+        } else {
+            "owner".into()
+        },
         choirs: st
             .choirs
             .iter()
@@ -788,6 +833,203 @@ pub async fn conductor_register(
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+// ------------------------------------------------- COND-16 sign in / out
+
+fn check_server(server: &str) -> Result<String, String> {
+    let server = server.trim().trim_end_matches('/').to_string();
+    if !(server.starts_with("https://") || server.starts_with("http://localhost")) {
+        return Err("the server address must start with https://".into());
+    }
+    Ok(server)
+}
+
+/// This Mac's name for the Devices list ("Hans MacBook Air").
+fn device_name() -> String {
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(o) = std::process::Command::new("/usr/sbin/scutil")
+            .args(["--get", "ComputerName"])
+            .output()
+        {
+            let n = String::from_utf8_lossy(&o.stdout).trim().to_string();
+            if !n.is_empty() {
+                return n.chars().take(100).collect();
+            }
+        }
+    }
+    "Mac".into()
+}
+
+/// After signing in: the account's server choirs, beside the folder choirs.
+fn take_server_choirs<T: Transport>(st: &mut ConductorState, t: &T) {
+    if let Ok(list) = Client::new(&st.server, t).choirs(&st.api_key) {
+        st.choirs.retain(|c| c.local);
+        st.choirs.extend(list);
+    }
+}
+
+/// COND-16: mail a sign-in link and code to `email`. The link and code
+/// only work on this Mac (they carry its signing key).
+#[tauri::command]
+pub async fn conductor_sign_in_start(
+    server: String,
+    email: String,
+    lang: String,
+    app: tauri::AppHandle,
+) -> Result<(), String> {
+    use tauri::Manager;
+    need_conductor()?;
+    let server = check_server(&server)?;
+    let paths: Paths = app.state::<Paths>().inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let p = conductor_path(&paths);
+        let mut st = load_conductor(&p);
+        if st.registered() {
+            return Err("sign out first".into());
+        }
+        let key = st.key()?.public();
+        save_conductor(&st, &p)?;
+        let lang = if lang == "sv" { "sv" } else { "en" };
+        Client::new(&server, &Http)
+            .auth_start(&email, &key, &device_name(), lang)
+            .map_err(err)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// COND-16: finish signing in with the mailed link (`token`) or the code.
+pub fn sign_in_with<T: Transport>(
+    paths: &Paths,
+    server: &str,
+    token: &str,
+    email: &str,
+    code: &str,
+    t: &T,
+) -> Result<ConductorView, String> {
+    let server = check_server(server)?;
+    let p = conductor_path(paths);
+    let mut st = load_conductor(&p);
+    if st.registered() {
+        return Err("sign out first".into());
+    }
+    let key = st.key()?.public();
+    let s = Client::new(&server, t)
+        .auth_finish(token, email, code, &key, &device_name())
+        .map_err(err)?;
+    st.signed_in(&server, s);
+    take_server_choirs(&mut st, t);
+    save_conductor(&st, &p)?;
+    conductor_view(&mut st)
+}
+
+#[tauri::command]
+pub async fn conductor_sign_in_finish(
+    server: String,
+    token: String,
+    email: String,
+    code: String,
+    app: tauri::AppHandle,
+) -> Result<ConductorView, String> {
+    use tauri::Manager;
+    need_conductor()?;
+    let paths: Paths = app.state::<Paths>().inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        sign_in_with(&paths, &server, &token, &email, &code, &Http)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// COND-16: sign in from a `conductorbird://signin?…` link (the mail's
+/// link page, or the thank-you page after buying on the website).
+#[tauri::command]
+pub async fn conductor_sign_in_link(
+    link: String,
+    app: tauri::AppHandle,
+) -> Result<ConductorView, String> {
+    let l = client::parse_signin_link(&link).ok_or("this is not a ConductorBird sign-in link")?;
+    conductor_sign_in_finish(l.server, l.token, String::new(), String::new(), app).await
+}
+
+/// COND-16: sign out: the server revokes this Mac, and its keys and server
+/// choirs are removed here. Folder choirs stay. Offline, the Mac is still
+/// signed out here; the device can be revoked later from another Mac.
+pub fn sign_out_with<T: Transport>(paths: &Paths, t: &T) -> Result<bool, String> {
+    let p = conductor_path(paths);
+    let mut st = load_conductor(&p);
+    let revoked = st.registered() && Client::new(&st.server, t).sign_out(&st.api_key).is_ok();
+    st.sign_out();
+    save_conductor(&st, &p)?;
+    Ok(revoked)
+}
+
+#[tauri::command]
+pub async fn conductor_sign_out(app: tauri::AppHandle) -> Result<bool, String> {
+    use tauri::Manager;
+    need_conductor()?;
+    let paths: Paths = app.state::<Paths>().inner().clone();
+    tauri::async_runtime::spawn_blocking(move || sign_out_with(&paths, &Http))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn conductor_devices(app: tauri::AppHandle) -> Result<Vec<client::Device>, String> {
+    join_conductor(with_conductor(&app, true, move |_, st| {
+        Client::new(&st.server, &Http)
+            .devices(&st.api_key)
+            .map_err(err)
+    }))
+    .await
+}
+
+#[tauri::command]
+pub async fn conductor_revoke_device(device: String, app: tauri::AppHandle) -> Result<(), String> {
+    join_conductor(with_conductor(&app, true, move |_, st| {
+        Client::new(&st.server, &Http)
+            .revoke_device(&st.api_key, &device)
+            .map_err(err)
+    }))
+    .await
+}
+
+#[tauri::command]
+pub async fn conductor_seats(app: tauri::AppHandle) -> Result<client::Seats, String> {
+    join_conductor(with_conductor(&app, true, move |_, st| {
+        Client::new(&st.server, &Http)
+            .seats(&st.api_key)
+            .map_err(err)
+    }))
+    .await
+}
+
+#[tauri::command]
+pub async fn conductor_add_admin(
+    email: String,
+    app: tauri::AppHandle,
+) -> Result<client::Seats, String> {
+    join_conductor(with_conductor(&app, true, move |_, st| {
+        Client::new(&st.server, &Http)
+            .add_admin(&st.api_key, &email)
+            .map_err(err)
+    }))
+    .await
+}
+
+#[tauri::command]
+pub async fn conductor_remove_admin(
+    email: String,
+    app: tauri::AppHandle,
+) -> Result<client::Seats, String> {
+    join_conductor(with_conductor(&app, true, move |_, st| {
+        Client::new(&st.server, &Http)
+            .remove_admin(&st.api_key, &email)
+            .map_err(err)
+    }))
+    .await
 }
 
 /// COND-07: the conductor's name without a server (folder-only choirs).
@@ -1212,7 +1454,7 @@ pub fn publish_with<T: Transport>(
     save_store(&lib)?;
     let (_, bundle) = crate::setlist_bundle(paths, setlist)?;
     let signed = st
-        .key()?
+        .signing_key(choir)?
         .sign_bundle(&bundle, choir, &next.set_id, next.version)?;
     if signed.len() as u64 > MAX_BUNDLE {
         return Err("the set is larger than 100 MB".into());
@@ -1274,6 +1516,86 @@ mod cond_e2e {
         }
     }
 
+    /// COND-16: a scripted clearinghouse for sign-in and sign-out.
+    struct Script(std::cell::RefCell<Vec<client::Request>>);
+    impl Transport for Script {
+        fn send(&self, r: client::Request) -> Result<client::Response, String> {
+            let body: &[u8] = if r.url.ends_with("/v1/auth/finish") {
+                br#"{"conductor_id":"c1","key":"DEVKEY","device_id":"d1","email":"helper@x.se","account_email":"boss@x.se","name":"Boss","role":"admin"}"#
+            } else if r.url.ends_with("/v1/choirs") {
+                br#"[{"choir_id":"srv1","name":"Server choir"}]"#
+            } else {
+                br#"{"ok":true}"#
+            };
+            self.0.borrow_mut().push(r);
+            Ok(client::Response {
+                status: 200,
+                body: body.to_vec(),
+            })
+        }
+    }
+
+    #[test]
+    fn cond_16_app_signs_in_by_code_and_out_keeping_folder_choirs() {
+        let mp = paths("signin");
+        let folder = mp.user.join("shared");
+        std::fs::create_dir_all(&folder).unwrap();
+        let p = conductor_path(&mp);
+        let mut st = load_conductor(&p);
+        st.name = "Hans".into();
+        let local = st
+            .create_local_choir("Kören", folder.to_str().unwrap())
+            .unwrap();
+        let card_key = st.key().unwrap().public();
+        save_conductor(&st, &p).unwrap();
+
+        let t = Script(Default::default());
+        let v = sign_in_with(&mp, "https://h.example/", "", "helper@x.se", "123456", &t).unwrap();
+        assert!(v.registered);
+        assert_eq!(
+            (v.account_email.as_str(), v.role.as_str()),
+            ("boss@x.se", "admin")
+        );
+        assert_eq!(v.choirs.len(), 2);
+        let sent = t.0.borrow();
+        let finish: serde_json::Value = serde_json::from_slice(&sent[0].body).unwrap();
+        assert_eq!(finish["device_pubkey"], card_key.as_str(), "this Mac's key");
+        assert_eq!(finish["code"], "123456");
+        assert_eq!(sent[1].bearer.as_deref(), Some("DEVKEY"));
+        drop(sent);
+        assert!(
+            sign_in_with(&mp, "https://h.example", "", "x@x.se", "1", &t).is_err(),
+            "sign out first"
+        );
+
+        assert!(sign_out_with(&mp, &t).unwrap());
+        assert!(t
+            .0
+            .borrow()
+            .last()
+            .unwrap()
+            .url
+            .ends_with("/v1/auth/sign-out"));
+        let after = load_conductor(&p);
+        assert!(!after.registered() && after.api_key.is_empty() && after.signing_seed.is_empty());
+        assert_eq!(after.choirs.len(), 1);
+        assert_eq!(after.choirs[0].choir_id, local.choir_id);
+        let mut after = after;
+        assert_eq!(
+            after.signing_key(&local.choir_id).unwrap().public(),
+            card_key
+        );
+        // The sign-in link from the mail is taken in ConductorBird.
+        let pending = PendingLink::default();
+        let link = "conductorbird://signin?server=https%3A%2F%2Fh.example&t=abcdefghijklmnopqrstuvwxyz012345";
+        assert_eq!(offer_link(&pending, link).as_deref(), Some(link));
+        assert!(offer_link(
+            &pending,
+            "conductorbird://signin?server=http%3A%2F%2Fevil&t=abcdefghijklmnopqrstuvwxyz012345"
+        )
+        .is_none());
+    }
+
     /// The server answers 401: the device was removed or the choir deleted.
     struct Gone;
     impl Transport for Gone {
@@ -1307,6 +1629,7 @@ mod cond_e2e {
                 name: "Anna".into(),
                 part: "Alt".into(),
                 device_key: "D".into(),
+                conductor_keys: None,
             },
         );
         ms.save(&memberships_path(&mp)).unwrap();

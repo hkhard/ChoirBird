@@ -14,13 +14,14 @@ import {
   verifyEd25519,
   verifyTotp,
 } from "./crypto";
-import { checkoutForm, configured, planChange, signatureOk, stripePost, StripeError, type PlanChange, type StripeVars } from "./stripe";
-import { checkoutPage, joinPage, passPage } from "./page";
+import { checkoutForm, configured, planChange, signatureOk, stripeGet, stripePost, StripeError, type PlanChange, type StripeVars } from "./stripe";
+import { checkoutPage, joinPage, passPage, signInPage } from "./page";
+import { sendMail, signInMail, type MailEnv } from "./mail";
 import { bundleStore, type BundleStore } from "./store";
 
 /** COND-15: STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET are wrangler
  *  secrets; the price ids are vars (docs/stripe.md). */
-export interface Env extends StripeVars {
+export interface Env extends StripeVars, MailEnv {
   DB: D1Database;
   /** Bundles in R2 if the account has it, else in KV (src/store.ts). */
   BUNDLES?: R2Bucket;
@@ -33,6 +34,15 @@ export interface Env extends StripeVars {
   /** Optional override of the 100 MB bundle limit (tests). */
   MAX_BUNDLE_BYTES?: string;
 }
+
+/** COND-16: sign-in links and codes live 15 minutes. */
+const AUTH_TTL = 15 * 60;
+/** COND-16: sign-in mails per email, and per IP, per hour. */
+const AUTH_PER_HOUR = 5;
+/** COND-16: signed-in Macs plus score admins per account. */
+const SEATS = 3;
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const PUBKEY_RE = /^[A-Za-z0-9_-]{43}$/;
 
 // Not exported: the Workers runtime refuses named exports from the main
 // module that are not handlers (wrangler dev failed to start).
@@ -111,6 +121,10 @@ interface Conductor {
   id: string;
   name: string;
   public_key: string;
+  /** COND-16: the calling device and who signed in on it. */
+  device_id: string;
+  device_email: string;
+  owner_email: string;
 }
 interface Member {
   id: string;
@@ -122,10 +136,19 @@ type Caller = { kind: "conductor"; conductor: Conductor } | { kind: "member"; me
 
 async function caller(req: Request, env: Env): Promise<Caller> {
   const h = await sha256Hex(bearer(req));
-  const c = await env.DB.prepare("SELECT id, name, public_key FROM conductors WHERE key_hash = ?")
+  // COND-16: one key per device; a revoked device is unknown.
+  const c = await env.DB.prepare(
+    `SELECT c.id, c.name, c.public_key, d.id AS device_id, d.email AS device_email, lower(c.email) AS owner_email, d.last_seen
+     FROM devices d JOIN conductors c ON c.id = d.conductor_id WHERE d.key_hash = ? AND d.revoked = 0`,
+  )
     .bind(h)
-    .first<Conductor>();
-  if (c) return { kind: "conductor", conductor: c };
+    .first<Conductor & { last_seen: number | null }>();
+  if (c) {
+    if ((c.last_seen ?? 0) < now() - 3600)
+      await env.DB.prepare("UPDATE devices SET last_seen = ? WHERE id = ?").bind(now(), c.device_id).run();
+    const { last_seen: _, ...conductor } = c;
+    return { kind: "conductor", conductor };
+  }
   const m = await env.DB.prepare("SELECT id, choir_id, name, part FROM members WHERE key_hash = ? AND revoked = 0")
     .bind(h)
     .first<Member>();
@@ -319,8 +342,23 @@ async function route(req: Request, env: Env): Promise<Response> {
 
   // COND-15: where Stripe Checkout and the portal send the buyer back.
   if (parts[0] === "checkout" && parts.length === 2 && m === "GET" && ["done", "cancel", "return"].includes(parts[1])) {
-    const sv = /^sv\b/i.test(req.headers.get("accept-language") ?? "");
-    return new Response(checkoutPage(parts[1] as "done" | "cancel" | "return", sv ? "sv" : "en"), { headers: htmlHeaders });
+    const lang = /^sv\b/i.test(req.headers.get("accept-language") ?? "") ? "sv" : "en";
+    // COND-16: a buyer from the website (no account yet) gets a one-time
+    // sign-in link for the email Stripe verified.
+    const signIn = parts[1] === "done" ? await checkoutSignIn(env, url, lang) : null;
+    return new Response(checkoutPage(parts[1] as "done" | "cancel" | "return", lang, signIn), { headers: htmlHeaders });
+  }
+
+  // COND-16: the page behind the sign-in link; the token stays in the fragment.
+  if (parts[0] === "a" && parts.length === 1 && m === "GET") {
+    const lang = /^sv\b/i.test(req.headers.get("accept-language") ?? "") ? "sv" : "en";
+    return new Response(signInPage(env.PUBLIC_URL || url.origin, lang), {
+      headers: {
+        ...htmlHeaders,
+        "content-security-policy":
+          "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'",
+      },
+    });
   }
 
   if (parts[0] !== "v1") fail(404, "not_found", "No such route.");
@@ -335,51 +373,95 @@ async function route(req: Request, env: Env): Promise<Response> {
     if (!/^[^\s@]+@[^\s@]+$/.test(email)) fail(400, "bad_field", "Invalid email.");
     const publicKey = str(body, "public_key", 100);
     if (!/^[A-Za-z0-9_-]{43}$/.test(publicKey)) fail(400, "bad_field", "public_key must be a base64url Ed25519 key.");
+    // COND-16: an email is proven by signing in (/v1/auth/start). The
+    // operator's registration code still makes an account at once, for the
+    // UI harness and CI; such accounts have no plan and are not limited.
+    if (!code) fail(401, "sign_in_required", "Sign in with your email: ConductorBird mails you a link and a code.");
+    if (!env.REGISTRATION_CODE || !timingSafeEqual(code, env.REGISTRATION_CODE))
+      fail(401, "bad_registration_code", "Wrong registration code.");
     const id = newId();
     const key = newToken();
-    // The operator's code, or an unused plan for this email.
-    let plan = false;
-    if (code) {
-      if (!env.REGISTRATION_CODE || !timingSafeEqual(code, env.REGISTRATION_CODE))
-        fail(401, "bad_registration_code", "Wrong registration code.");
-    } else {
-      const taken = await env.DB.prepare(
-        "UPDATE entitlements SET conductor_id = ? WHERE email = ? AND conductor_id IS NULL AND (expires IS NULL OR expires > ?)",
-      )
-        .bind(id, email.toLowerCase(), now())
-        .run();
-      // COND-14: an email never seen before gets one free 90-day trial.
-      if (!taken.meta.changes) {
-        const trial = await env.DB.prepare(
-          "INSERT OR IGNORE INTO entitlements (email, plan, source, expires, conductor_id, created, trial_used) VALUES (?, 'conductor', 'trial', ?, ?, ?, 1)",
-        )
-          .bind(email.toLowerCase(), now() + TRIAL_DAYS * 86400, id, now())
-          .run();
-        if (trial.meta.changes) taken.meta.changes = 1;
-      }
-      if (!taken.meta.changes) {
-        const e = await env.DB.prepare("SELECT conductor_id, expires FROM entitlements WHERE email = ?")
-          .bind(email.toLowerCase())
-          .first<{ conductor_id: string | null; expires: number | null }>();
-        if (e?.conductor_id) fail(409, "plan_used", "This email's plan is already connected to a ConductorBird.");
-        if (e) fail(402, "plan_expired", "This email's conductor plan has expired.");
-        fail(402, "no_plan", "No conductor plan for this email. Buy one, or type a registration code.");
-      }
-      plan = true;
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO conductors (id, name, email, public_key, key_hash, created) VALUES (?, ?, ?, ?, ?, ?)").bind(
+        id,
+        name,
+        email,
+        publicKey,
+        `device:${id}`,
+        now(),
+      ),
+      env.DB.prepare(
+        "INSERT INTO devices (id, conductor_id, email, name, public_key, key_hash, created, last_seen) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      ).bind(id, id, email.toLowerCase(), str(body, "device_name", 100, false) || "Mac", publicKey, await sha256Hex(key), now(), now()),
+    ]);
+    return json({ conductor_id: id, key, device_id: id }, 201);
+  }
+
+  // COND-16: sign in by email.
+  if (r[0] === "auth" && r.length === 2 && m === "POST") {
+    if (r[1] === "start") return await authStart(req, env, url);
+    if (r[1] === "finish") return await authFinish(req, env);
+    if (r[1] === "sign-out") {
+      const c = await conductorOnly(req, env);
+      await env.DB.prepare("UPDATE devices SET revoked = 1 WHERE id = ?").bind(c.device_id).run();
+      return json({ ok: true });
     }
-    try {
-      await env.DB.prepare(
-        "INSERT INTO conductors (id, name, email, public_key, key_hash, created) VALUES (?, ?, ?, ?, ?, ?)",
-      )
-        .bind(id, name, email, publicKey, await sha256Hex(key), now())
-        .run();
-    } catch (e) {
-      // Give the plan back if the account could not be made.
-      if (plan)
-        await env.DB.prepare("UPDATE entitlements SET conductor_id = NULL WHERE conductor_id = ?").bind(id).run();
-      throw e;
+  }
+
+  // COND-16: GET /v1/devices, DELETE /v1/devices/:id (the owner revokes
+  // any Mac of the account; a score admin only their own).
+  if (r[0] === "devices" && r.length === 1 && m === "GET") {
+    const c = await conductorOnly(req, env);
+    const rows = await env.DB.prepare(
+      "SELECT id AS device_id, name, email, created, last_seen FROM devices WHERE conductor_id = ? AND revoked = 0 ORDER BY created",
+    )
+      .bind(c.id)
+      .all<Record<string, unknown>>();
+    return json(rows.results.map((d) => ({ ...d, current: d.device_id === c.device_id })));
+  }
+  if (r[0] === "devices" && r.length === 2 && m === "DELETE") {
+    const c = await conductorOnly(req, env);
+    const id = checkId(p(2), "device");
+    const d = await env.DB.prepare("SELECT email FROM devices WHERE id = ? AND conductor_id = ? AND revoked = 0")
+      .bind(id, c.id)
+      .first<{ email: string }>();
+    if (!d) return fail(404, "not_found", "No such device.");
+    if (!isOwner(c) && d.email !== c.device_email) fail(403, "forbidden", "Only the account owner may sign out other Macs.");
+    await env.DB.prepare("UPDATE devices SET revoked = 1 WHERE id = ?").bind(id).run();
+    return json({ ok: true });
+  }
+
+  // COND-16: score admins. GET lists them with the seats; the owner adds
+  // (POST {email}) and removes (DELETE /v1/admins/:email) them.
+  if (r[0] === "admins" && r.length === 1 && m === "GET") {
+    const c = await conductorOnly(req, env);
+    return json(await seatView(env, c));
+  }
+  if (r[0] === "admins" && r.length === 1 && m === "POST") {
+    const c = await conductorOnly(req, env);
+    if (!isOwner(c)) fail(403, "forbidden", "Only the account owner may add score admins.");
+    const body = await readJson(req);
+    const email = str(body, "email", 254).toLowerCase();
+    if (!EMAIL_RE.test(email)) fail(400, "bad_field", "Invalid email.");
+    if (email === c.owner_email) fail(400, "bad_field", "That is the owner's own email.");
+    const known = await env.DB.prepare("SELECT email FROM score_admins WHERE conductor_id = ? AND email = ?").bind(c.id, email).first();
+    if (!known) {
+      const limit = await seatLimit(env, c.id);
+      if (limit !== null && (await seatsUsed(env, c.id)) + 1 > limit)
+        fail(409, "seats_full", `All ${limit} seats are taken. Sign out a Mac or remove a score admin first.`);
+      await env.DB.prepare("INSERT INTO score_admins (conductor_id, email, added) VALUES (?, ?, ?)").bind(c.id, email, now()).run();
     }
-    return json({ conductor_id: id, key }, 201);
+    return json(await seatView(env, c), known ? 200 : 201);
+  }
+  if (r[0] === "admins" && r.length === 2 && m === "DELETE") {
+    const c = await conductorOnly(req, env);
+    if (!isOwner(c)) fail(403, "forbidden", "Only the account owner may remove score admins.");
+    const email = p(2).toLowerCase();
+    const res = await env.DB.prepare("DELETE FROM score_admins WHERE conductor_id = ? AND email = ?").bind(c.id, email).run();
+    if (!res.meta.changes) fail(404, "not_found", "No such score admin.");
+    // Their Macs are signed out with them.
+    await env.DB.prepare("UPDATE devices SET revoked = 1 WHERE conductor_id = ? AND email = ?").bind(c.id, email).run();
+    return json(await seatView(env, c));
   }
 
   // POST /v1/purchases: record a bought conductor plan. Store receipts are
@@ -427,15 +509,19 @@ async function route(req: Request, env: Env): Promise<Response> {
       .first<{ email: string; plan: string; source: string; expires: number | null }>();
     // COND-14: the app shows the test purchase only when it would work.
     const simulation = (who: string | null) => !!who && simulatedFor(env, who);
+    // COND-16: who is signed in on this Mac, and as what.
+    const account = { signed_in_as: c.device_email, role: isOwner(c) ? "owner" : "admin" };
     if (e)
       return json({
         ...e,
+        ...account,
         cancel_at_period_end: !!(e as Record<string, unknown>).cancel_at_period_end,
         manage: !!(e as Record<string, unknown>).manage,
         simulation: simulation(e.email),
       });
     const me = await env.DB.prepare("SELECT email FROM conductors WHERE id = ?").bind(c.id).first<{ email: string }>();
     return json({
+      ...account,
       email: me?.email ?? null,
       plan: null,
       source: "code",
@@ -580,6 +666,17 @@ async function route(req: Request, env: Env): Promise<Response> {
       if (step !== 30 && step !== 60 && step !== 180) fail(400, "bad_field", "code_step must be 30, 60 or 180.");
       await env.DB.prepare("UPDATE choirs SET code_step = ? WHERE id = ?").bind(step, choirId).run();
       return json({ choir_id: choirId, code_step: step });
+    }
+
+    // COND-16: GET /v1/choirs/:id/keys: the Ed25519 keys of the conductor's
+    // signed-in Macs. Members trust a set signed by any of them; a revoked
+    // Mac's key drops out of this list.
+    if (sub === "keys" && r.length === 3 && m === "GET") {
+      await choirReader(req, env, choirId);
+      const ch = await env.DB.prepare("SELECT conductor_id FROM choirs WHERE id = ?").bind(choirId).first<{ conductor_id: string }>();
+      return new Response(JSON.stringify({ keys: await activeKeys(env, ch!.conductor_id) }), {
+        headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
+      });
     }
 
     if (sub === "members" && r.length === 3 && m === "GET") {
@@ -805,6 +902,7 @@ interface ChoirJoinRow {
   code_step: number;
   conductor_name: string;
   public_key: string;
+  conductor_id: string;
 }
 
 /** COND-11: a pass is "v1.<choir>.<exp>.<sig>", the conductor's Ed25519
@@ -822,7 +920,7 @@ async function passJoin(req: Request, env: Env): Promise<Response> {
   const [, choirId, expS, sig] = m!;
   const exp = Number(expS);
   const choir = await env.DB.prepare(
-    `SELECT ch.id, ch.name, ch.rehearsal_secret, ch.code_step, co.name AS conductor_name, co.public_key
+    `SELECT ch.id, ch.name, ch.rehearsal_secret, ch.code_step, co.name AS conductor_name, co.public_key, co.id AS conductor_id
      FROM choirs ch JOIN conductors co ON co.id = ch.conductor_id WHERE ch.id = ?`,
   )
     .bind(choirId)
@@ -830,8 +928,11 @@ async function passJoin(req: Request, env: Env): Promise<Response> {
   if (!choir) return fail(404, "not_found", "No such choir.");
   if (exp < now()) fail(410, "expired", "This join code has expired. Scan the one on the screen now.");
   if (exp > now() + 2 * choir.code_step + 60) fail(400, "bad_pass", "This join code is not valid.");
-  if (!(await verifyEd25519(choir.public_key, `choirbird-join-pass\n${choirId}\n${exp}`, sig)))
-    fail(401, "bad_pass", "This join code is not valid.");
+  // COND-16: signed by any of the conductor's signed-in Macs.
+  const keys = await activeKeys(env, choir.conductor_id, choir.public_key);
+  let signed = false;
+  for (const k of keys) if (await verifyEd25519(k, `choirbird-join-pass\n${choirId}\n${exp}`, sig)) signed = true;
+  if (!signed) fail(401, "bad_pass", "This join code is not valid.");
   const memberId = newId();
   const deviceKey = newToken();
   await env.DB.prepare(
@@ -843,7 +944,8 @@ async function passJoin(req: Request, env: Env): Promise<Response> {
     choir_id: choir.id,
     choir_name: choir.name,
     conductor_name: choir.conductor_name,
-    conductor_key: choir.public_key,
+    conductor_key: keys[0],
+    conductor_keys: keys,
     member_id: memberId,
     name,
     part,
@@ -859,7 +961,7 @@ async function admit(env: Env, inv: InviteRow, secret: string, deviceName: strin
   if (inv.expires < now()) fail(410, "expired", "This invite has expired.");
 
   const choir = await env.DB.prepare(
-    `SELECT ch.id, ch.name, ch.rehearsal_secret, ch.code_step, co.name AS conductor_name, co.public_key
+    `SELECT ch.id, ch.name, ch.rehearsal_secret, ch.code_step, co.name AS conductor_name, co.public_key, co.id AS conductor_id
      FROM choirs ch JOIN conductors co ON co.id = ch.conductor_id WHERE ch.id = ?`,
   )
     .bind(inv.choir_id)
@@ -882,6 +984,7 @@ async function admit(env: Env, inv: InviteRow, secret: string, deviceName: strin
   const claim = await env.DB.prepare("UPDATE invites SET used = 1 WHERE id = ? AND used = 0").bind(inviteId).run();
   if (!claim.meta.changes) fail(410, "used", "This invite has already been used.");
 
+  const keys = await activeKeys(env, choir.conductor_id, choir.public_key);
   const memberId = newId();
   const deviceKey = newToken();
   await env.DB.prepare(
@@ -893,12 +996,282 @@ async function admit(env: Env, inv: InviteRow, secret: string, deviceName: strin
     choir_id: choir.id,
     choir_name: choir.name,
     conductor_name: choir.conductor_name,
-    conductor_key: choir.public_key,
+    conductor_key: keys[0],
+    conductor_keys: keys,
     member_id: memberId,
     name: inv.name,
     part: inv.part,
     device_key: deviceKey,
   });
+}
+
+// ------------------------------------------------------------ COND-16
+
+function isOwner(c: Conductor): boolean {
+  return c.device_email === c.owner_email;
+}
+
+/** The Ed25519 keys of the account's signed-in Macs, `primary` (the key
+ *  the account was made with) first while it is still signed in. */
+async function activeKeys(env: Env, conductorId: string, primary?: string): Promise<string[]> {
+  const rows = await env.DB.prepare("SELECT public_key FROM devices WHERE conductor_id = ? AND revoked = 0 ORDER BY created")
+    .bind(conductorId)
+    .all<{ public_key: string }>();
+  const keys = [...new Set(rows.results.map((r) => r.public_key))];
+  if (primary && keys.includes(primary)) return [primary, ...keys.filter((k) => k !== primary)];
+  return keys;
+}
+
+/** Seats of an account: 3 with a plan; no limit for the operator's free
+ *  plan and for registration-code accounts (no plan). */
+async function seatLimit(env: Env, conductorId: string): Promise<number | null> {
+  const e = await env.DB.prepare("SELECT source FROM entitlements WHERE conductor_id = ?").bind(conductorId).first<{ source: string }>();
+  if (!e || e.source === "owner_free") return null;
+  return SEATS;
+}
+
+/** Seats taken: each signed-in Mac of the owner, and each score admin
+ *  (one seat per admin, or one per signed-in Mac if they use more). */
+async function seatsUsed(env: Env, conductorId: string): Promise<number> {
+  const r = await env.DB.prepare(
+    `SELECT
+       (SELECT COUNT(*) FROM devices d JOIN conductors c ON c.id = d.conductor_id
+          WHERE d.conductor_id = ?1 AND d.revoked = 0 AND d.email = lower(c.email))
+     + (SELECT COALESCE(SUM(MAX(1, (SELECT COUNT(*) FROM devices d
+          WHERE d.conductor_id = ?1 AND d.revoked = 0 AND d.email = a.email))), 0)
+          FROM score_admins a WHERE a.conductor_id = ?1) AS used`,
+  )
+    .bind(conductorId)
+    .first<{ used: number }>();
+  return r?.used ?? 0;
+}
+
+async function seatView(env: Env, c: Conductor) {
+  const admins = await env.DB.prepare(
+    `SELECT a.email, a.added, (SELECT COUNT(*) FROM devices d WHERE d.conductor_id = a.conductor_id AND d.revoked = 0 AND d.email = a.email) AS devices
+     FROM score_admins a WHERE a.conductor_id = ? ORDER BY a.added`,
+  )
+    .bind(c.id)
+    .all<{ email: string; added: number; devices: number }>();
+  return {
+    owner: c.owner_email,
+    role: isOwner(c) ? "owner" : "admin",
+    seats: await seatLimit(env, c.id),
+    used: await seatsUsed(env, c.id),
+    admins: admins.results,
+  };
+}
+
+function sixDigits(): string {
+  const b = randomBytes(4);
+  const n = ((b[0] << 24) | (b[1] << 16) | (b[2] << 8) | b[3]) >>> 0;
+  return String(n % 1_000_000).padStart(6, "0");
+}
+
+const codeHash = (id: string, code: string) => sha256Hex(`${id}:${code}`);
+const base = (env: Env, url: URL) => (env.PUBLIC_URL || url.origin).replace(/\/+$/, "");
+
+/** POST /v1/auth/start {email, device_pubkey, device_name?, lang?}: mail a
+ *  sign-in link and code. The same answer for every address (no account
+ *  enumeration); 429 after 5 mails per email or per IP in an hour. */
+async function authStart(req: Request, env: Env, url: URL): Promise<Response> {
+  const body = await readJson(req);
+  const email = str(body, "email", 254).toLowerCase();
+  if (!EMAIL_RE.test(email)) fail(400, "bad_field", "Invalid email.");
+  const pubkey = str(body, "device_pubkey", 100);
+  if (!PUBKEY_RE.test(pubkey)) fail(400, "bad_field", "device_pubkey must be a base64url Ed25519 key.");
+  const deviceName = str(body, "device_name", 100, false) || "Mac";
+  const lang = body.lang === "sv" ? "sv" : "en";
+  const ipHash = await sha256Hex(`ip:${req.headers.get("cf-connecting-ip") ?? ""}`);
+  const since = now() - 3600;
+  const n = await env.DB.prepare(
+    `SELECT (SELECT COUNT(*) FROM auth_requests WHERE email = ?1 AND source = 'mail' AND created > ?3) AS by_email,
+            (SELECT COUNT(*) FROM auth_requests WHERE ip_hash = ?2 AND source = 'mail' AND created > ?3) AS by_ip`,
+  )
+    .bind(email, ipHash, since)
+    .first<{ by_email: number; by_ip: number }>();
+  if ((n?.by_email ?? 0) >= AUTH_PER_HOUR || (n?.by_ip ?? 0) >= AUTH_PER_HOUR)
+    fail(429, "rate_limited", "Too many sign-in mails. Wait an hour, or use the newest mail you got.");
+  const id = newId();
+  const token = newToken();
+  const code = sixDigits();
+  await env.DB.prepare(
+    `INSERT INTO auth_requests (id, email, device_name, device_pubkey, token_hash, code_hash, ip_hash, source, expires, created)
+     VALUES (?, ?, ?, ?, ?, ?, ?, 'mail', ?, ?)`,
+  )
+    .bind(id, email, deviceName, pubkey, await sha256Hex(token), await codeHash(id, code), ipHash, now() + AUTH_TTL, now())
+    .run();
+  await sendMail(env, signInMail(email, `${base(env, url)}/a#${token}`, code, lang));
+  return json({ ok: true, expires_in: AUTH_TTL }, 202);
+}
+
+interface AuthRow {
+  id: string;
+  email: string;
+  device_name: string;
+  device_pubkey: string;
+  code_hash: string;
+  expires: number;
+  used: number;
+  failures: number;
+}
+
+type Account = { id: string; name: string; owner: string };
+
+/** The account an email signs in to: its own (by plan, then the oldest
+ *  conductor with that email), else the account it is a score admin of. */
+async function findAccount(env: Env, email: string): Promise<Account | null> {
+  return (
+    (await env.DB.prepare(
+      "SELECT c.id, c.name, lower(c.email) AS owner FROM entitlements e JOIN conductors c ON c.id = e.conductor_id WHERE e.email = ?",
+    )
+      .bind(email)
+      .first<Account>()) ??
+    (await env.DB.prepare("SELECT id, name, lower(email) AS owner FROM conductors WHERE lower(email) = ? ORDER BY created LIMIT 1")
+      .bind(email)
+      .first<Account>()) ??
+    // A plan bought for this email (not yet used) makes its own account.
+    ((await env.DB.prepare("SELECT email FROM entitlements WHERE email = ? AND conductor_id IS NULL").bind(email).first())
+      ? null
+      : await env.DB.prepare(
+          `SELECT c.id, c.name, lower(c.email) AS owner FROM score_admins a JOIN conductors c ON c.id = a.conductor_id
+       WHERE a.email = ? ORDER BY a.added LIMIT 1`,
+        )
+          .bind(email)
+          .first<Account>())
+  );
+}
+
+/** POST /v1/auth/finish {token | email+code, device_pubkey, device_name?,
+ *  name?}: a new device key for the account of the email. */
+async function authFinish(req: Request, env: Env): Promise<Response> {
+  const body = await readJson(req);
+  const pubkey = str(body, "device_pubkey", 100);
+  if (!PUBKEY_RE.test(pubkey)) fail(400, "bad_field", "device_pubkey must be a base64url Ed25519 key.");
+  const token = str(body, "token", 100, false);
+  let row: AuthRow | null;
+  if (token) {
+    row = await env.DB.prepare("SELECT * FROM auth_requests WHERE token_hash = ?").bind(await sha256Hex(token)).first<AuthRow>();
+    if (!row) return fail(401, "bad_token", "This sign-in link is not valid. Ask for a new one.");
+  } else {
+    const email = str(body, "email", 254).toLowerCase();
+    const code = str(body, "code", 20).replace(/\s/g, "");
+    if (!/^\d{6}$/.test(code)) fail(400, "bad_field", "The code has 6 digits.");
+    row = await env.DB.prepare("SELECT * FROM auth_requests WHERE email = ? AND used = 0 ORDER BY created DESC LIMIT 1")
+      .bind(email)
+      .first<AuthRow>();
+    if (!row) return fail(401, "bad_code", "Wrong or old code. Ask for a new one.");
+    if (row.failures >= MAX_FAILURES) fail(423, "locked", "Too many wrong codes. Ask for a new one.");
+    if (row.device_pubkey && row.device_pubkey !== pubkey) fail(403, "wrong_device", "This code was asked for on another Mac.");
+    if (!timingSafeEqual(await codeHash(row.id, code), row.code_hash)) {
+      await env.DB.prepare("UPDATE auth_requests SET failures = failures + 1 WHERE id = ?").bind(row.id).run();
+      fail(401, "bad_code", "Wrong or old code. Ask for a new one.");
+    }
+  }
+  if (row!.used) fail(410, "used", "This sign-in link was already used. Ask for a new one.");
+  if (row!.expires < now()) fail(410, "expired", "This sign-in link has expired. Ask for a new one.");
+  if (row!.device_pubkey && row!.device_pubkey !== pubkey)
+    fail(403, "wrong_device", "This link was asked for on another Mac. Open it there, or ask for a new one here.");
+  const r = row!;
+  const email = r.email;
+  const deviceName = str(body, "device_name", 100, false) || r.device_name || "Mac";
+
+  let account = await findAccount(env, email);
+  if (account) {
+    const limit = await seatLimit(env, account.id);
+    if (limit !== null) {
+      // This Mac signing in again replaces its old device row (no new seat).
+      const n = await env.DB.prepare(
+        `SELECT SUM(public_key = ?3) AS same, SUM(email = ?2 AND public_key != ?3) AS mine
+         FROM devices WHERE conductor_id = ?1 AND revoked = 0`,
+      )
+        .bind(account.id, email, pubkey)
+        .first<{ same: number | null; mine: number | null }>();
+      const extra = email !== account.owner && (n?.mine ?? 0) === 0 ? 0 : 1;
+      const same = email === account.owner || (n?.mine ?? 0) > 0 ? (n?.same ?? 0) : 0;
+      if ((await seatsUsed(env, account.id)) - same + extra > limit)
+        fail(409, "seats_full", `All ${limit} seats of this account are in use. Sign out another Mac in Settings, Account, Devices.`);
+    }
+  }
+  const claim = await env.DB.prepare("UPDATE auth_requests SET used = 1 WHERE id = ? AND used = 0").bind(r.id).run();
+  if (!claim.meta.changes) fail(410, "used", "This sign-in link was already used. Ask for a new one.");
+  if (account)
+    await env.DB.prepare("UPDATE devices SET revoked = 1 WHERE conductor_id = ? AND public_key = ? AND revoked = 0")
+      .bind(account.id, pubkey)
+      .run();
+
+  if (!account) {
+    // A new account. COND-14: its trial starts now, after the link worked.
+    const id = newId();
+    const name = str(body, "name", 200, false) || email.split("@")[0];
+    await env.DB.prepare("INSERT INTO conductors (id, name, email, public_key, key_hash, created) VALUES (?, ?, ?, ?, ?, ?)")
+      .bind(id, name, email, pubkey, `device:${id}`, now())
+      .run();
+    account = { id, name, owner: email };
+  }
+  if (email === account.owner) {
+    const bound = await env.DB.prepare("UPDATE entitlements SET conductor_id = ? WHERE email = ? AND conductor_id IS NULL")
+      .bind(account.id, email)
+      .run();
+    if (!bound.meta.changes)
+      await env.DB.prepare(
+        "INSERT OR IGNORE INTO entitlements (email, plan, source, expires, conductor_id, created, trial_used) VALUES (?, 'conductor', 'trial', ?, ?, ?, 1)",
+      )
+        .bind(email, now() + TRIAL_DAYS * 86400, account.id, now())
+        .run();
+  }
+  const deviceId = newId();
+  const key = newToken();
+  await env.DB.prepare(
+    "INSERT INTO devices (id, conductor_id, email, name, public_key, key_hash, created, last_seen) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+  )
+    .bind(deviceId, account.id, email, deviceName, pubkey, await sha256Hex(key), now(), now())
+    .run();
+  return json({
+    conductor_id: account.id,
+    key,
+    device_id: deviceId,
+    email,
+    account_email: account.owner,
+    name: account.name,
+    role: email === account.owner ? "owner" : "admin",
+  });
+}
+
+/** COND-16: the thank-you page of a checkout from the website signs the
+ *  buyer in: a one-time token for the email Stripe verified, shown as
+ *  "Open in ConductorBird" and mailed. Not when bought inside the app
+ *  (the session refers to a conductor) or for an old or unpaid session. */
+async function checkoutSignIn(env: Env, url: URL, lang: "sv" | "en"): Promise<{ email: string; app: string | null } | null> {
+  const sid = url.searchParams.get("session_id") ?? "";
+  if (!/^cs_[A-Za-z0-9_]{10,200}$/.test(sid) || !(env.STRIPE_SECRET_KEY ?? "").trim()) return null;
+  let s: any;
+  try {
+    s = await stripeGet(env, `/v1/checkout/sessions/${sid}`);
+  } catch (e) {
+    console.error(`checkout page: ${String(e)}`);
+    return null;
+  }
+  if (s?.status !== "complete" || typeof s.created !== "number" || s.created < now() - 86400) return null;
+  const ref = typeof s.client_reference_id === "string" ? s.client_reference_id : "";
+  if (ref && (await env.DB.prepare("SELECT id FROM conductors WHERE id = ?").bind(ref).first())) return null;
+  const email = String(s.customer_details?.email ?? s.metadata?.email ?? "").toLowerCase();
+  if (!EMAIL_RE.test(email) || email.length > 254) return null;
+  const id = `cs-${(await sha256Hex(sid)).slice(0, 32)}`;
+  const seen = await env.DB.prepare("SELECT used FROM auth_requests WHERE id = ?").bind(id).first<{ used: number }>();
+  // Shown once; a reload points to the mail (the token is only stored hashed).
+  if (seen) return seen.used ? null : { email, app: null };
+  const token = newToken();
+  const code = sixDigits();
+  await env.DB.prepare(
+    `INSERT INTO auth_requests (id, email, device_name, device_pubkey, token_hash, code_hash, ip_hash, source, expires, created)
+     VALUES (?, ?, 'Mac', '', ?, ?, '', 'checkout', ?, ?)`,
+  )
+    .bind(id, email, await sha256Hex(token), await codeHash(id, code), now() + AUTH_TTL, now())
+    .run();
+  const b = base(env, url);
+  await sendMail(env, signInMail(email, `${b}/a#${token}`, code, lang));
+  return { email, app: `conductorbird://signin?server=${encodeURIComponent(b)}&t=${token}` };
 }
 
 export default {

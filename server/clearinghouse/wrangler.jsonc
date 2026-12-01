@@ -28,5 +28,10 @@
     }
   ],
   "kv_namespaces": [{ "binding": "BUNDLES_KV", "id": "2054269125594c778352121ea4490cc6" }],
+  // COND-16: sign-in mail with Cloudflare Email Service. nikielhard.se was
+  // onboarded to Email Sending on 2026-12-01 (`wrangler email sending
+  // enable nikielhard.se`; DKIM selector cf-bounce, return path
+  // cf-bounce.nikielhard.se). Only this sender is allowed.
+  "send_email": [{ "name": "EMAIL", "allowed_sender_addresses": ["no-reply@nikielhard.se"] }],
   "observability": { "logs": { "enabled": true } }
 }

@@ -19,6 +19,8 @@ export default defineConfig({
           STRIPE_PRICE_MONTHLY: "price_month1",
           STRIPE_PRICE_YEARLY: "price_year1",
           MAX_BUNDLE_BYTES: "1024",
+          // COND-16: sign-in mails go to KV ("test-mail:<to>"), not out.
+          MAIL_TEST: "1",
           TEST_MIGRATIONS: await readD1Migrations("./migrations"),
         },
       },

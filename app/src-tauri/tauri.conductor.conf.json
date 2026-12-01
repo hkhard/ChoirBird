@@ -15,7 +15,9 @@
   "plugins": {
     "deep-link": {
       "desktop": {
-        "schemes": []
+        "schemes": [
+          "conductorbird"
+        ]
       },
       "mobile": []
     }

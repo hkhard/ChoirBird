@@ -148,6 +148,10 @@ pub struct Joined {
     pub name: String,
     pub part: String,
     pub device_key: String,
+    /// COND-16: the Ed25519 keys of the conductor's signed-in Macs (any of
+    /// them may sign sets). `None` from servers before COND-16.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conductor_keys: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -342,6 +346,121 @@ impl<'a, T: Transport> Client<'a, T> {
     pub fn billing_portal(&self, key: &str) -> Result<String, ApiError> {
         let c: Checkout = self.json("POST", "/v1/billing-portal", Some(key), None)?;
         Ok(c.url)
+    }
+
+    /// COND-16: mail a sign-in link and a 6-digit code to `email`, bound to
+    /// this Mac's signing key. The answer is the same for every address.
+    pub fn auth_start(
+        &self,
+        email: &str,
+        device_pubkey: &str,
+        device_name: &str,
+        lang: &str,
+    ) -> Result<(), ApiError> {
+        self.call(
+            "POST",
+            "/v1/auth/start",
+            None,
+            Some(
+                serde_json::to_vec(&serde_json::json!({
+                    "email": email.trim(),
+                    "device_pubkey": device_pubkey,
+                    "device_name": device_name,
+                    "lang": lang,
+                }))
+                .expect("json"),
+            ),
+            Some("application/json"),
+            Vec::new(),
+        )
+        .map(|_| ())
+    }
+
+    /// COND-16: finish signing in with the link's token, or with `email`
+    /// and the 6-digit code (`token` empty).
+    pub fn auth_finish(
+        &self,
+        token: &str,
+        email: &str,
+        code: &str,
+        device_pubkey: &str,
+        device_name: &str,
+    ) -> Result<SignedIn, ApiError> {
+        let body = if token.is_empty() {
+            serde_json::json!({ "email": email.trim(), "code": code.trim(), "device_pubkey": device_pubkey, "device_name": device_name })
+        } else {
+            serde_json::json!({ "token": token, "device_pubkey": device_pubkey, "device_name": device_name })
+        };
+        self.json("POST", "/v1/auth/finish", None, Some(body))
+    }
+
+    /// COND-16: sign this Mac out (its key stops working).
+    pub fn sign_out(&self, key: &str) -> Result<(), ApiError> {
+        self.call(
+            "POST",
+            "/v1/auth/sign-out",
+            Some(key),
+            None,
+            None,
+            Vec::new(),
+        )
+        .map(|_| ())
+    }
+
+    /// COND-16: the signed-in Macs of the account.
+    pub fn devices(&self, key: &str) -> Result<Vec<Device>, ApiError> {
+        self.json("GET", "/v1/devices", Some(key), None)
+    }
+
+    /// COND-16: sign another Mac out (owner: any; score admin: their own).
+    pub fn revoke_device(&self, key: &str, device: &str) -> Result<(), ApiError> {
+        need_id(device)?;
+        self.call(
+            "DELETE",
+            &format!("/v1/devices/{device}"),
+            Some(key),
+            None,
+            None,
+            Vec::new(),
+        )
+        .map(|_| ())
+    }
+
+    /// COND-16: seats and score admins of the account.
+    pub fn seats(&self, key: &str) -> Result<Seats, ApiError> {
+        self.json("GET", "/v1/admins", Some(key), None)
+    }
+
+    /// COND-16: the owner adds a score admin (409 `seats_full`).
+    pub fn add_admin(&self, key: &str, email: &str) -> Result<Seats, ApiError> {
+        self.json(
+            "POST",
+            "/v1/admins",
+            Some(key),
+            Some(serde_json::json!({ "email": email.trim() })),
+        )
+    }
+
+    /// COND-16: the owner removes a score admin; their Macs are signed out.
+    pub fn remove_admin(&self, key: &str, email: &str) -> Result<Seats, ApiError> {
+        self.json(
+            "DELETE",
+            &format!("/v1/admins/{}", uri_encode(email.trim())),
+            Some(key),
+            None,
+        )
+    }
+
+    /// COND-16: the keys of the conductor's signed-in Macs, for a member
+    /// (or the conductor) of `choir`.
+    pub fn conductor_keys(&self, key: &str, choir: &str) -> Result<Vec<String>, ApiError> {
+        need_id(choir)?;
+        #[derive(Deserialize)]
+        struct Keys {
+            keys: Vec<String>,
+        }
+        let k: Keys = self.json("GET", &format!("/v1/choirs/{choir}/keys"), Some(key), None)?;
+        Ok(k.keys)
     }
 
     pub fn create_choir(&self, key: &str, name: &str) -> Result<Choir, ApiError> {
@@ -539,6 +658,89 @@ impl<'a, T: Transport> Client<'a, T> {
     }
 }
 
+/// COND-16: a Mac signed in by email. `role` is "owner" or "admin" (a
+/// score admin of `account_email`'s account).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SignedIn {
+    pub conductor_id: String,
+    pub key: String,
+    #[serde(default)]
+    pub device_id: String,
+    pub email: String,
+    #[serde(default)]
+    pub account_email: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub role: String,
+}
+
+/// COND-16: one signed-in Mac of the account.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Device {
+    pub device_id: String,
+    pub name: String,
+    pub email: String,
+    #[serde(default, deserialize_with = "str_or_num")]
+    pub created: String,
+    #[serde(default, deserialize_with = "str_or_num")]
+    pub last_seen: String,
+    #[serde(default)]
+    pub current: bool,
+}
+
+/// COND-16: a score admin.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Admin {
+    pub email: String,
+    #[serde(default, deserialize_with = "str_or_num")]
+    pub added: String,
+    #[serde(default)]
+    pub devices: u64,
+}
+
+/// COND-16: seats of the account (`seats` `None` = no limit).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Seats {
+    pub owner: String,
+    pub role: String,
+    pub seats: Option<u64>,
+    pub used: u64,
+    pub admins: Vec<Admin>,
+}
+
+/// COND-16: a sign-in link taken apart:
+/// `conductorbird://signin?server=<url>&t=<token>` or `https://<server>/a#<token>`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SignInLink {
+    pub server: String,
+    pub token: String,
+}
+
+pub fn parse_signin_link(s: &str) -> Option<SignInLink> {
+    let s: String = s.chars().filter(|c| !c.is_whitespace()).collect();
+    let link = if let Some(q) = s.strip_prefix("conductorbird://signin?") {
+        SignInLink {
+            server: query_param(q, "server")?,
+            token: query_param(q, "t")?,
+        }
+    } else {
+        let (base, token) = s.split_once('#')?;
+        SignInLink {
+            server: base.strip_suffix("/a")?.to_string(),
+            token: token.to_string(),
+        }
+    };
+    let server_ok = link.server.starts_with("https://")
+        || link.server.starts_with("http://localhost")
+        || link.server.starts_with("http://127.0.0.1");
+    let t = &link.token;
+    let token_ok = (20..=100).contains(&t.len())
+        && t.chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    (server_ok && token_ok).then_some(link)
+}
+
 /// COND-09: a conductor plan. `expires` is Unix seconds, `None` = never.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Plan {
@@ -569,6 +771,11 @@ pub struct MyPlan {
     pub manage: bool,
     #[serde(default)]
     pub simulation: bool,
+    /// COND-16: who is signed in on this Mac, and "owner" or "admin".
+    #[serde(default)]
+    pub signed_in_as: Option<String>,
+    #[serde(default)]
+    pub role: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -830,6 +1037,78 @@ pub(crate) mod tests {
             assert!(parse_invite_link(bad).is_none(), "{bad}");
         }
         assert!(parse_invite_link("http://localhost:8787/j/a#b").is_some());
+    }
+
+    #[test]
+    fn cond_16_client_sign_in_calls_and_signin_links() {
+        let f = Fake::new(vec![
+            ok(r#"{"ok":true,"expires_in":900}"#),
+            ok(
+                r#"{"conductor_id":"c1","key":"K","device_id":"d1","email":"a@x.se","account_email":"a@x.se","name":"A","role":"owner"}"#,
+            ),
+            ok(
+                r#"[{"device_id":"d1","name":"MacBook","email":"a@x.se","created":1,"last_seen":null,"current":true}]"#,
+            ),
+            ok(
+                r#"{"owner":"a@x.se","role":"owner","seats":3,"used":2,"admins":[{"email":"b@x.se","added":5,"devices":0}]}"#,
+            ),
+            ok(r#"{"owner":"a@x.se","role":"owner","seats":null,"used":1,"admins":[]}"#),
+            ok(r#"{"ok":true}"#),
+            ok(r#"{"ok":true}"#),
+        ]);
+        let c = Client::new("https://h.example", &f);
+        c.auth_start(" a@x.se ", "PK", "MacBook", "sv").unwrap();
+        let s = c
+            .auth_finish("", "a@x.se", " 123456 ", "PK", "MacBook")
+            .unwrap();
+        assert_eq!((s.device_id.as_str(), s.role.as_str()), ("d1", "owner"));
+        let d = c.devices("K").unwrap();
+        assert!(d[0].current && d[0].last_seen.is_empty());
+        assert_eq!(
+            c.add_admin("K", "b@x.se").unwrap().admins[0].email,
+            "b@x.se"
+        );
+        assert_eq!(c.remove_admin("K", "b+1@x.se").unwrap().seats, None);
+        c.revoke_device("K", "d1").unwrap();
+        c.sign_out("K").unwrap();
+        let sent = f.sent.borrow();
+        let body = |i: usize| serde_json::from_slice::<serde_json::Value>(&sent[i].body).unwrap();
+        assert_eq!(sent[0].url, "https://h.example/v1/auth/start");
+        assert_eq!(body(0)["email"], "a@x.se");
+        assert_eq!(body(0)["lang"], "sv");
+        assert_eq!(body(1)["code"], "123456");
+        assert!(body(1).get("token").is_none());
+        assert_eq!(sent[4].url, "https://h.example/v1/admins/b%2B1%40x.se");
+        assert_eq!(
+            (sent[5].method, sent[5].url.as_str()),
+            ("DELETE", "https://h.example/v1/devices/d1")
+        );
+        assert_eq!(sent[6].url, "https://h.example/v1/auth/sign-out");
+        assert!(c.revoke_device("K", "../x").is_err());
+
+        let t = "abcdefghijklmnopqrstuvwxyz_-0123456789AB";
+        let l = parse_signin_link(&format!(
+            "conductorbird://signin?server=https%3A%2F%2Fh.example&t={t}"
+        ))
+        .unwrap();
+        assert_eq!(
+            (l.server.as_str(), l.token.as_str()),
+            ("https://h.example", t)
+        );
+        assert_eq!(
+            parse_signin_link(&format!("https://h.example/a#{t}"))
+                .unwrap()
+                .server,
+            "https://h.example"
+        );
+        for bad in [
+            format!("conductorbird://signin?server=http%3A%2F%2Fevil.example&t={t}"),
+            "conductorbird://signin?server=https%3A%2F%2Fh.example&t=short".to_string(),
+            format!("conductorbird://signin?server=https%3A%2F%2Fh.example&t={t}%3Cx"),
+            "https://h.example/a#short".to_string(),
+        ] {
+            assert!(parse_signin_link(&bad).is_none(), "{bad}");
+        }
     }
 
     #[test]

@@ -196,8 +196,16 @@
   }
   // COND-05: an invite opened from the join page (choirbird://join?…).
   let choirLink = $state('')
+  // COND-16: conductorbird://signin?… opens Settings > Account and signs in.
+  let signinLink = $state('')
   const openChoirLink = (l: string | null | undefined) => {
     if (!l) return
+    if (l.startsWith('conductorbird://signin')) {
+      signinLink = l
+      settingsPane = null
+      queueMicrotask(() => (settingsPane = 'account'))
+      return
+    }
     choirLink = l
     choirOpen = true
   }
@@ -1299,8 +1307,10 @@
   />{/key}{/if}
 {#if settingsPane}<ConductorSettings
     pane={settingsPane}
+    {signinLink}
     onclose={() => {
       settingsPane = null
+      signinLink = ''
       settingsSeen++
     }}
   />{/if}

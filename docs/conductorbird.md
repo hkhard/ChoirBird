@@ -109,14 +109,14 @@ with 400, 401 (no or bad key), 403 (key of the wrong role or choir), 404,
 
 | Method and path | Who | Body | Answer |
 |---|---|---|---|
-| `POST /v1/conductors` | registration code | `{ registration_code, name, email, public_key }` | `{ conductor_id, key }` |
+| `POST /v1/conductors` | registration code (tests and CI only since COND-16) | `{ registration_code, name, email, public_key }` | `{ conductor_id, key, device_id }`; 401 `sign_in_required` without a code |
 | `POST /v1/choirs` | C | `{ name }` | `{ choir_id, name, rehearsal_secret }` (base32) |
 | `GET /v1/choirs` | C | | `[{ choir_id, name }]` |
 | `GET /v1/choirs/:choir/members` | C | | `{ members: [{ member_id, name, part, device_name, joined, revoked }], invites: [{ invite_id, name, part, email, method, expires, used, locked }] }` |
 | `POST /v1/choirs/:choir/invites` | C | `{ name, part, email, method: "password" \| "code", password? }` | `{ invite_id, token, link, expires }` |
 | `DELETE /v1/choirs/:choir/invites/:invite` | C | | `{ ok: true }` |
 | `DELETE /v1/choirs/:choir/members/:member` | C | | `{ ok: true }` (revokes the device key) |
-| `POST /v1/join` | none | `{ invite_id, token, secret, device_name }` | `{ choir_id, choir_name, conductor_name, conductor_key, member_id, name, part, device_key }` |
+| `POST /v1/join` | none | `{ invite_id, token, secret, device_name }` | `{ choir_id, choir_name, conductor_name, conductor_key, conductor_keys, member_id, name, part, device_key }` |
 | `GET /v1/me` | M | | `{ choir_id, choir_name, member_id, name, part }` |
 | `PUT /v1/choirs/:choir/sets/:set` | C | the bundle bytes (`application/zip`); headers `X-Set-Name` (URI-encoded), `X-Set-Version` | `{ set_id, version, sha256, size }`; 409 if version is not higher |
 | `GET /v1/choirs/:choir/sets` | C or M of the choir | | `[{ set_id, name, version, sha256, size, updated }]` |
@@ -127,7 +127,14 @@ with 400, 401 (no or bad key), 403 (key of the wrong role or choir), 404,
 | `POST /v1/checkout` | none or C | `{ plan: monthly\|yearly, email }` | `{ url }` of a fresh Stripe Checkout Session (Managed Payments); 503 `not_configured` (COND-15, `docs/stripe.md`) |
 | `POST /v1/billing-portal` | C | | `{ url }` Stripe customer portal; 404 `no_subscription` (COND-15) |
 | `POST /v1/stripe/webhook` | Stripe (`Stripe-Signature`) | the event JSON | `{ ok }`; 400 `bad_signature` (COND-15) |
-| `GET /checkout/done\|cancel\|return` | anyone | | sv/en thank-you / cancelled page (COND-15) |
+| `GET /checkout/done\|cancel\|return` | anyone | | sv/en thank-you / cancelled page (COND-15); `done?session_id=` reads the session from Stripe and, for a buyer without an account, shows "Open in ConductorBird" with a one-time sign-in token (COND-16) |
+| `POST /v1/auth/start` | none | `{ email, device_pubkey, device_name?, lang? }` | 202 `{ ok, expires_in }` the same for every address; mails a link `/a#<token>` and a 6-digit code (15 min, single use, hashed); 429 `rate_limited` after 5 per email or per IP per hour (COND-16) |
+| `POST /v1/auth/finish` | none | `{ token }` or `{ email, code }`, plus `device_pubkey`, `device_name?` | `{ conductor_id, key, device_id, email, account_email, name, role }`; 401 `bad_token`/`bad_code`, 403 `wrong_device`, 410 `used`/`expired`, 423 `locked` (5 wrong codes), 409 `seats_full` (COND-16) |
+| `POST /v1/auth/sign-out` | C | | `{ ok }`; this device's key stops working (COND-16) |
+| `GET /v1/devices`, `DELETE /v1/devices/:id` | C | | the account's signed-in Macs (`current` marks the caller); the owner signs out any, a score admin only their own (COND-16) |
+| `GET /v1/admins`, `POST /v1/admins`, `DELETE /v1/admins/:email` | C (owner for changes) | `{ email }` | `{ owner, role, seats, used, admins }`; 3 seats (owner's Macs + score admins), `seats` null for the owner's free plan and code accounts; 409 `seats_full`; removing an admin signs out their Macs (COND-16) |
+| `GET /v1/choirs/:choir/keys` | C or M of the choir | | `{ keys }`: Ed25519 keys of the conductor's signed-in Macs; members trust a set signed by any of them (COND-16) |
+| `GET /a` | anyone | | sv/en page behind the sign-in link; opens `conductorbird://signin?server=…&t=…` (COND-16) |
 
 Bundles up to 100 MB. Storage: R2 key `choirs/<choir>/sets/<set>.cantorset`
 (latest version only). The worker does not check signatures: members do.

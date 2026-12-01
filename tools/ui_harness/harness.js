@@ -1598,18 +1598,28 @@ const H = Number(process.env.H || 1133)
     if ((await page.locator('.settings nav li').count()) !== 1) throw new Error('search did not filter the panes')
     await page.fill('.settings input[type=search]', '')
     await page.click('.settings nav button:has-text("Account and plan")')
-    await page.waitForSelector('.settings >> text=Connect ConductorBird')
+    await page.waitForSelector('.settings >> text=Sign in with your email')
+    // COND-16: the registration code stays for tests and CI, folded away.
+    await page.click('.settings summary:has-text("Test connection")')
     await page.fill('.settings input[autocomplete="url"]', 'https://ch.example')
     await page.fill('.settings input[type=password]', 'nope')
     await page.fill('.settings input[autocomplete="name"]', 'Hans')
-    await page.fill('.settings input[autocomplete="email"]', 'hans@example.org')
-    await page.click('.settings .actions button:has-text("Connect")')
+    await page.click('.settings details .actions button:has-text("Connect")')
     await page.waitForSelector('.settings [role=status] >> text=wrong registration code')
-    // COND-14: no code and a new email: a 90-day trial (the test purchase
-    // button before connecting is gone).
     if (await page.locator('.settings button:has-text("Buy conductor plan")').count()) throw new Error('test purchase still shown')
-    await page.fill('.settings input[type=password]', '')
-    await page.click('.settings .actions button:has-text("Connect")')
+    // COND-16 + COND-14: sign in by email with the mailed 6-digit code; a
+    // new email gets a 90-day trial once the code worked.
+    await page.fill('.settings input[autocomplete="email"]', 'hans@example.org')
+    await page.click('.settings .actions button:has-text("Send sign-in link")')
+    await page.waitForSelector('.settings [role=status] >> text=We mailed a link and a 6-digit code to hans@example.org')
+    const mail = await page.evaluate(() => window.__store.signinMails.at(-1))
+    if (mail.server !== 'https://ch.example' || mail.lang !== 'en') throw new Error('sign-in mail ' + JSON.stringify(mail))
+    await page.fill('.settings input[autocomplete="one-time-code"]', '000000')
+    await page.click('.settings .actions button:has-text("Sign in")')
+    await page.waitForSelector('.settings [role=status] >> text=Wrong or old code')
+    await page.fill('.settings input[autocomplete="one-time-code"]', '123456')
+    await page.click('.settings .actions button:has-text("Sign in")')
+    await page.waitForSelector('.settings [role=status] >> text=Signed in as hans@example.org')
     await page.waitForSelector('.settings .group >> text=https://ch.example')
     await page.waitForSelector('.settings .plan >> text=/Free trial: (89|90) days left/')
     // COND-15: subscribe buttons with euro prices open a fresh Stripe Checkout in the browser.
@@ -1727,6 +1737,71 @@ const H = Number(process.env.H || 1133)
     await shot('84-conductor-published')
     await setEdition('choir')
     await page.click('[role=tab] >> text=All scores')
+  })
+
+  await step('cond_16 sign in by code, sign out, switch account', async () => {
+    await setEdition('conductor')
+    // Another Mac of the account, and a folder choir that must survive sign-out.
+    await page.evaluate(() => {
+      const s = window.__store
+      const imac = { device_id: 'd-imac', name: 'iMac', email: 'hans@example.org', created: '1', last_seen: '1', current: false }
+      s.otherDevices = [imac]
+      s.devices = [...s.devices, imac]
+      s.conductor.choirs.push({ choir_id: 'local-9', name: 'Mappkören', folder: '/tmp/mapp', local: true })
+    })
+    await page.evaluate(() => window.__emit('open-settings', null))
+    await page.click('.settings nav button:has-text("Account and plan")')
+    await page.waitForSelector('.settings .group >> text=hans@example.org')
+    await page.waitForSelector('.settings .devices >> text=this Mac')
+    // Devices: the owner signs the other Mac out.
+    await page.click('.settings button[aria-label="Sign out iMac"]')
+    await page.click('.dlg button.primary')
+    await page.waitForSelector('.settings [role=status] >> text=iMac is signed out.')
+    if (await page.locator('.settings .devices >> text=iMac').count()) throw new Error('iMac still listed')
+    // Score admins: 3 seats (this Mac and two admins); a third admin is refused.
+    for (const email of ['anna@example.org', 'bo@example.org']) {
+      await page.fill('#admin-email', email)
+      await page.click('.settings .admins button:has-text("Add")')
+      await page.waitForSelector(`.settings [role=status] >> text=${email} can now sign in with their own link`)
+    }
+    await page.waitForSelector('.settings .admins >> text=3 of 3 seats in use')
+    await page.fill('#admin-email', 'cilla@example.org')
+    await page.click('.settings .admins button:has-text("Add")')
+    await page.waitForSelector('.settings [role=status] >> text=All seats are in use')
+    await page.click('.settings button[aria-label="Remove bo@example.org"]')
+    await page.click('.dlg button.primary')
+    await page.waitForSelector('.settings [role=status] >> text=bo@example.org is removed.')
+    await page.waitForSelector('.settings .admins >> text=2 of 3 seats in use')
+    await shot('90-settings-account-seats')
+    // Sign out: server choirs leave this Mac, the folder choir stays.
+    await page.click('.settings .subbtns button:text-is("Sign out")')
+    await page.click('.dlg button.primary')
+    await page.waitForSelector('.settings [role=status] >> text=Signed out.')
+    await page.waitForSelector('.settings >> text=Sign in with your email')
+    await page.click('.settings nav button:has-text("Choirs")')
+    await page.waitForSelector('.settings .group >> text=Mappkören')
+    if (await page.locator('.settings .group b:text-is("Kammarkören")').count()) throw new Error('server choir kept after sign-out')
+    // The link from the mail (conductorbird://signin) signs in a score admin.
+    await page.evaluate(() => (window.__store.signinToken = { token: 'tok_abcdefghijklmnopqrstuvwxyz', email: 'anna@example.org' }))
+    await page.evaluate(() => window.__emit('choir-link', 'conductorbird://signin?server=https%3A%2F%2Fch.example&t=tok_abcdefghijklmnopqrstuvwxyz'))
+    await page.waitForSelector('.settings [role=status] >> text=Signed in as anna@example.org')
+    await page.waitForSelector('.settings >> text=Score admin on the account hans@example.org')
+    await page.waitForSelector('.settings >> text=Only the account owner adds and removes score admins')
+    if (await page.locator('#admin-email').count()) throw new Error('admin may not add admins')
+    // Switch account: sign out, then back in as the owner with the code.
+    await page.click('.settings .subbtns button:has-text("Switch account")')
+    await page.click('.dlg button.primary')
+    await page.waitForSelector('.settings [role=status] >> text=Signed out.')
+    await page.fill('.settings input[autocomplete="email"]', 'hans@example.org')
+    await page.click('.settings .actions button:has-text("Send sign-in link")')
+    await page.fill('.settings input[autocomplete="one-time-code"]', '123456')
+    await page.click('.settings .actions button:has-text("Sign in")')
+    await page.waitForSelector('.settings [role=status] >> text=Signed in as hans@example.org')
+    await page.click('.settings nav button:has-text("Choirs")')
+    await page.waitForSelector('.settings .group b:text-is("Kammarkören")')
+    await page.waitForSelector('.settings .group >> text=Mappkören')
+    await page.click('.settings button.close')
+    await setEdition('choir')
   })
 
   await step('cond_01 set_03 a ConductorBird note for one score shows at the member in that set when the score is opened', async () => {

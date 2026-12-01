@@ -178,6 +178,28 @@ export interface ConductorInfo {
   fingerprint: string
   default_server: string
   choirs: ConductorChoir[]
+  /** COND-16: the account's owner email, and this Mac's role on it. */
+  account_email: string
+  role: 'owner' | 'admin'
+}
+
+/** COND-16: one signed-in Mac of the account. */
+export interface ConductorDevice {
+  device_id: string
+  name: string
+  email: string
+  created: string
+  last_seen: string
+  current: boolean
+}
+
+/** COND-16: seats (null = no limit) and score admins of the account. */
+export interface ConductorSeats {
+  owner: string
+  role: 'owner' | 'admin'
+  seats: number | null
+  used: number
+  admins: { email: string; added: string; devices: number }[]
 }
 
 export interface Roster {
@@ -239,6 +261,21 @@ export const api = {
   conductorInfo: () => invoke<ConductorInfo>('conductor_info'),
   conductorRegister: (server: string, code: string, name: string, email: string) =>
     invoke<ConductorInfo>('conductor_register', { server, code, name, email }),
+  /** COND-16: mail a sign-in link and code (bound to this Mac). */
+  conductorSignInStart: (server: string, email: string, lang: string) =>
+    invoke<void>('conductor_sign_in_start', { server, email, lang }),
+  /** COND-16: finish with the 6-digit code from the mail. */
+  conductorSignInCode: (server: string, email: string, code: string) =>
+    invoke<ConductorInfo>('conductor_sign_in_finish', { server, token: '', email, code }),
+  /** COND-16: finish with a conductorbird://signin link. */
+  conductorSignInLink: (link: string) => invoke<ConductorInfo>('conductor_sign_in_link', { link }),
+  /** COND-16: sign this Mac out; false when the server could not be told. */
+  conductorSignOut: () => invoke<boolean>('conductor_sign_out'),
+  conductorDevices: () => invoke<ConductorDevice[]>('conductor_devices'),
+  conductorRevokeDevice: (device: string) => invoke<void>('conductor_revoke_device', { device }),
+  conductorSeats: () => invoke<ConductorSeats>('conductor_seats'),
+  conductorAddAdmin: (email: string) => invoke<ConductorSeats>('conductor_add_admin', { email }),
+  conductorRemoveAdmin: (email: string) => invoke<ConductorSeats>('conductor_remove_admin', { email }),
   /** COND-09: a conductor plan for the email (simulated purchase for now). */
   conductorPurchase: (server: string, email: string) =>
     invoke<{ plan: string; source: string; expires: number | null }>('conductor_purchase', { server, email }),
@@ -256,6 +293,8 @@ export const api = {
       cancel_at_period_end?: boolean
       manage?: boolean
       simulation?: boolean
+      signed_in_as?: string | null
+      role?: 'owner' | 'admin' | null
     }>('conductor_plan'),
   /** COND-15: a fresh Stripe Checkout URL (Managed Payments) for the plan. */
   conductorCheckout: (period: 'monthly' | 'yearly', email: string) => invoke<string>('conductor_checkout', { period, email }),

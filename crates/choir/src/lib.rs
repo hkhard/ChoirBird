@@ -137,6 +137,11 @@ pub struct Membership {
     pub conductor_name: String,
     /// The conductor's public key (base64url): sets signed by it are trusted.
     pub conductor_key: String,
+    /// COND-16: the keys of the conductor's signed-in Macs, as the server
+    /// last listed them. `None` until fetched: then `conductor_key` alone
+    /// is trusted. Once fetched, exactly these (a revoked Mac drops out).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub conductor_keys: Option<Vec<String>>,
     pub member_id: String,
     pub name: String,
     pub part: String,
@@ -147,6 +152,41 @@ pub struct Membership {
     /// COND-07: shared folder (Dropbox, Google Drive) to read sets from.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub folder: Option<String>,
+}
+
+impl Membership {
+    /// COND-16: the keys whose sets this membership accepts.
+    pub fn trusted(&self) -> Vec<&str> {
+        match &self.conductor_keys {
+            Some(keys) => keys.iter().map(String::as_str).collect(),
+            None => vec![self.conductor_key.as_str()],
+        }
+    }
+}
+
+/// COND-16: fetch the conductor's active keys of a server choir over TLS
+/// and keep them (a Mac that signed out or was revoked drops out). Folder
+/// choirs keep the card's key. Returns whether the list changed.
+pub fn refresh_keys<T: Transport>(
+    transport: &T,
+    ms: &mut Memberships,
+    choir: &str,
+) -> Result<bool, ApiError> {
+    let Some(m) = ms.get(choir) else {
+        return Ok(false);
+    };
+    if m.server.is_empty() || m.device_key.is_empty() {
+        return Ok(false);
+    }
+    let keys = Client::new(&m.server, transport).conductor_keys(&m.device_key, choir)?;
+    let keys: Vec<String> = keys
+        .into_iter()
+        .filter(|k| ConductorKey::check_public(k).is_ok())
+        .collect();
+    let m = ms.get_mut(choir).expect("checked above");
+    let changed = m.conductor_keys.as_ref() != Some(&keys);
+    m.conductor_keys = Some(keys);
+    Ok(changed)
 }
 
 /// What a member's device keeps (`.choir/memberships.json`).
@@ -174,6 +214,7 @@ impl Memberships {
             choir_name: j.choir_name,
             conductor_name: j.conductor_name,
             conductor_key: j.conductor_key,
+            conductor_keys: j.conductor_keys,
             member_id: j.member_id,
             name: j.name,
             part: j.part,
@@ -213,10 +254,7 @@ impl Memberships {
         n != self.choirs.len()
     }
     pub fn trusted_keys(&self) -> Vec<&str> {
-        self.choirs
-            .iter()
-            .map(|m| m.conductor_key.as_str())
-            .collect()
+        self.choirs.iter().flat_map(|m| m.trusted()).collect()
     }
     /// Remember that `version` of `set` was imported.
     pub fn record(&mut self, choir: &str, set: &str, version: u64) {
@@ -240,7 +278,7 @@ pub fn accept(bundle: &[u8], ms: &Memberships) -> Result<SetOrigin, VerifyError>
     let m = ms
         .choirs
         .iter()
-        .find(|m| m.conductor_key == v.key && m.choir_id == v.choir)
+        .find(|m| m.choir_id == v.choir && m.trusted().contains(&v.key.as_str()))
         .ok_or(VerifyError::UnknownKey)?;
     Ok(SetOrigin {
         choir_id: m.choir_id.clone(),
@@ -366,6 +404,20 @@ pub struct ConductorState {
     pub folders: BTreeMap<String, String>,
     /// COND-10/11/12: the conductor's settings.
     pub settings: ConductorSettings,
+    /// COND-16: this Mac's device at the clearinghouse.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub device_id: String,
+    /// COND-16: the account's owner email (`email` is who signed in: the
+    /// owner, or a score admin of this account).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub account_email: String,
+    /// COND-16: "owner" or "admin" (empty: from before COND-16, owner).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub role: String,
+    /// COND-16: the signing seed that folder choirs' cards carry, kept
+    /// after sign-out so their members keep trusting new sets. Secret.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub folder_seed: String,
 }
 
 /// COND-12: ConductorBird's settings (the Settings window).
@@ -461,6 +513,60 @@ impl ConductorState {
         }
         ConductorKey::from_seed(&self.signing_seed)
     }
+    /// COND-16: the key that signs for `choir`: folder choirs keep the key
+    /// on their card (also after a sign-out); server choirs use this Mac's.
+    pub fn signing_key(&mut self, choir: &str) -> Result<ConductorKey, String> {
+        let local = self.choir(choir).is_some_and(|c| c.local);
+        if local && !self.folder_seed.is_empty() {
+            return ConductorKey::from_seed(&self.folder_seed);
+        }
+        self.key()
+    }
+    /// COND-16: this Mac signed in (by link or code) as `s.email`.
+    pub fn signed_in(&mut self, server: &str, s: client::SignedIn) {
+        self.server = server.trim().trim_end_matches('/').to_string();
+        self.conductor_id = s.conductor_id;
+        self.api_key = s.key;
+        self.device_id = s.device_id;
+        self.account_email = if s.account_email.is_empty() {
+            s.email.clone()
+        } else {
+            s.account_email
+        };
+        self.email = s.email;
+        self.role = s.role;
+        if self.name.trim().is_empty() {
+            self.name = s.name;
+        }
+    }
+    pub fn is_admin(&self) -> bool {
+        self.role == "admin"
+    }
+    /// COND-16: sign out: forget the account, its server choirs and this
+    /// Mac's keys. Folder choirs stay, with the key their cards carry (moved
+    /// to `folder_seed`); the next sign-in makes a new signing key.
+    pub fn sign_out(&mut self) {
+        let local: Vec<String> = self
+            .choirs
+            .iter()
+            .filter(|c| c.local)
+            .map(|c| c.choir_id.clone())
+            .collect();
+        if !local.is_empty() && self.folder_seed.is_empty() {
+            self.folder_seed = std::mem::take(&mut self.signing_seed);
+        }
+        self.signing_seed.clear();
+        self.api_key.clear();
+        self.conductor_id.clear();
+        self.device_id.clear();
+        self.account_email.clear();
+        self.role.clear();
+        self.email.clear();
+        self.server.clear();
+        self.choirs.retain(|c| c.local);
+        self.folders.retain(|k, _| local.contains(k));
+        self.published.retain(|_, p| local.contains(&p.choir_id));
+    }
     /// COND-07: create a choir with no server. Its card goes into `folder`.
     pub fn create_local_choir(
         &mut self,
@@ -513,7 +619,7 @@ impl ConductorState {
                 .map(|c| c.name.clone())
                 .unwrap_or_default(),
             conductor_name: self.name.clone(),
-            conductor_key: self.key()?.public(),
+            conductor_key: self.signing_key(choir)?.public(),
         };
         write_choir_card(Path::new(&dir), &card).map(Some)
     }
@@ -664,6 +770,7 @@ mod tests {
             name: "Anna".into(),
             part: "Alt 1".into(),
             device_key: "D".into(),
+            conductor_keys: None,
         }
     }
 
@@ -916,5 +1023,126 @@ mod tests {
         let many: std::collections::BTreeSet<String> =
             (0..8).map(|_| suggest_password().unwrap()).collect();
         assert!(many.len() > 1, "passwords vary");
+    }
+
+    #[test]
+    fn cond_16_sign_out_clears_keys_keeps_folder_choirs() {
+        let dir = tmp("signout");
+        let mut st = ConductorState {
+            name: "Hans".into(),
+            ..Default::default()
+        };
+        st.signed_in(
+            "https://h.example/",
+            client::SignedIn {
+                conductor_id: "c1".into(),
+                key: "API".into(),
+                device_id: "d1".into(),
+                email: "helper@example.org".into(),
+                account_email: "boss@example.org".into(),
+                name: "Boss".into(),
+                role: "admin".into(),
+            },
+        );
+        assert!(st.registered() && st.is_admin());
+        assert_eq!(
+            (
+                st.server.as_str(),
+                st.account_email.as_str(),
+                st.name.as_str()
+            ),
+            ("https://h.example", "boss@example.org", "Hans")
+        );
+        let local = st
+            .create_local_choir("Kören", dir.to_str().unwrap())
+            .unwrap();
+        st.choirs.push(client::Choir {
+            choir_id: "srv1".into(),
+            name: "Server".into(),
+            rehearsal_secret: Some("ABC".into()),
+            code_step: None,
+            local: false,
+        });
+        st.folders.insert("srv1".into(), "/tmp/srv".into());
+        for (sl, ch) in [("a", "srv1"), ("b", local.choir_id.as_str())] {
+            let p = st.next_version(sl, ch);
+            st.mark_published(sl, p);
+        }
+        let card_key = read_choir_card(&dir).unwrap().conductor_key;
+        assert_eq!(card_key, st.key().unwrap().public());
+
+        st.sign_out();
+        assert!(!st.registered());
+        for v in [
+            &st.api_key,
+            &st.signing_seed,
+            &st.conductor_id,
+            &st.device_id,
+            &st.email,
+            &st.role,
+        ] {
+            assert!(v.is_empty());
+        }
+        // The folder choir stays, signed with the key its card carries.
+        assert_eq!(st.choirs.len(), 1);
+        assert!(st.choir(&local.choir_id).unwrap().local);
+        assert!(st.folders.contains_key(&local.choir_id) && !st.folders.contains_key("srv1"));
+        assert_eq!(st.published.keys().collect::<Vec<_>>(), ["b"]);
+        assert_eq!(st.signing_key(&local.choir_id).unwrap().public(), card_key);
+        st.write_card(&local.choir_id).unwrap();
+        assert_eq!(read_choir_card(&dir).unwrap().conductor_key, card_key);
+        // The next sign-in gets a new key for server choirs.
+        assert_ne!(st.key().unwrap().public(), card_key);
+        // Signing out with no folder choirs leaves no key at all.
+        let mut plain = ConductorState::default();
+        plain.key().unwrap();
+        plain.api_key = "K".into();
+        plain.sign_out();
+        assert!(plain.signing_seed.is_empty() && plain.folder_seed.is_empty());
+    }
+
+    #[test]
+    fn cond_16_signing_key_chain_accepted_by_member() {
+        let k1 = ConductorKey::generate().unwrap();
+        let k2 = ConductorKey::generate().unwrap();
+        let mut ms = Memberships::default();
+        ms.add("https://h.example", joined(&k1.public()));
+        let by =
+            |k: &ConductorKey, v: u64| k.sign_bundle(&set_bundle("n"), "ch1", "s1", v).unwrap();
+        // Before the key list is fetched: the key from the join only.
+        assert!(accept(&by(&k1, 1), &ms).is_ok());
+        assert_eq!(accept(&by(&k2, 2), &ms), Err(VerifyError::UnknownKey));
+        // The server lists both signed-in Macs: a set from the second Mac is accepted.
+        let list = |keys: &[&str]| ok(&serde_json::json!({ "keys": keys }).to_string());
+        let f = Fake::new(vec![list(&[&k1.public(), &k2.public(), "not-a-key"])]);
+        assert!(refresh_keys(&f, &mut ms, "ch1").unwrap());
+        assert_eq!(
+            f.sent.borrow()[0].url,
+            "https://h.example/v1/choirs/ch1/keys"
+        );
+        assert_eq!(f.sent.borrow()[0].bearer.as_deref(), Some("D"));
+        assert!(accept(&by(&k2, 2), &ms).is_ok());
+        assert!(accept(&by(&k1, 3), &ms).is_ok(), "old sets keep verifying");
+        // The first Mac signed out: after the next refresh its key is refused.
+        let f = Fake::new(vec![list(&[&k2.public()])]);
+        assert!(refresh_keys(&f, &mut ms, "ch1").unwrap());
+        assert_eq!(accept(&by(&k1, 4), &ms), Err(VerifyError::UnknownKey));
+        assert!(accept(&by(&k2, 5), &ms).is_ok());
+        // Kept on disk; another choir's key list does not leak across choirs.
+        let back: Memberships = serde_json::from_str(&serde_json::to_string(&ms).unwrap()).unwrap();
+        assert_eq!(back, ms);
+        let other = k2.sign_bundle(&set_bundle("n"), "ch2", "s1", 1).unwrap();
+        assert_eq!(accept(&other, &ms), Err(VerifyError::UnknownKey));
+        // Folder choirs and unknown choirs are not fetched.
+        assert!(!refresh_keys(&Fake::new(vec![]), &mut ms, "nope").unwrap());
+        // A join from a COND-16 server carries the list.
+        let j: Joined = serde_json::from_str(&format!(
+            r#"{{"choir_id":"ch3","choir_name":"K","conductor_name":"Q","conductor_key":"{a}","conductor_keys":["{a}","{b}"],"member_id":"m","name":"A","part":"","device_key":"D"}}"#,
+            a = k1.public(),
+            b = k2.public()
+        ))
+        .unwrap();
+        ms.add("https://h.example", j);
+        assert_eq!(ms.get("ch3").unwrap().trusted().len(), 2);
     }
 }
