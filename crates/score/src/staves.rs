@@ -227,13 +227,14 @@ fn group_measure(
     role: &StaffRole,
     first: bool,
     bar: Option<(i64, i64)>,
+    width: usize,
 ) -> Element {
     let mut m = Element::new("measure");
     let lead = parts[src[0].0].children("measure").nth(index);
     if let Some(l) = lead {
         m.attrs = l.attrs.clone();
     }
-    let multi = src.len() > 1;
+    let multi = width > 1;
     let mut all: Vec<Item> = Vec::new();
     let mut attrs: Vec<Element> = Vec::new();
     let (mut front, mut back) = (Vec::new(), Vec::new());
@@ -330,9 +331,7 @@ fn group_measure(
         }
     }
     if multi && first {
-        merged
-            .children
-            .push(Element::with_text("staves", src.len()));
+        merged.children.push(Element::with_text("staves", width));
     }
     if role.octave_down && first {
         let mut tr = Element::new("transpose");
@@ -617,8 +616,15 @@ fn build(root: &Element, parts: &[&Element], groups: &[Group]) -> String {
         part.set_attr("id", &id);
         for i in 0..measures {
             let bar = bars.get(i).copied().flatten();
-            part.children
-                .push(group_measure(&g.staves, parts, i, role, i == 0, bar));
+            part.children.push(group_measure(
+                &g.staves,
+                parts,
+                i,
+                role,
+                i == 0,
+                bar,
+                g.staves.len(),
+            ));
         }
         new_parts.push(part);
     }
@@ -661,6 +667,412 @@ pub fn apply_staff_layout(xml: &str, roles: &[StaffRole]) -> Result<String, Stri
         }
     }
     Ok(build(&root, &parts, &groups))
+}
+
+// ---------------------------------------------------------------------
+// LIB-14: arrangement per system. A staff can change player from one line
+// of music to the next (a piano intro, then the choir on the same staves).
+// The staves stay as read; each system gets its own role per staff.
+
+/// LIB-14: one system (line of music) of the score as read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SystemInfo {
+    /// Index of its first measure (0-based, in file order).
+    pub first_measure: usize,
+    /// Number of measures on the system.
+    pub measures: usize,
+    /// Clef in effect on each staff at the start of the system:
+    /// (sign, octave change), top to bottom.
+    pub clefs: Vec<(String, i32)>,
+}
+
+/// LIB-14: what the staves of one system are. `only`: this system alone;
+/// otherwise it carries forward to the following systems with the same
+/// clefs until the next choice.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SystemChoice<R = StaffRole> {
+    pub system: usize,
+    pub only: bool,
+    pub roles: Vec<R>,
+}
+
+fn source_staves(parts: &[&Element]) -> Vec<(usize, u32)> {
+    let mut src = Vec::new();
+    for (p, part) in parts.iter().enumerate() {
+        for s in 1..=staff_count(part) {
+            src.push((p, s));
+        }
+    }
+    src
+}
+
+/// The clef element in effect on each source staff at each measure (after
+/// the clefs written in that measure).
+fn clef_track(parts: &[&Element], src: &[(usize, u32)], measures: usize) -> Vec<Vec<Element>> {
+    let mut cur: Vec<Element> = src
+        .iter()
+        .map(|_| {
+            let mut c = Element::new("clef");
+            c.children.push(Element::with_text("sign", "G"));
+            c.children.push(Element::with_text("line", 2));
+            c
+        })
+        .collect();
+    // The first clef of a staff also holds before it (as `first_clefs`).
+    for (k, &(p, s)) in src.iter().enumerate() {
+        if let Some(c) = parts[p]
+            .children("measure")
+            .flat_map(|m| m.children("attributes"))
+            .flat_map(|a| a.children("clef"))
+            .find(|c| {
+                c.attr("number")
+                    .and_then(|n| n.parse().ok())
+                    .unwrap_or(1u32)
+                    == s
+            })
+        {
+            cur[k] = c.clone();
+        }
+    }
+    let mut out = Vec::with_capacity(measures);
+    for i in 0..measures {
+        for (k, &(p, s)) in src.iter().enumerate() {
+            if let Some(m) = parts[p].children("measure").nth(i) {
+                for c in m.children("attributes").flat_map(|a| a.children("clef")) {
+                    if c.attr("number")
+                        .and_then(|n| n.parse().ok())
+                        .unwrap_or(1u32)
+                        == s
+                    {
+                        cur[k] = c.clone();
+                    }
+                }
+            }
+        }
+        out.push(cur.clone());
+    }
+    out
+}
+
+fn clef_key(c: &Element) -> (String, i32) {
+    (
+        c.child_text("sign").unwrap_or("G").to_string(),
+        num(c, "clef-octave-change") as i32,
+    )
+}
+
+/// Index of the first measure of each system: measure 0 and every measure
+/// with `<print new-system="yes">` or `new-page="yes"` in any part.
+fn system_starts(parts: &[&Element], measures: usize) -> Vec<usize> {
+    (0..measures)
+        .filter(|&i| {
+            i == 0
+                || parts.iter().any(|p| {
+                    p.children("measure").nth(i).is_some_and(|m| {
+                        m.children("print").any(|pr| {
+                            pr.attr("new-system") == Some("yes")
+                                || pr.attr("new-page") == Some("yes")
+                        })
+                    })
+                })
+        })
+        .collect()
+}
+
+fn measure_count(parts: &[&Element]) -> usize {
+    parts
+        .iter()
+        .map(|p| p.children("measure").count())
+        .max()
+        .unwrap_or(0)
+}
+
+fn systems_of(parts: &[&Element]) -> Vec<SystemInfo> {
+    let n = measure_count(parts);
+    let src = source_staves(parts);
+    let track = clef_track(parts, &src, n);
+    let starts = system_starts(parts, n);
+    starts
+        .iter()
+        .enumerate()
+        .map(|(k, &first)| SystemInfo {
+            first_measure: first,
+            measures: starts.get(k + 1).copied().unwrap_or(n) - first,
+            clefs: track[first].iter().map(clef_key).collect(),
+        })
+        .collect()
+}
+
+/// LIB-14: the systems of a score as read, top of the score first.
+pub fn systems(xml: &str) -> Result<Vec<SystemInfo>, String> {
+    let root = parse(xml)?;
+    let parts: Vec<&Element> = root.children("part").collect();
+    Ok(systems_of(&parts))
+}
+
+/// LIB-14: the roles of every system. `base` holds where nothing was
+/// chosen (the LIB-13 layout). A choice "from here on" holds for the
+/// following systems until the next such choice or a system whose clefs
+/// differ; a choice for one system only overrides just that system.
+/// Choices with the wrong number of roles (an older reading) are ignored.
+pub fn resolve_arrangement<R: Clone>(
+    systems: &[SystemInfo],
+    base: &[R],
+    choices: &[SystemChoice<R>],
+) -> Vec<Vec<R>> {
+    let fits = |c: &&SystemChoice<R>| c.roles.len() == base.len();
+    type Clefs = [(String, i32)];
+    let mut carry: Option<(&[R], &Clefs)> = None;
+    systems
+        .iter()
+        .enumerate()
+        .map(|(k, s)| {
+            let pick = |only: bool| {
+                choices
+                    .iter()
+                    .filter(fits)
+                    .rfind(|c| c.system == k && c.only == only)
+            };
+            if let Some(c) = pick(false) {
+                carry = Some((&c.roles, &s.clefs));
+            } else if carry.is_some_and(|(_, cl)| cl != s.clefs.as_slice()) {
+                carry = None;
+            }
+            match (pick(true), carry) {
+                (Some(c), _) => c.roles.clone(),
+                (None, Some((r, _))) => r.to_vec(),
+                _ => base.to_vec(),
+            }
+        })
+        .collect()
+}
+
+const ATTR_ORDER: &[&str] = &[
+    "footnote",
+    "level",
+    "divisions",
+    "key",
+    "time",
+    "staves",
+    "part-symbol",
+    "instruments",
+    "clef",
+    "staff-details",
+    "transpose",
+];
+
+fn attr_rank(n: &str) -> usize {
+    ATTR_ORDER.iter().position(|x| *x == n).unwrap_or(99)
+}
+
+/// Put clefs (in effect from the source) into a measure's attributes,
+/// replacing any there. `clefs[j]` is for output staff j + 1.
+fn set_clefs(m: &mut Element, clefs: &[Element], role: &StaffRole, multi: bool) {
+    let at = match m.children.iter().position(|c| c.name == "attributes") {
+        Some(i) => i,
+        None => {
+            let i = m
+                .children
+                .iter()
+                .position(|c| c.name != "print" && c.name != "barline")
+                .unwrap_or(m.children.len());
+            m.children.insert(i, Element::new("attributes"));
+            i
+        }
+    };
+    let a = &mut m.children[at];
+    a.children.retain(|c| c.name != "clef");
+    for (j, c) in clefs.iter().enumerate() {
+        let mut c = c.clone();
+        c.attrs.retain(|(k, _)| k != "number");
+        if multi {
+            c.set_attr("number", &(j + 1).to_string());
+        }
+        if role.octave_down {
+            c.children.retain(|x| x.name != "clef-octave-change");
+            if c.child_text("sign") == Some("G") {
+                c.children
+                    .push(Element::with_text("clef-octave-change", -1));
+            }
+        }
+        a.children.push(c);
+    }
+    a.children.sort_by_key(|c| attr_rank(&c.name));
+}
+
+/// A measure in which this part does not play: the bar's attributes,
+/// prints and barlines from `lead`, and one whole-bar rest.
+fn rest_measure(
+    lead: (usize, u32),
+    parts: &[&Element],
+    index: usize,
+    role: &StaffRole,
+    first: bool,
+    bar: Option<(i64, i64)>,
+    width: usize,
+) -> Element {
+    let mut m = group_measure(&[lead], parts, index, role, first, bar, width);
+    let len = bar.map(|b| b.0).unwrap_or_else(|| {
+        parts[lead.0]
+            .children("measure")
+            .nth(index)
+            .map(|sm| {
+                let (its, ..) = items(sm);
+                its.iter().map(|i| i.start + i.dur).max().unwrap_or(0)
+            })
+            .unwrap_or(0)
+    });
+    m.children.retain(|c| match c.name.as_str() {
+        "note" | "forward" | "backup" | "harmony" | "figured-bass" => false,
+        // Tempo and dynamics that sound stay; words go with the playing part.
+        "direction" => c.child("sound").is_some_and(|s| s.attr("tempo").is_some()),
+        _ => true,
+    });
+    for a in m.children.iter_mut().filter(|c| c.name == "attributes") {
+        a.children
+            .retain(|c| c.name != "clef" && c.name != "staff-details");
+    }
+    m.children
+        .retain(|c| c.name != "attributes" || !c.children.is_empty());
+    let mut rest = Element::new("note");
+    let mut r = Element::new("rest");
+    r.set_attr("measure", "yes");
+    rest.children.push(r);
+    rest.children
+        .push(Element::with_text("duration", len.max(1)));
+    rest.children.push(Element::with_text("voice", 1));
+    if width > 1 {
+        rest.children.push(Element::with_text("staff", 1));
+    }
+    let at = m
+        .children
+        .iter()
+        .position(|c| c.name == "barline" && c.attr("location") != Some("left"))
+        .unwrap_or(m.children.len());
+    m.children.insert(at, rest);
+    m
+}
+
+/// LIB-14: rewrite the score with a role per staff for every system.
+/// Parts are the role names in order of first appearance; a part that has
+/// no staff on a system rests there (whole-bar rests), so playback, the
+/// mixer and "my part" follow the player across systems. With no choices
+/// (or all systems alike) this is [`apply_staff_layout`].
+pub fn apply_arrangement(
+    xml: &str,
+    base: &[StaffRole],
+    choices: &[SystemChoice],
+) -> Result<String, String> {
+    let root = parse(xml)?;
+    let parts: Vec<&Element> = root.children("part").collect();
+    let src = source_staves(&parts);
+    if base.len() != src.len() {
+        return Err(format!(
+            "the score has {} staves, {} roles given",
+            src.len(),
+            base.len()
+        ));
+    }
+    let systems = systems_of(&parts);
+    let per = resolve_arrangement(&systems, base, choices);
+    if per.iter().all(|r| r == &per[0]) {
+        return apply_staff_layout(xml, per.first().map_or(base, |r| r.as_slice()));
+    }
+    let measures = measure_count(&parts);
+    let track = clef_track(&parts, &src, measures);
+    // Output parts: role names in order of first appearance.
+    let mut names: Vec<StaffRole> = Vec::new();
+    for roles in &per {
+        for r in roles {
+            if !names.iter().any(|n| n.name == r.name) {
+                names.push(r.clone());
+            }
+        }
+    }
+    // Source staves of part `p` on system `k`.
+    let staves_on = |p: &StaffRole, k: usize| -> Vec<(usize, usize)> {
+        per[k]
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| r.name == p.name)
+            .map(|(j, _)| (j, j))
+            .collect()
+    };
+    let mut out = Element::new(&root.name);
+    out.attrs = root.attrs.clone();
+    for c in &root.children {
+        if c.name != "part-list" && c.name != "part" {
+            out.children.push(c.clone());
+        }
+    }
+    let mut list = Element::new("part-list");
+    let mut new_parts = Vec::new();
+    for (k, role) in names.iter().enumerate() {
+        let id = format!("P{}", k + 1);
+        let mut sp = Element::new("score-part");
+        sp.set_attr("id", &id);
+        sp.children
+            .push(Element::with_text("part-name", &role.name));
+        if let Some(prog) = role.program {
+            let iid = format!("{id}-I1");
+            let mut si = Element::new("score-instrument");
+            si.set_attr("id", &iid);
+            si.children
+                .push(Element::with_text("instrument-name", &role.name));
+            sp.children.push(si);
+            let mut mi = Element::new("midi-instrument");
+            mi.set_attr("id", &iid);
+            mi.children.push(Element::with_text("midi-channel", k + 1));
+            mi.children
+                .push(Element::with_text("midi-program", prog as u32 + 1));
+            sp.children.push(mi);
+        }
+        list.children.push(sp);
+        let width = (0..systems.len())
+            .map(|s| staves_on(role, s).len())
+            .max()
+            .unwrap_or(1)
+            .max(1);
+        // Where the part first plays: its clefs while it rests.
+        let home = (0..systems.len())
+            .find(|&s| !staves_on(role, s).is_empty())
+            .unwrap_or(0);
+        let mut part = Element::new("part");
+        part.set_attr("id", &id);
+        let mut prev: Option<Vec<usize>> = None;
+        for (s, sys) in systems.iter().enumerate() {
+            let mine: Vec<usize> = staves_on(role, s).into_iter().map(|x| x.0).collect();
+            let changed = prev.as_ref() != Some(&mine);
+            #[allow(clippy::needless_range_loop)] // `i` also indexes the source parts
+            for i in sys.first_measure..sys.first_measure + sys.measures {
+                let bar = bars_of(parts[src[0].0]).get(i).copied().flatten();
+                let first = i == 0;
+                let mut m = if mine.is_empty() {
+                    rest_measure(src[0], &parts, i, role, first, bar, width)
+                } else {
+                    let g: Vec<(usize, u32)> = mine.iter().map(|&j| src[j]).collect();
+                    group_measure(&g, &parts, i, role, first, bar, width)
+                };
+                if i == sys.first_measure && (changed || mine.is_empty() && first) {
+                    let from: Vec<usize> = if mine.is_empty() {
+                        staves_on(role, home).into_iter().map(|x| x.0).collect()
+                    } else {
+                        mine.clone()
+                    };
+                    let clefs: Vec<Element> = from.iter().map(|&j| track[i][j].clone()).collect();
+                    set_clefs(&mut m, &clefs, role, width > 1);
+                }
+                part.children.push(m);
+            }
+            prev = Some(mine);
+        }
+        new_parts.push(part);
+    }
+    out.children.push(list);
+    out.children.extend(new_parts);
+    let mut s = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
+    out.write(&mut s);
+    Ok(s)
 }
 
 #[cfg(test)]
@@ -843,5 +1255,160 @@ mod tests {
         let e = apply_staff_layout(SONG_GUITAR, &[role("Sång", None, false)]).unwrap_err();
         assert!(e.contains("2 staves"), "{e}");
         assert!(staves("<not xml").is_err());
+    }
+}
+
+#[cfg(test)]
+mod lib_14_tests {
+    use super::*;
+    use crate::{parse_musicxml, EventKind};
+
+    /// Synthetic: three systems of one bar each on a treble and a bass
+    /// staff. System 1 is a piano intro, systems 2 and 3 the choir.
+    fn three_systems(third_clef: &str) -> String {
+        let bar = |n: usize, sys: bool, top: &str, low: &str, clef3: &str| {
+            format!(
+                r#"<measure number="{n}">{}{}<note><pitch><step>{top}</step><octave>4</octave></pitch><duration>4</duration><voice>1</voice><staff>1</staff></note><backup><duration>4</duration></backup><note><pitch><step>{low}</step><octave>3</octave></pitch><duration>4</duration><voice>5</voice><staff>2</staff></note></measure>"#,
+                if sys {
+                    r#"<print new-system="yes"/>"#
+                } else {
+                    ""
+                },
+                clef3
+            )
+        };
+        let c3 = if third_clef == "F" {
+            ""
+        } else {
+            r#"<attributes><clef number="2"><sign>G</sign><line>2</line></clef></attributes>"#
+        };
+        format!(
+            r#"<score-partwise version="4.0"><part-list><score-part id="P1"><part-name>Piano</part-name></score-part></part-list><part id="P1">{}{}{}</part></score-partwise>"#,
+            bar(
+                1,
+                false,
+                "C",
+                "C",
+                r#"<attributes><divisions>1</divisions><staves>2</staves><time><beats>4</beats><beat-type>4</beat-type></time><clef number="1"><sign>G</sign><line>2</line></clef><clef number="2"><sign>F</sign><line>4</line></clef></attributes>"#
+            ),
+            bar(2, true, "D", "D", ""),
+            bar(3, true, "E", "E", c3),
+        )
+    }
+
+    fn r(name: &str, program: Option<u8>) -> StaffRole {
+        StaffRole {
+            name: name.into(),
+            program,
+            octave_down: false,
+        }
+    }
+    fn piano() -> Vec<StaffRole> {
+        vec![r("Piano", Some(0)), r("Piano", Some(0))]
+    }
+    fn choir() -> Vec<StaffRole> {
+        vec![r("Women", None), r("Men", None)]
+    }
+    fn from_here(system: usize, roles: Vec<StaffRole>) -> SystemChoice {
+        SystemChoice {
+            system,
+            only: false,
+            roles,
+        }
+    }
+    /// Sounding pitches per measure of a part.
+    fn notes(p: &crate::Part) -> Vec<Vec<i32>> {
+        p.measures
+            .iter()
+            .map(|m| {
+                m.events
+                    .iter()
+                    .filter_map(|e| match &e.kind {
+                        EventKind::Note(n) => Some(n.midi()),
+                        _ => None,
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn lib_14_lists_systems_from_new_system_prints() {
+        let s = systems(&three_systems("F")).unwrap();
+        assert_eq!(s.len(), 3);
+        assert_eq!(
+            s.iter().map(|x| x.first_measure).collect::<Vec<_>>(),
+            vec![0, 1, 2]
+        );
+        assert_eq!(s[0].clefs, vec![("G".into(), 0), ("F".into(), 0)]);
+        let s = systems(&three_systems("G")).unwrap();
+        assert_eq!(s[2].clefs[1].0, "G");
+    }
+
+    #[test]
+    fn lib_14_choice_carries_forward_until_clefs_change() {
+        let sys = systems(&three_systems("F")).unwrap();
+        let per = resolve_arrangement(&sys, &piano(), &[from_here(1, choir())]);
+        assert_eq!(per, vec![piano(), choir(), choir()]);
+        // The third system's lower staff turns treble: the choice stops.
+        let sys = systems(&three_systems("G")).unwrap();
+        let per = resolve_arrangement(&sys, &piano(), &[from_here(1, choir())]);
+        assert_eq!(per, vec![piano(), choir(), piano()]);
+        // A later choice takes over from there.
+        let sys = systems(&three_systems("F")).unwrap();
+        let per = resolve_arrangement(
+            &sys,
+            &piano(),
+            &[from_here(0, choir()), from_here(2, piano())],
+        );
+        assert_eq!(per, vec![choir(), choir(), piano()]);
+    }
+
+    #[test]
+    fn lib_14_only_this_system_overrides_one_system() {
+        let sys = systems(&three_systems("F")).unwrap();
+        let only = SystemChoice {
+            system: 1,
+            only: true,
+            roles: piano(),
+        };
+        let per = resolve_arrangement(&sys, &piano(), &[from_here(0, choir()), only]);
+        assert_eq!(per, vec![choir(), piano(), choir()]);
+    }
+
+    #[test]
+    fn lib_14_reset_to_automatic_is_the_whole_score_layout() {
+        let xml = three_systems("F");
+        let a = apply_arrangement(&xml, &piano(), &[]).unwrap();
+        assert_eq!(a, apply_staff_layout(&xml, &piano()).unwrap());
+        // Wrong-sized (stale) choices are ignored, not an error.
+        let a2 = apply_arrangement(&xml, &piano(), &[from_here(1, vec![r("X", None)])]).unwrap();
+        assert_eq!(a, a2);
+    }
+
+    #[test]
+    fn lib_14_playback_follows_the_player_per_system() {
+        // Piano intro, then the choir on the same staves.
+        let out =
+            apply_arrangement(&three_systems("F"), &piano(), &[from_here(1, choir())]).unwrap();
+        let sc = parse_musicxml(out.as_bytes()).unwrap();
+        let names: Vec<&str> = sc.parts.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, vec!["Piano", "Women", "Men"]);
+        assert_eq!(sc.parts[0].midi_program, Some(0));
+        assert_eq!(sc.parts[1].midi_program, None);
+        // Piano plays bar 1 (both staves) and rests after; the voices rest
+        // in bar 1 and sing bars 2 and 3.
+        assert_eq!(notes(&sc.parts[0]), vec![vec![60, 48], vec![], vec![]]);
+        assert_eq!(notes(&sc.parts[1]), vec![vec![], vec![62], vec![64]]);
+        assert_eq!(notes(&sc.parts[2]), vec![vec![], vec![50], vec![52]]);
+        // Every part has every bar at full length, so the Timemap is one.
+        for p in &sc.parts {
+            assert_eq!(p.measures.len(), 3);
+            assert!(p.measures.iter().all(|m| m.duration == 4 * crate::PPQ));
+        }
+        // The men keep their bass clef while resting and singing.
+        assert!(out.contains("<sign>F</sign>"));
+        // Systems stay systems.
+        assert_eq!(systems(&out).unwrap().len(), 3);
     }
 }

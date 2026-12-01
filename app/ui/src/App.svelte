@@ -12,7 +12,8 @@
   import { ask } from './lib/prompts.svelte'
   import Dialog from './lib/Dialog.svelte'
   import StaffDialog from './lib/StaffDialog.svelte'
-  import { guess, presetKinds, presetName, roles as staffRoles, type Kind, type Preset, type Staff } from './lib/staves'
+  import { guess, presetKinds, presetName, roles as staffRoles, systemOf, describe, changesAt, withChoice, type Kind, type Preset, type Staff, type StaffLayout, type SystemChoice } from './lib/staves'
+  import SystemDialog from './lib/SystemDialog.svelte'
   import Icon from './lib/Icon.svelte'
   import { listen } from '@tauri-apps/api/event'
   import { openAnnotations, editAnnotations, STAMPS, type AnnDoc, type AnnCommand, type Tool, type Box } from './lib/annot'
@@ -117,11 +118,41 @@
   const conv = $state<{ available: boolean; busy: Record<string, string> }>({ available: false, busy: {} })
   let convNote: { text: string; file?: string; staves?: string } | null = $state(null)
   // LIB-13: the "What are these staves?" dialog, for this score.
-  let stavesFor: { file: string; staves: Staff[]; preset: string | null; kinds: string[] | null } | null = $state(null)
+  let stavesFor: { file: string; staves: Staff[]; preset: string | null; kinds: string[] | null; layout?: StaffLayout } | null = $state(null)
+  // LIB-14: "This system is..." for one system of this score.
+  let systemFor: { file: string; index: number; layout: StaffLayout } | null = $state(null)
+  /** LIB-14: open "This system is..." for the system of a bar (0-based). */
+  async function openSystem(file: string, measure: number) {
+    try {
+      let l = await api.staffLayout(file)
+      // A layout for the whole score first (the guess), so there is one to fall back on.
+      if (!l.roles && l.editable !== false) {
+        const g = guess(l.staves)
+        const kinds = presetKinds(g.preset, l.staves.length)
+        if (kinds) {
+          await api.setStaffLayout(file, g.preset, staffRoles(l.staves, kinds))
+          l = await api.staffLayout(file)
+        }
+      }
+      stavesFor = null
+      systemFor = { file, index: systemOf(l.systems ?? [], measure), layout: l }
+    } catch (e) {
+      convNote = { text: t('staves.failed', { error: String(e) }) }
+    }
+  }
+  async function saveArrangement(file: string, choices: SystemChoice[]) {
+    await api.setArrangement(file, choices)
+    systemFor = null
+    stavesFor = null
+    if (opened && currentEntry?.file === file) {
+      const s = scores.find((x) => x.file === file)
+      if (s) await open(s, undefined, setCtx ?? undefined)
+    }
+  }
   async function openStaves(file: string) {
     try {
       const l = await api.staffLayout(file)
-      stavesFor = { file, staves: l.staves, preset: l.preset, kinds: l.roles?.map((r) => r.kind) ?? null }
+      stavesFor = { file, staves: l.staves, preset: l.preset, kinds: l.roles?.map((r) => r.kind) ?? null, layout: l }
     } catch (e) {
       convNote = { text: t('staves.failed', { error: String(e) }) }
     }
@@ -1124,6 +1155,7 @@
           {#if currentEntry?.file.startsWith('1:') && opened.musicxml && opened.pdf_url && !performance}
             {@const f = currentEntry.file}
             <button class="staves" onclick={() => { moreOpen = false; openStaves(f) }}>{t('staves.button')}…</button>
+            <button class="staves system" onclick={() => { moreOpen = false; openSystem(f, opened.measures[playingMeasure]?.[1] ?? 0) }}>{t('system.button')}</button>
           {/if}
           {#if opened.channels.length}
             <label class="row"
@@ -1589,6 +1621,36 @@
     kinds={sf.kinds}
     onapply={(p, k) => applyStaves(sf.file, sf.staves, p, k)}
     onclose={() => (stavesFor = null)}
+    systems={(() => {
+      const l = sf.layout
+      const per = l?.per_system ?? []
+      const ch = changesAt(per)
+      return (l?.systems ?? []).map((s, i) => ({
+        bar: s.first_measure + 1,
+        what: per[i] ? describe(per[i]) : '',
+        changes: ch[i] ?? false,
+        chosen: (l?.choices ?? []).some((c) => c.system === i),
+      }))
+    })()}
+    onsystem={(i) => sf.layout && openSystem(sf.file, sf.layout.systems?.[i]?.first_measure ?? 0)}
+    onresetall={sf.layout?.editable === false ? undefined : () => saveArrangement(sf.file, [])}
+  />
+{/if}
+{#if systemFor}
+  {@const sy = systemFor}
+  {@const sys = sy.layout.systems?.[sy.index]}
+  {@const here = (sy.layout.choices ?? []).find((c) => c.system === sy.index) ?? null}
+  <SystemDialog
+    index={sy.index}
+    bar={(sys?.first_measure ?? 0) + 1}
+    staves={sys?.clefs ?? sy.layout.staves}
+    kinds={sy.layout.per_system?.[sy.index]?.map((r) => r.kind) ?? here?.roles.map((r) => r.kind) ?? sy.layout.roles?.map((r) => r.kind) ?? null}
+    chosen={here}
+    editable={sy.layout.editable !== false}
+    onapply={(only, p, k) =>
+      saveArrangement(sy.file, withChoice(sy.layout.choices ?? [], sy.index, only, p, staffRoles(sys?.clefs ?? sy.layout.staves, k)))}
+    onreset={() => saveArrangement(sy.file, withChoice(sy.layout.choices ?? [], sy.index, false, '', null))}
+    onclose={() => (systemFor = null)}
   />
 {/if}
 <Splash ready={started} />

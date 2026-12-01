@@ -1971,6 +1971,55 @@ pub struct StaffLayoutDto {
     pub roles: Option<Vec<StaffRoleDto>>,
     /// The preset chosen earlier ("song_piano", ..., "custom").
     pub preset: Option<String>,
+    /// LIB-14: the systems (lines) of the score as read.
+    #[serde(default)]
+    pub systems: Vec<SystemDto>,
+    /// LIB-14: choices made per system.
+    #[serde(default)]
+    pub choices: Vec<SystemChoiceDto>,
+    /// LIB-14: what each system is now (choices over the layout); empty
+    /// before a layout is chosen.
+    #[serde(default)]
+    pub per_system: Vec<Vec<StaffRoleDto>>,
+    /// LIB-14: false for a score received in a set (no reading of our own).
+    #[serde(default)]
+    pub editable: bool,
+}
+
+/// LIB-14: one system (line of music).
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
+pub struct SystemDto {
+    pub first_measure: usize,
+    pub measures: usize,
+    pub clefs: Vec<StaffDto>,
+}
+
+/// LIB-14: what the staves of one system are, from there on or `only`
+/// for that system.
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
+pub struct SystemChoiceDto {
+    pub system: usize,
+    #[serde(default)]
+    pub only: bool,
+    #[serde(default)]
+    pub preset: String,
+    pub roles: Vec<StaffRoleDto>,
+}
+
+/// LIB-14: the saved arrangement of a score (`.originals/<stem>.arrangement.json`).
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct ArrangementDto {
+    #[serde(default = "one")]
+    pub version: u32,
+    #[serde(default)]
+    pub choices: Vec<SystemChoiceDto>,
+    /// Came with a received set (SET-02): applied, not changed here.
+    #[serde(default)]
+    pub received: bool,
+}
+
+fn one() -> u32 {
+    1
 }
 
 /// The score as recognised, before any staff layout: kept in `.originals`
@@ -1982,6 +2031,36 @@ fn staves_source(dir: &std::path::Path, stem: &str) -> std::path::PathBuf {
 
 fn staves_choice(dir: &std::path::Path, stem: &str) -> std::path::PathBuf {
     dir.join(".originals").join(format!("{stem}.staves.json"))
+}
+
+/// LIB-14: the arrangement per system; kept when the score is read again.
+pub(crate) fn arrangement_file(dir: &std::path::Path, stem: &str) -> std::path::PathBuf {
+    dir.join(".originals")
+        .join(format!("{stem}.arrangement.json"))
+}
+
+/// LIB-14: our own arrangement, else the one a received set brought
+/// (`<stem>.arrangement.json` beside the score, SET-02), marked received.
+fn read_arrangement(dir: &std::path::Path, stem: &str) -> ArrangementDto {
+    let read = |p: std::path::PathBuf| -> Option<ArrangementDto> {
+        serde_json::from_slice(&std::fs::read(p).ok()?).ok()
+    };
+    read(arrangement_file(dir, stem))
+        .or_else(|| {
+            read(dir.join(format!("{stem}.arrangement.json"))).map(|a| ArrangementDto {
+                received: true,
+                ..a
+            })
+        })
+        .unwrap_or_default()
+}
+
+fn to_role(r: &StaffRoleDto) -> cantor_score::StaffRole {
+    cantor_score::StaffRole {
+        name: r.name.clone(),
+        program: r.program,
+        octave_down: r.octave_down,
+    }
 }
 
 fn score_stem(name: &str) -> &str {
@@ -2013,10 +2092,44 @@ fn staff_layout_in(dir: &std::path::Path, name: &str) -> Result<StaffLayoutDto, 
     let saved: Option<(String, Vec<StaffRoleDto>)> = std::fs::read(staves_choice(dir, stem))
         .ok()
         .and_then(|b| serde_json::from_slice(&b).ok());
+    let sys = cantor_score::systems(&xml)?;
+    let arr = read_arrangement(dir, stem);
+    let per_system = match &saved {
+        Some((_, base)) => {
+            let ch: Vec<cantor_score::SystemChoice<StaffRoleDto>> = arr
+                .choices
+                .iter()
+                .map(|c| cantor_score::SystemChoice {
+                    system: c.system,
+                    only: c.only,
+                    roles: c.roles.clone(),
+                })
+                .collect();
+            cantor_score::resolve_arrangement(&sys, base, &ch)
+        }
+        None => Vec::new(),
+    };
+    // A received score has its arrangement but no reading of our own.
+    let editable = !arr.received;
     Ok(StaffLayoutDto {
         staves,
         preset: saved.as_ref().map(|s| s.0.clone()),
         roles: saved.map(|s| s.1),
+        systems: sys
+            .into_iter()
+            .map(|s| SystemDto {
+                first_measure: s.first_measure,
+                measures: s.measures,
+                clefs: s
+                    .clefs
+                    .into_iter()
+                    .map(|(clef, clef_octave)| StaffDto { clef, clef_octave })
+                    .collect(),
+            })
+            .collect(),
+        choices: arr.choices,
+        per_system,
+        editable,
     })
 }
 
@@ -2036,15 +2149,18 @@ fn set_staff_layout_in(
         std::fs::write(&src, read_xml(&path)?).map_err(|e| e.to_string())?;
     }
     let xml = read_xml(&src)?;
-    let r: Vec<cantor_score::StaffRole> = roles
+    let r: Vec<cantor_score::StaffRole> = roles.iter().map(to_role).collect();
+    // LIB-14: the choices per system still hold over a new layout.
+    let choices: Vec<cantor_score::SystemChoice> = read_arrangement(dir, stem)
+        .choices
         .iter()
-        .map(|r| cantor_score::StaffRole {
-            name: r.name.clone(),
-            program: r.program,
-            octave_down: r.octave_down,
+        .map(|c| cantor_score::SystemChoice {
+            system: c.system,
+            only: c.only,
+            roles: c.roles.iter().map(to_role).collect(),
         })
         .collect();
-    let out = cantor_score::apply_staff_layout(&xml, &r)?;
+    let out = cantor_score::apply_arrangement(&xml, &r, &choices)?;
     let target = dir.join(format!("{stem}.musicxml"));
     let tmp = target.with_extension("musicxml.tmp");
     std::fs::write(&tmp, out).map_err(|e| e.to_string())?;
@@ -2058,6 +2174,49 @@ fn set_staff_layout_in(
         .file_name()
         .map(|f| f.to_string_lossy().into_owned())
         .unwrap_or_default())
+}
+
+/// LIB-14: save the choices per system and rewrite the score. Needs a
+/// layout (LIB-13) to fall back on; an empty list resets to it.
+fn set_arrangement_in(
+    dir: &std::path::Path,
+    name: &str,
+    choices: &[SystemChoiceDto],
+) -> Result<String, String> {
+    let stem = score_stem(name);
+    if read_arrangement(dir, stem).received {
+        return Err("this arrangement came with the set and is read-only".into());
+    }
+    let (preset, roles): (String, Vec<StaffRoleDto>) = std::fs::read(staves_choice(dir, stem))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .ok_or("choose the staves first")?;
+    std::fs::create_dir_all(dir.join(".originals")).map_err(|e| e.to_string())?;
+    let arr = ArrangementDto {
+        version: 1,
+        choices: choices.to_vec(),
+        received: false,
+    };
+    std::fs::write(
+        arrangement_file(dir, stem),
+        serde_json::to_vec(&arr).map_err(|e| e.to_string())?,
+    )
+    .map_err(|e| e.to_string())?;
+    set_staff_layout_in(dir, name, &preset, &roles)
+}
+
+#[tauri::command]
+fn set_arrangement(
+    file: String,
+    choices: Vec<SystemChoiceDto>,
+    paths: State<'_, Paths>,
+) -> Result<(), String> {
+    if !file.starts_with("1:") {
+        return Err("bundled scores are read-only; import a copy to change it".into());
+    }
+    let e = paths.entry(&file)?;
+    let name = e.score_file.ok_or("this score has no notes yet")?;
+    set_arrangement_in(&e.dir, &name, &choices).map(|_| ())
 }
 
 #[tauri::command]
@@ -2490,6 +2649,13 @@ fn setlist_bundle(paths: &Paths, id: &str) -> Result<(String, Vec<u8>), String> 
         {
             if let Ok(b) = std::fs::read(e.dir.join(&f)) {
                 files.push((f, b));
+            }
+        }
+        // LIB-14: the arrangement per system goes with the set.
+        let arr = read_arrangement(&e.dir, &e.stem);
+        if !arr.choices.is_empty() {
+            if let Ok(b) = serde_json::to_vec(&arr) {
+                files.push((format!("{}.arrangement.json", e.stem), b));
             }
         }
         scores.push(cantor_library::bundle::BundleScore {
@@ -3400,6 +3566,7 @@ pub fn run() {
             convert_score,
             staff_layout,
             set_staff_layout,
+            set_arrangement,
             convert_status,
             set_ui_lang,
             score_instructions,
@@ -3432,6 +3599,8 @@ pub fn run() {
             choir::conductor_register,
             choir::conductor_purchase,
             choir::conductor_plan,
+            choir::conductor_checkout,
+            choir::open_url,
             choir::conductor_settings,
             choir::conductor_delete_choir,
             choir::conductor_save_settings,
@@ -3545,6 +3714,98 @@ mod data_02_app {
 }
 
 #[cfg(test)]
+mod lib_14_app {
+    use super::*;
+
+    /// Two systems of one bar on a treble and a bass staff.
+    const TWO_SYSTEMS: &str = r#"<score-partwise version="4.0"><part-list><score-part id="P1"><part-name>Piano</part-name></score-part></part-list><part id="P1"><measure number="1"><attributes><divisions>1</divisions><staves>2</staves><time><beats>2</beats><beat-type>4</beat-type></time><clef number="1"><sign>G</sign><line>2</line></clef><clef number="2"><sign>F</sign><line>4</line></clef></attributes><note><pitch><step>C</step><octave>5</octave></pitch><duration>2</duration><voice>1</voice><staff>1</staff></note><backup><duration>2</duration></backup><note><pitch><step>C</step><octave>3</octave></pitch><duration>2</duration><voice>5</voice><staff>2</staff></note></measure><measure number="2"><print new-system="yes"/><note><pitch><step>D</step><octave>4</octave></pitch><duration>2</duration><voice>1</voice><staff>1</staff></note><backup><duration>2</duration></backup><note><pitch><step>D</step><octave>3</octave></pitch><duration>2</duration><voice>5</voice><staff>2</staff></note></measure></part></score-partwise>"#;
+
+    fn role(kind: &str, name: &str, program: Option<u8>) -> StaffRoleDto {
+        StaffRoleDto {
+            name: name.into(),
+            program,
+            octave_down: false,
+            kind: kind.into(),
+        }
+    }
+    fn piano() -> Vec<StaffRoleDto> {
+        vec![
+            role("piano", "Piano", Some(0)),
+            role("piano", "Piano", Some(0)),
+        ]
+    }
+    fn choir() -> Vec<StaffRoleDto> {
+        vec![role("women", "Women", None), role("men", "Men", None)]
+    }
+    fn part_names(d: &std::path::Path) -> Vec<String> {
+        let sc =
+            cantor_score::parse_musicxml(&std::fs::read(d.join("EP.musicxml")).unwrap()).unwrap();
+        sc.parts.iter().map(|p| p.name.clone()).collect()
+    }
+
+    #[test]
+    fn lib_14_arrangement_is_saved_survives_reconvert_and_resets() {
+        let d = std::env::temp_dir().join(format!("cantor-l14-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("EP.musicxml"), TWO_SYSTEMS).unwrap();
+        // Needs a layout first.
+        let ch = vec![SystemChoiceDto {
+            system: 1,
+            only: false,
+            preset: "choir2".into(),
+            roles: choir(),
+        }];
+        assert!(set_arrangement_in(&d, "EP.musicxml", &ch).is_err());
+        set_staff_layout_in(&d, "EP.musicxml", "piano", &piano()).unwrap();
+        set_arrangement_in(&d, "EP.musicxml", &ch).unwrap();
+        assert_eq!(part_names(&d), vec!["Piano", "Women", "Men"]);
+        let l = staff_layout_in(&d, "EP.musicxml").unwrap();
+        assert_eq!(l.systems.len(), 2);
+        assert_eq!(l.systems[1].first_measure, 1);
+        assert_eq!(l.choices, ch);
+        assert_eq!(l.per_system, vec![piano(), choir()]);
+        assert!(l.editable);
+        // Read again (as convert.rs does): layout gone, arrangement kept.
+        let o = d.join(".originals");
+        std::fs::remove_file(o.join("EP.staves-source.musicxml")).unwrap();
+        std::fs::remove_file(o.join("EP.staves.json")).unwrap();
+        std::fs::write(d.join("EP.musicxml"), TWO_SYSTEMS).unwrap();
+        set_staff_layout_in(&d, "EP.musicxml", "piano", &piano()).unwrap();
+        assert_eq!(part_names(&d), vec!["Piano", "Women", "Men"]);
+        // Reset to automatic: the whole-score layout again.
+        set_arrangement_in(&d, "EP.musicxml", &[]).unwrap();
+        assert_eq!(part_names(&d), vec!["Piano"]);
+        // Old data (no version, no `only`) still loads.
+        std::fs::write(
+            o.join("EP.arrangement.json"),
+            r#"{"choices":[{"system":1,"roles":[]}]}"#,
+        )
+        .unwrap();
+        assert_eq!(read_arrangement(&d, "EP").choices.len(), 1);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn lib_14_received_arrangement_is_read_only() {
+        let d = std::env::temp_dir().join(format!("cantor-l14r-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("EP.musicxml"), TWO_SYSTEMS).unwrap();
+        std::fs::write(
+            d.join("EP.arrangement.json"),
+            r#"{"version":1,"choices":[{"system":1,"roles":[]}]}"#,
+        )
+        .unwrap();
+        let l = staff_layout_in(&d, "EP.musicxml").unwrap();
+        assert!(!l.editable);
+        assert_eq!(l.choices.len(), 1);
+        assert!(set_arrangement_in(&d, "EP.musicxml", &[]).is_err());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}
+
+#[cfg(test)]
 mod lib_13_app {
     use super::*;
 
@@ -3599,8 +3860,6 @@ mod lib_13_app {
     /// `CHOIRBIRD_EP69=<homr musicxml> cargo test --lib lib_13_real -- --ignored`
     #[test]
     #[ignore]
-            choir::conductor_checkout,
-            choir::open_url,
     fn lib_13_real_ep69_song_and_guitar() {
         let src = std::env::var("CHOIRBIRD_EP69").unwrap();
         let d = std::env::temp_dir().join(format!("cantor-l13r-{}", std::process::id()));

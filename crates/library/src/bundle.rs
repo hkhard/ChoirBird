@@ -32,7 +32,16 @@ pub const BUNDLE_VERSION: u32 = 2;
 /// Audio formats accepted as practice tracks.
 const PRACTICE_EXT: &[&str] = &["m4a", "wav", "mp3", "aac"];
 
-const FILE_EXT: &[&str] = &["mxl", "musicxml", "xml", "pdf", "measures.json"];
+/// `arrangement.json`: LIB-14, what each system's staves are (read-only
+/// for the receiver).
+const FILE_EXT: &[&str] = &[
+    "mxl",
+    "musicxml",
+    "xml",
+    "pdf",
+    "measures.json",
+    "arrangement.json",
+];
 
 /// One score to put in a bundle. `files` are `(file name, bytes)`, e.g.
 /// `("Que.mxl", ..)`; only the extension of the name is used.
@@ -603,6 +612,24 @@ mod tests {
             ..Default::default()
         };
         (sl, scores)
+    }
+
+    #[test]
+    fn lib_14_arrangement_travels_with_the_set() {
+        let (sl, mut sc) = sample();
+        let arr = br#"{"version":1,"choices":[{"system":1,"roles":[]}]}"#.to_vec();
+        sc[0]
+            .files
+            .push(("Que.arrangement.json".into(), arr.clone()));
+        let b = export_bundle(&sl, &sc).unwrap();
+        let (dir, ann) = (tmp("l14"), tmp("l14a"));
+        let mut store = Store::open(&dir);
+        import_bundle(&dir, &mut store, &ann, &b).unwrap();
+        assert_eq!(
+            std::fs::read(dir.join("Que.arrangement.json")).unwrap(),
+            arr
+        );
+        assert!(dir.join("Que.mxl").exists());
     }
 
     #[test]

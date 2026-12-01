@@ -2759,6 +2759,83 @@ const H = Number(process.env.H || 1133)
     await page.evaluate(() => (window.__staves = undefined))
   })
 
+  await step('lib_14 select a bar, say what its system is, from here on or this system only; markers in Staves; reset; received is read-only', async () => {
+    const store = () => page.evaluate(() => (window.__store.arrangements ?? {})['1:Epistel'] ?? [])
+    const title = () => page.locator('.systemsheet h3').innerText()
+    const checked = () => page.locator('.systemsheet .col [role="radio"][aria-checked="true"]').innerText()
+    await page.evaluate(() => {
+      window.__staves = [{ clef: 'G', clef_octave: 0 }, { clef: 'G', clef_octave: 0 }]
+      window.__systems = [0, 4, 8]
+    })
+    // The bar under the cursor is on system 2 (bars 5 to 8).
+    await page.evaluate(() => window.__seekBar(5))
+    await page.waitForTimeout(150)
+    await page.click('.top button[aria-label="More"]')
+    await page.click('.popover.more button.system')
+    await page.waitForSelector('.systemsheet')
+    if ((await title()) !== 'System 2 is…') throw new Error('title: ' + (await title()))
+    if ((await checked()) !== 'Song and guitar') throw new Error('guess not preselected: ' + (await checked()))
+    if ((await page.locator('.systemsheet .scope [role="radio"][aria-checked="true"]').innerText()) !== 'Apply from here on') throw new Error('scope default')
+    await shot('73-system-is')
+    await page.click('.systemsheet .col [role="radio"]:has-text("Piano")')
+    await page.click('.systemsheet button.primary')
+    await page.waitForSelector('.systemsheet', { state: 'detached' })
+    let a = await store()
+    if (a.length !== 1 || a[0].system !== 1 || a[0].only || a[0].preset !== 'piano') throw new Error('saved: ' + JSON.stringify(a))
+    // Staves lists the systems and marks where the arrangement changes.
+    await page.click('.top button[aria-label="More"]')
+    await page.click('.popover.more button.staves:not(.system)')
+    await page.waitForSelector('.stavesheet .systems')
+    const rows = await page.locator('.stavesheet .systems li').allInnerTexts()
+    if (rows.length !== 3) throw new Error('rows: ' + rows)
+    if (!rows[1].includes('bar 5: Piano') || !rows[1].includes('changes here')) throw new Error('row 2: ' + rows[1])
+    if (!rows[2].includes('Piano') || rows[2].includes('changes here')) throw new Error('carry forward: ' + rows[2])
+    // System 3 only: back to song and guitar.
+    await page.locator('.stavesheet .systems li button').nth(2).click()
+    await page.waitForSelector('.systemsheet')
+    if ((await title()) !== 'System 3 is…') throw new Error('title 3')
+    if ((await checked()) !== 'Piano') throw new Error('carried choice not preselected')
+    await page.click('.systemsheet .col [role="radio"]:has-text("Song and guitar")')
+    await page.click('.systemsheet .scope [role="radio"]:has-text("Only this system")')
+    await page.click('.systemsheet button.primary')
+    await page.waitForSelector('.systemsheet', { state: 'detached' })
+    a = await store()
+    if (a.length !== 2 || !a[1].only || a[1].system !== 2) throw new Error('only: ' + JSON.stringify(a))
+    // Automatic again for system 3; keyboard: Escape closes.
+    await page.evaluate(() => window.__seekBar(9))
+    await page.waitForTimeout(150)
+    await page.click('.top button[aria-label="More"]')
+    await page.click('.popover.more button.system')
+    await page.waitForSelector('.systemsheet')
+    await page.click('.systemsheet button.reset')
+    await page.waitForSelector('.systemsheet', { state: 'detached' })
+    if ((await store()).length !== 1) throw new Error('reset one')
+    await page.click('.top button[aria-label="More"]')
+    await page.click('.popover.more button.system')
+    await page.waitForSelector('.systemsheet')
+    await page.keyboard.press('Escape')
+    await page.waitForSelector('.systemsheet', { state: 'detached' })
+    // Reset all from Staves.
+    await page.click('.top button[aria-label="More"]')
+    await page.click('.popover.more button.staves:not(.system)')
+    await page.click('.stavesheet button.resetall')
+    await page.waitForSelector('.stavesheet', { state: 'detached' })
+    if ((await store()).length !== 0) throw new Error('reset all')
+    // Received with a set: shown, not changed.
+    await page.evaluate(() => (window.__arrangementReceived = true))
+    await page.click('.top button[aria-label="More"]')
+    await page.click('.popover.more button.system')
+    await page.waitForSelector('.systemsheet')
+    if (!(await page.locator('.systemsheet [role="note"]').innerText()).includes('Came with the set')) throw new Error('received note')
+    if (await page.locator('.systemsheet button.primary').count()) throw new Error('received is editable')
+    await page.click('.systemsheet button:has-text("Close")')
+    await page.evaluate(() => {
+      window.__staves = undefined
+      window.__systems = undefined
+      window.__arrangementReceived = undefined
+    })
+  })
+
   await step('nfr_03 the next PDF page is drawn ahead: a page turn renders nothing new', async () => {
     // A fresh page so the count starts at zero; pdf.js render calls are
     // counted on CanvasRenderingContext2D (every render draws into one).

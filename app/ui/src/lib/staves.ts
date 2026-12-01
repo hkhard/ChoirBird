@@ -119,3 +119,52 @@ export function roles(staves: Staff[], kinds: Kind[]): StaffRole[] {
     }
   })
 }
+
+// LIB-14: arrangement per system. A staff can change player from one line
+// of music to the next (a piano intro, then the choir).
+export interface SystemInfo {
+  first_measure: number
+  measures: number
+  clefs: Staff[]
+}
+export interface SystemChoice {
+  system: number
+  only: boolean
+  preset: string
+  roles: StaffRole[]
+}
+export interface StaffLayout {
+  staves: Staff[]
+  roles: StaffRole[] | null
+  preset: string | null
+  systems?: SystemInfo[]
+  choices?: SystemChoice[]
+  per_system?: StaffRole[][]
+  editable?: boolean
+}
+
+/** The system a measure (0-based) is on. */
+export function systemOf(systems: SystemInfo[], measure: number): number {
+  let k = 0
+  systems.forEach((s, i) => {
+    if (s.first_measure <= Math.max(0, measure)) k = i
+  })
+  return k
+}
+
+/** What a system is, in words ("Piano" or "Women, Men"). */
+export function describe(roles: StaffRole[]): string {
+  return [...new Set(roles.map((r) => r.name))].join(', ')
+}
+
+/** Systems whose arrangement differs from the one before (system 0 too). */
+export function changesAt(per: StaffRole[][]): boolean[] {
+  return per.map((r, i) => i === 0 || describe(r) !== describe(per[i - 1]))
+}
+
+/** Replace the choice of one system (scope `only` or from here on);
+ * `null` roles reset that system to automatic. */
+export function withChoice(choices: SystemChoice[], system: number, only: boolean, preset: string, roles: StaffRole[] | null): SystemChoice[] {
+  const rest = choices.filter((c) => c.system !== system)
+  return roles ? [...rest, { system, only, preset, roles }].sort((a, b) => a.system - b.system) : rest
+}

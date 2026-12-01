@@ -341,7 +341,23 @@ exports.setup = async function setup(page, dir) {
         // layout chosen per score.
         staff_layout: ({ file }) => {
           const saved = (store.staffLayouts ?? {})[file]
-          return { staves: window.__staves ?? [{ clef: 'G', clef_octave: 0 }, { clef: 'G', clef_octave: 0 }], roles: saved?.roles ?? null, preset: saved?.preset ?? null }
+          const staves = window.__staves ?? [{ clef: 'G', clef_octave: 0 }, { clef: 'G', clef_octave: 0 }]
+          // LIB-14: systems as a test sets them (window.__systems: first bars).
+          const firsts = window.__systems ?? [0]
+          const systems = firsts.map((f, i) => ({ first_measure: f, measures: (firsts[i + 1] ?? f + 4) - f, clefs: staves }))
+          const choices = (store.arrangements ?? {})[file] ?? []
+          const per = []
+          let carry = null
+          systems.forEach((_, i) => {
+            const from = choices.find((c) => c.system === i && !c.only)
+            if (from) carry = from.roles
+            const only = choices.find((c) => c.system === i && c.only)
+            per.push(only ? only.roles : (carry ?? saved?.roles))
+          })
+          return { staves, roles: saved?.roles ?? null, preset: saved?.preset ?? null, systems, choices, per_system: saved ? per : [], editable: !window.__arrangementReceived }
+        },
+        set_arrangement: ({ file, choices }) => {
+          store.arrangements = { ...(store.arrangements ?? {}), [file]: choices }
         },
         set_staff_layout: ({ file, preset, roles }) => {
           store.staffLayouts = { ...(store.staffLayouts ?? {}), [file]: { preset, roles } }

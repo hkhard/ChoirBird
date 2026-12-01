@@ -11,8 +11,12 @@
     kinds?: string[] | null
     onapply: (preset: Preset, kinds: Kind[]) => Promise<void>
     onclose: () => void
+    /** LIB-14: the systems, what each is, and whether it changes there. */
+    systems?: { bar: number; what: string; changes: boolean; chosen: boolean }[]
+    onsystem?: (index: number) => void
+    onresetall?: () => Promise<void>
   }
-  let { staves, preset: was = null, kinds: wasKinds = null, onapply, onclose }: Props = $props()
+  let { staves, preset: was = null, kinds: wasKinds = null, onapply, onclose, systems = [], onsystem, onresetall }: Props = $props()
 
   const fits = presetsFor(staves.length)
   const start = (): Preset => {
@@ -72,6 +76,23 @@
         </li>
       {/each}
     </ol>
+  {/if}
+  {#if systems.length > 1}
+    <h4 id="systems-title">{t('system.list')}</h4>
+    <ol class="systems" aria-labelledby="systems-title">
+      {#each systems as s, i (i)}
+        <li>
+          <button class="sys" class:changes={s.changes} onclick={() => onsystem?.(i)}
+            ><span class="mark" aria-hidden="true">{s.changes ? '▸' : ''}</span>{t('system.row', { n: i + 1, bar: s.bar, what: s.what })}{#if s.changes && i > 0}<span
+                class="tag">{t('system.changes')}</span
+              >{/if}{#if s.chosen}<span class="tag">{t('system.chosen')}</span>{/if}</button
+          >
+        </li>
+      {/each}
+    </ol>
+    {#if onresetall && systems.some((s) => s.chosen)}
+      <button class="resetall" onclick={() => onresetall?.()}>{t('system.resetAll')}</button>
+    {/if}
   {/if}
   {#if err}<p class="err" role="alert">{err}</p>{/if}
   <div class="actions">
@@ -151,6 +172,46 @@
     font-size: 1rem;
     min-height: 2.75rem;
     padding: 0.3rem 0.5rem;
+  }
+  h4 {
+    margin: 0.3rem 0 0;
+    font-size: 0.95rem;
+  }
+  .systems {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+  }
+  .sys,
+  .resetall {
+    width: 100%;
+    text-align: left;
+    min-height: 2.75rem;
+    padding: 0.4rem 0.6rem;
+    border-radius: 0.5rem;
+    border: 1px solid var(--line, rgba(0, 0, 0, 0.15));
+    background: transparent;
+    color: inherit;
+    font-size: 0.95rem;
+  }
+  .sys.changes {
+    border-color: var(--accent);
+  }
+  .mark {
+    display: inline-block;
+    width: 1rem;
+    color: var(--accent);
+  }
+  .tag {
+    margin-left: 0.5rem;
+    font-size: 0.8rem;
+    padding: 0.05rem 0.4rem;
+    border-radius: 0.4rem;
+    background: var(--accent);
+    color: var(--accent-ink);
   }
   .err {
     margin: 0;

@@ -86,6 +86,16 @@ const SCREENS = [
     await p.locator('.top .seg button').nth(1).click()
     await p.waitForSelector('.score svg g.measure', { timeout: 20000 })
   }],
+  // LIB-14: "This system is..." over the reader.
+  ['reader-system', async (p) => {
+    await p.evaluate(() => (window.__systems = [0, 4]))
+    await p.locator('ul.scores > li').first().locator('button.open').click()
+    await p.waitForSelector('.pdfhost canvas')
+    await p.click('.top button[aria-haspopup="dialog"]')
+    await p.click('.popover.more button.system')
+    await p.waitForSelector('.systemsheet')
+    await p.locator('.systemsheet .col [role="radio"]').last().click()
+  }],
   ['reader-pdfonly', async (p) => {
     await p.locator('ul.scores > li', { hasText: 'Min egen' }).locator('button.open').click()
     await p.waitForSelector('.transport.silent')
