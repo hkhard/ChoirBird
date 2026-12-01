@@ -182,7 +182,7 @@ describe("COND-04 conductors and choirs", () => {
     expect(ch.name).toBe("Motettkören");
     expect(base32Decode(ch.rehearsal_secret).length).toBe(20);
     const list = (await (await call("GET", "/v1/choirs", { key: c.key })).json()) as Json[];
-    expect(list).toEqual([{ choir_id: ch.choir_id, name: "Motettkören" }]);
+    expect(list).toEqual([{ choir_id: ch.choir_id, name: "Motettkören", code_step: 30 }]);
     const other = await register("Other");
     expect(await (await call("GET", "/v1/choirs", { key: other.key })).json()).toEqual([]);
   });
@@ -512,7 +512,7 @@ describe("COND-08 member management", () => {
     const open = await invite(c.key, ch.choir_id, { method: "code", name: "Cecilia", part: "Alt 2" });
     const list = (await (await call("GET", `/v1/choirs/${ch.choir_id}/members`, { key: c.key })).json()) as Json;
     expect(list.members).toHaveLength(1);
-    expect(Object.keys(list.members[0]).sort()).toEqual(["device_name", "joined", "member_id", "name", "part", "revoked"]);
+    expect(Object.keys(list.members[0]).sort()).toEqual(["device_name", "joined", "member_id", "name", "part", "revoked", "via"]);
     expect(list.members[0].member_id).toBe(m.member_id);
     expect(list.invites).toHaveLength(2);
     const ci = list.invites.find((i: Json) => i.invite_id === open.invite_id);
@@ -559,5 +559,94 @@ describe("COND-06 bundle storage", () => {
     expect(await kv!.get("choirs/c/sets/s.cantorset")).toBeNull();
     expect(bundleStore({ BUNDLES: (env as any).BUNDLES })?.limit).toBeGreaterThan(KV_LIMIT);
     expect(bundleStore({})).toBeNull();
+  });
+});
+
+describe("COND-10 rehearsal code interval", () => {
+  it("cond_10 the conductor sets 30 s, 1 min or 3 min and codes follow that step", async () => {
+    const c = await register();
+    const ch = await choir(c.key);
+    const put = (step: unknown, key = c.key) =>
+      call("PUT", `/v1/choirs/${ch.choir_id}/settings`, { key, body: { code_step: step } });
+    await expectError(await put(45), 400);
+    const r = await put(180);
+    expect(r.status).toBe(200);
+    expect(((await r.json()) as Json).code_step).toBe(180);
+    const other = await register("Other");
+    await expectError(await put(60, other.key), 403);
+    const secret = base32Decode(ch.rehearsal_secret);
+    const t = Math.floor(Date.now() / 1000);
+    expect(await verifyTotp(secret, await totp(secret, t, 6, 180), t, 180)).toBe(true);
+    // A 3-minute code joins.
+    const inv = await invite(c.key, ch.choir_id, { method: "code" });
+    expect((await join(inv, await totp(secret, t, 6, 180))).status).toBe(200);
+    // The choir list says the step.
+    const list = (await (await call("GET", "/v1/choirs", { key: c.key })).json()) as Json[];
+    expect(list.find((x) => x.choir_id === ch.choir_id)!.code_step).toBe(180);
+  });
+});
+
+/** A real Ed25519 conductor (passes are verified with its public key). */
+async function signer() {
+  const kp = (await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"])) as CryptoKeyPair;
+  const pub = b64url(new Uint8Array((await crypto.subtle.exportKey("raw", kp.publicKey)) as ArrayBuffer));
+  const res = await call("POST", "/v1/conductors", {
+    body: { registration_code: "test-registration-code", name: "Qarin", email: "q@example.org", public_key: pub },
+  });
+  const { key } = (await res.json()) as { key: string };
+  const sign = async (choirId: string, exp: number) => {
+    const msg = new TextEncoder().encode(`choirbird-join-pass\n${choirId}\n${exp}`);
+    const sig = b64url(new Uint8Array(await crypto.subtle.sign("Ed25519", kp.privateKey, msg)));
+    return `v1.${choirId}.${exp}.${sig}`;
+  };
+  return { key, sign };
+}
+
+describe("COND-11 QR join pass", () => {
+  const passJoin = (pass: string, name = "Cecilia", part = "Alt") =>
+    call("POST", "/v1/pass-join", { body: { pass, name, part, secret: "", device_name: "iPhone" } });
+
+  it("cond_11 a signed pass joins anyone in the room until it expires", async () => {
+    const s = await signer();
+    const ch = await choir(s.key);
+    const now = Math.floor(Date.now() / 1000);
+    const pass = await s.sign(ch.choir_id, now + 60);
+    const a = await passJoin(pass);
+    expect(a.status).toBe(200);
+    const j = (await a.json()) as Json;
+    expect(j.choir_id).toBe(ch.choir_id);
+    expect(j.name).toBe("Cecilia");
+    expect(j.device_key).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    // The same QR serves the next singer too.
+    expect((await passJoin(pass, "David", "Bas")).status).toBe(200);
+    const roster = (await (await call("GET", `/v1/choirs/${ch.choir_id}/members`, { key: s.key })).json()) as Json;
+    expect(roster.members.map((m: Json) => m.name)).toEqual(["Cecilia", "David"]);
+    // A name is needed.
+    await expectError(await passJoin(pass, ""), 400);
+  });
+
+  it("cond_11 expired, far-future, forged and foreign passes are refused", async () => {
+    const s = await signer();
+    const ch = await choir(s.key);
+    const now = Math.floor(Date.now() / 1000);
+    await expectError(await passJoin(await s.sign(ch.choir_id, now - 5)), 410, "expired");
+    // Longer than two steps (+ slack) is refused: a photo must not work for days.
+    await expectError(await passJoin(await s.sign(ch.choir_id, now + 3600)), 400, "bad_pass");
+    const good = await s.sign(ch.choir_id, now + 60);
+    const [v, id, exp, sig] = good.split(".");
+    await expectError(await passJoin(`${v}.${id}.${Number(exp) + 1}.${sig}`), 401, "bad_pass");
+    // Signed by another conductor for this choir.
+    const other = await signer();
+    await expectError(await passJoin(await other.sign(ch.choir_id, now + 60)), 401, "bad_pass");
+    await expectError(await passJoin("v1.nope"), 400);
+    await expectError(await passJoin(await s.sign("unknownchoir", now + 60)), 404);
+  });
+
+  it("cond_11 the pass page opens ChoirBird and keeps the pass in the fragment", async () => {
+    const res = await call("GET", "/p");
+    expect(res.status).toBe(200);
+    const html = await res.text();
+    expect(html).toContain("choirbird://pass?server=");
+    expect(html).toContain("location.hash");
   });
 });

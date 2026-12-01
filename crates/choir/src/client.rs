@@ -69,6 +69,9 @@ pub struct Choir {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rehearsal_secret: Option<String>,
+    /// COND-10: seconds per rehearsal code (30, 60 or 180); `None` = 30.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code_step: Option<u64>,
     /// COND-07: a choir with no server, shared only through a folder.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub local: bool,
@@ -85,6 +88,9 @@ pub struct MemberInfo {
     pub joined: String,
     #[serde(default)]
     pub revoked: bool,
+    /// COND-11: "qr" when the member joined with the room's QR code.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub via: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -411,6 +417,39 @@ impl<'a, T: Transport> Client<'a, T> {
         )
     }
 
+    /// COND-10: seconds per rehearsal code for `choir` (30, 60 or 180).
+    pub fn set_code_step(&self, key: &str, choir: &str, step: u64) -> Result<(), ApiError> {
+        need_id(choir)?;
+        self.json::<serde_json::Value>(
+            "PUT",
+            &format!("/v1/choirs/{choir}/settings"),
+            Some(key),
+            Some(serde_json::json!({ "code_step": step })),
+        )
+        .map(|_| ())
+    }
+
+    /// COND-11: join with the room's QR pass and the singer's own name.
+    pub fn pass_join(
+        &self,
+        pass: &str,
+        name: &str,
+        part: &str,
+        device_name: &str,
+    ) -> Result<Joined, ApiError> {
+        self.json(
+            "POST",
+            "/v1/pass-join",
+            None,
+            Some(serde_json::json!({
+                "pass": pass.trim(),
+                "name": name.trim(),
+                "part": part.trim(),
+                "device_name": device_name,
+            })),
+        )
+    }
+
     /// COND-06: publish a signed bundle as `version` of set `set`.
     pub fn publish(
         &self,
@@ -568,6 +607,46 @@ pub fn parse_invite_link(s: &str) -> Option<InviteLink> {
         .then_some(link)
 }
 
+/// COND-11: a room QR code taken apart: `https://<server>/p#<pass>` or
+/// `choirbird://pass?server=<url>&pass=<pass>`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PassLink {
+    pub server: String,
+    pub pass: String,
+}
+
+/// COND-11: the URL the QR code holds (a phone camera opens the pass page,
+/// which opens ChoirBird). The pass stays in the fragment.
+pub fn pass_url(server: &str, pass: &str) -> String {
+    format!("{}/p#{pass}", server.trim_end_matches('/'))
+}
+
+pub fn parse_pass_link(s: &str) -> Option<PassLink> {
+    let s: String = s.chars().filter(|c| !c.is_whitespace()).collect();
+    let link = if let Some(q) = s.strip_prefix("choirbird://pass?") {
+        PassLink {
+            server: query_param(q, "server")?,
+            pass: query_param(q, "pass")?,
+        }
+    } else {
+        let (base, pass) = s.split_once('#')?;
+        PassLink {
+            server: base.strip_suffix("/p")?.to_string(),
+            pass: pass.to_string(),
+        }
+    };
+    let server_ok = link.server.starts_with("https://")
+        || link.server.starts_with("http://localhost")
+        || link.server.starts_with("http://127.0.0.1");
+    let p = &link.pass;
+    let pass_ok = p.starts_with("v1.")
+        && p.len() <= 300
+        && p.split('.').count() == 4
+        && p.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c));
+    (server_ok && pass_ok).then_some(link)
+}
+
 /// App Store and Google Play pages of ChoirBird, for people who do not
 /// have it yet.
 pub const APP_STORE_URL: &str = "https://apps.apple.com/app/id6838501075";
@@ -721,6 +800,53 @@ pub(crate) mod tests {
         assert_eq!(sent[2].url, "https://h.example/v1/choirs/other/members");
         // Bad ids never leave the client.
         assert_eq!(c.roster("K", "../x").unwrap_err().code, "bad_id");
+    }
+
+    #[test]
+    fn cond_11_pass_links_round_trip_and_bad_ones_are_refused() {
+        let p = "v1.ch1.1800000000.c2lnbmF0dXJl";
+        let url = pass_url("https://h.example/", p);
+        assert_eq!(url, "https://h.example/p#v1.ch1.1800000000.c2lnbmF0dXJl");
+        let want = Some(PassLink {
+            server: "https://h.example".into(),
+            pass: p.into(),
+        });
+        assert_eq!(parse_pass_link(&url), want);
+        assert_eq!(
+            parse_pass_link("choirbird://pass?server=https%3A%2F%2Fh.example&pass=v1.ch1.1800000000.c2lnbmF0dXJl"),
+            want
+        );
+        assert_eq!(parse_pass_link("http://evil.example/p#v1.a.1.b"), None);
+        assert_eq!(parse_pass_link("https://h.example/p#v1.a.1"), None);
+        assert_eq!(parse_pass_link("https://h.example/j/abc#tok"), None);
+    }
+
+    #[test]
+    fn cond_10_cond_11_step_and_pass_join_send_the_contract() {
+        let f = Fake::new(vec![
+            ok(r#"{"choir_id":"ch1","code_step":180}"#),
+            ok(
+                r#"{"choir_id":"ch1","choir_name":"K","conductor_name":"Q","conductor_key":"PK","member_id":"m1","name":"Cecilia","part":"Alt","device_key":"D"}"#,
+            ),
+        ]);
+        let c = Client::new("https://h.example", &f);
+        c.set_code_step("K", "ch1", 180).unwrap();
+        let j = c
+            .pass_join(" v1.ch1.1.s ", " Cecilia ", "Alt", "iPhone")
+            .unwrap();
+        assert_eq!((j.name.as_str(), j.device_key.as_str()), ("Cecilia", "D"));
+        let sent = f.sent.borrow();
+        assert_eq!(sent[0].url, "https://h.example/v1/choirs/ch1/settings");
+        assert_eq!(sent[0].bearer.as_deref(), Some("K"));
+        let b: serde_json::Value = serde_json::from_slice(&sent[0].body).unwrap();
+        assert_eq!(b["code_step"], 180);
+        assert_eq!(sent[1].url, "https://h.example/v1/pass-join");
+        assert_eq!(sent[1].bearer, None);
+        let b: serde_json::Value = serde_json::from_slice(&sent[1].body).unwrap();
+        assert_eq!(
+            (b["pass"].as_str(), b["name"].as_str()),
+            (Some("v1.ch1.1.s"), Some("Cecilia"))
+        );
     }
 
     #[test]

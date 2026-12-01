@@ -71,3 +71,57 @@ export function joinPage(publicUrl: string, inviteId: string): string {
 </html>
 `;
 }
+
+// COND-11 GET /p#<pass>: the page behind the rehearsal QR code. The pass stays
+// in the fragment; the page only hands it to the app.
+export function passPage(publicUrl: string): string {
+  const server = publicUrl.replace(/\/+$/, "");
+  const cfg = JSON.stringify({ server }).replace(/</g, "\\u003c");
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Join the choir in ChoirBird</title>
+<style>
+  :root { color-scheme: light dark; --accent: #B83E26; --accent-ink: #fff; }
+  @media (prefers-color-scheme: dark) { :root { --accent: #FF7A5C; --accent-ink: #1a0d0a; } }
+  body { font: 1rem/1.5 system-ui, sans-serif; max-width: 36rem; margin: 2rem auto; padding: 0 1rem; }
+  a.button { display: inline-block; min-height: 2.75rem; padding: 0.6rem 1.2rem; border-radius: 0.5rem;
+    background: var(--accent); color: var(--accent-ink); text-decoration: none; }
+  a:focus-visible { outline: 0.1875rem solid var(--accent); outline-offset: 0.1875rem; }
+</style>
+</head>
+<body>
+<main>
+<h1>Join the choir in ChoirBird</h1>
+<p>You scanned the code your conductor shows at rehearsal. It works for a few minutes.</p>
+<h2>1. Get ChoirBird</h2>
+<p>If ChoirBird is not on this device yet, install it first (free), then scan the code again:</p>
+<ul>
+<li><a href="${APP_STORE}">ChoirBird on the App Store</a> (iPad, iPhone, Mac)</li>
+<li><a href="${PLAY}">ChoirBird on Google Play</a> (Android)</li>
+</ul>
+<h2>2. Join</h2>
+<p id="openrow" hidden><a class="button" id="open" href="#">Open in ChoirBird</a></p>
+<p>ChoirBird asks for your name and part, and you are in the choir.</p>
+<p id="status" role="status" aria-live="polite"></p>
+</main>
+<script>
+(function () {
+  var cfg = ${cfg};
+  var pass = location.hash.replace(/^#/, "");
+  if (!/^v1\\.[A-Za-z0-9_-]+\\.\\d+\\.[A-Za-z0-9_-]+$/.test(pass)) {
+    document.getElementById("status").textContent = "This code is incomplete. Scan it again.";
+    return;
+  }
+  document.getElementById("open").href = "choirbird://pass?server=" + encodeURIComponent(cfg.server) +
+    "&pass=" + encodeURIComponent(pass);
+  document.getElementById("openrow").hidden = false;
+})();
+</script>
+</body>
+</html>
+`;
+}

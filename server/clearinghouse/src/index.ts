@@ -11,9 +11,10 @@ import {
   randomBytes,
   sha256Hex,
   timingSafeEqual,
+  verifyEd25519,
   verifyTotp,
 } from "./crypto";
-import { joinPage } from "./page";
+import { joinPage, passPage } from "./page";
 import { bundleStore, type BundleStore } from "./store";
 
 export interface Env {
@@ -167,6 +168,19 @@ async function route(req: Request, env: Env): Promise<Response> {
     }
   };
 
+  // COND-11: the page behind the rehearsal QR code.
+  if (parts[0] === "p" && parts.length === 1 && m === "GET") {
+    return new Response(passPage(env.PUBLIC_URL), {
+      headers: {
+        "content-type": "text/html; charset=utf-8",
+        "content-security-policy":
+          "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'",
+        "referrer-policy": "no-referrer",
+        "cache-control": "no-store",
+      },
+    });
+  }
+
   if (parts[0] === "j" && parts.length === 2 && m === "GET") {
     const invite = checkId(p(1), "invite");
     return new Response(joinPage(env.PUBLIC_URL, invite), {
@@ -295,7 +309,7 @@ async function route(req: Request, env: Env): Promise<Response> {
       return json({ choir_id: id, name, rehearsal_secret: secret }, 201);
     }
     if (m === "GET") {
-      const rows = await env.DB.prepare("SELECT id AS choir_id, name FROM choirs WHERE conductor_id = ? ORDER BY created")
+      const rows = await env.DB.prepare("SELECT id AS choir_id, name, code_step FROM choirs WHERE conductor_id = ? ORDER BY created")
         .bind(c.id)
         .all();
       return json(rows.results);
@@ -307,11 +321,22 @@ async function route(req: Request, env: Env): Promise<Response> {
     const choirId = p(2);
     const sub = r[2];
 
+    // COND-10: PUT /v1/choirs/:id/settings {code_step: 30 | 60 | 180}
+    if (sub === "settings" && r.length === 3 && m === "PUT") {
+      const c = await conductorOnly(req, env);
+      await ownChoir(env, c, choirId);
+      const body = await readJson(req);
+      const step = body.code_step;
+      if (step !== 30 && step !== 60 && step !== 180) fail(400, "bad_field", "code_step must be 30, 60 or 180.");
+      await env.DB.prepare("UPDATE choirs SET code_step = ? WHERE id = ?").bind(step, choirId).run();
+      return json({ choir_id: choirId, code_step: step });
+    }
+
     if (sub === "members" && r.length === 3 && m === "GET") {
       const c = await conductorOnly(req, env);
       await ownChoir(env, c, choirId);
       const members = await env.DB.prepare(
-        "SELECT id AS member_id, name, part, device_name, joined, revoked FROM members WHERE choir_id = ? ORDER BY joined",
+        "SELECT id AS member_id, name, part, device_name, joined, revoked, via FROM members WHERE choir_id = ? ORDER BY joined",
       )
         .bind(choirId)
         .all<Record<string, unknown>>();
@@ -455,6 +480,8 @@ async function route(req: Request, env: Env): Promise<Response> {
   if (r.length === 1 && r[0] === "join" && m === "POST") return await join(req, env);
   // POST /v1/redeem: join with the invitation code instead of the link.
   if (r.length === 1 && r[0] === "redeem" && m === "POST") return await redeem(req, env);
+  // COND-11: POST /v1/pass-join: join with the room's QR pass and a typed name.
+  if (r.length === 1 && r[0] === "pass-join" && m === "POST") return await passJoin(req, env);
 
   if (r.length === 1 && r[0] === "me" && m === "GET") {
     const c = await caller(req, env);
@@ -519,6 +546,59 @@ async function redeem(req: Request, env: Env): Promise<Response> {
   return await admit(env, inv, secret, deviceName);
 }
 
+interface ChoirJoinRow {
+  id: string;
+  name: string;
+  rehearsal_secret: string;
+  code_step: number;
+  conductor_name: string;
+  public_key: string;
+}
+
+/** COND-11: a pass is "v1.<choir>.<exp>.<sig>", the conductor's Ed25519
+ * signature over "choirbird-join-pass\n<choir>\n<exp>". ConductorBird shows
+ * it as a QR code that changes with the rehearsal code, so it is valid at
+ * most two code steps (plus a minute for slow clocks). */
+async function passJoin(req: Request, env: Env): Promise<Response> {
+  const body = await readJson(req);
+  const pass = str(body, "pass", 300);
+  const name = str(body, "name");
+  const part = str(body, "part", 100, false);
+  const deviceName = str(body, "device_name", 100, false) || "device";
+  const m = /^v1\.([A-Za-z0-9_-]{1,64})\.(\d{1,12})\.([A-Za-z0-9_-]{86})$/.exec(pass);
+  if (!m) fail(400, "bad_field", "This is not a ChoirBird join code.");
+  const [, choirId, expS, sig] = m!;
+  const exp = Number(expS);
+  const choir = await env.DB.prepare(
+    `SELECT ch.id, ch.name, ch.rehearsal_secret, ch.code_step, co.name AS conductor_name, co.public_key
+     FROM choirs ch JOIN conductors co ON co.id = ch.conductor_id WHERE ch.id = ?`,
+  )
+    .bind(choirId)
+    .first<ChoirJoinRow>();
+  if (!choir) return fail(404, "not_found", "No such choir.");
+  if (exp < now()) fail(410, "expired", "This join code has expired. Scan the one on the screen now.");
+  if (exp > now() + 2 * choir.code_step + 60) fail(400, "bad_pass", "This join code is not valid.");
+  if (!(await verifyEd25519(choir.public_key, `choirbird-join-pass\n${choirId}\n${exp}`, sig)))
+    fail(401, "bad_pass", "This join code is not valid.");
+  const memberId = newId();
+  const deviceKey = newToken();
+  await env.DB.prepare(
+    "INSERT INTO members (id, choir_id, name, part, device_name, key_hash, joined, via) VALUES (?, ?, ?, ?, ?, ?, ?, 'qr')",
+  )
+    .bind(memberId, choir.id, name, part, deviceName, await sha256Hex(deviceKey), now())
+    .run();
+  return json({
+    choir_id: choir.id,
+    choir_name: choir.name,
+    conductor_name: choir.conductor_name,
+    conductor_key: choir.public_key,
+    member_id: memberId,
+    name,
+    part,
+    device_key: deviceKey,
+  });
+}
+
 /** The second factor, then a new member device. Shared by /join and /redeem. */
 async function admit(env: Env, inv: InviteRow, secret: string, deviceName: string): Promise<Response> {
   const inviteId = inv.id;
@@ -527,17 +607,17 @@ async function admit(env: Env, inv: InviteRow, secret: string, deviceName: strin
   if (inv.expires < now()) fail(410, "expired", "This invite has expired.");
 
   const choir = await env.DB.prepare(
-    `SELECT ch.id, ch.name, ch.rehearsal_secret, co.name AS conductor_name, co.public_key
+    `SELECT ch.id, ch.name, ch.rehearsal_secret, ch.code_step, co.name AS conductor_name, co.public_key
      FROM choirs ch JOIN conductors co ON co.id = ch.conductor_id WHERE ch.id = ?`,
   )
     .bind(inv.choir_id)
-    .first<{ id: string; name: string; rehearsal_secret: string; conductor_name: string; public_key: string }>();
+    .first<ChoirJoinRow>();
   if (!choir) return fail(404, "not_found", "The choir no longer exists.");
 
   const ok =
     inv.method === "password"
       ? timingSafeEqual(await pbkdf2(secret, inv.password_salt ?? ""), inv.password_hash ?? "")
-      : await verifyTotp(base32Decode(choir.rehearsal_secret), secret.replace(/\s/g, ""), now());
+      : await verifyTotp(base32Decode(choir.rehearsal_secret), secret.replace(/\s/g, ""), now(), choir.code_step);
   if (!ok) {
     const res = await env.DB.prepare("UPDATE invites SET failures = failures + 1 WHERE id = ? RETURNING failures")
       .bind(inviteId)

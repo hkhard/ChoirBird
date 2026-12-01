@@ -41,6 +41,21 @@ pub fn seconds_left(unix: u64) -> u64 {
     STEP - unix % STEP
 }
 
+/// COND-10: the seconds per code a conductor may choose.
+pub const STEPS: [u64; 3] = [30, 60, 180];
+
+/// COND-10: the rehearsal code with `step` seconds per code.
+pub fn rehearsal_code_step(secret_b32: &str, unix: u64, step: u64) -> Option<String> {
+    let step = step.max(1);
+    base32_decode(secret_b32).map(|s| hotp(&s, unix / step, DIGITS))
+}
+
+/// COND-10: seconds until the code with `step` seconds per code changes.
+pub fn seconds_left_step(unix: u64, step: u64) -> u64 {
+    let step = step.max(1);
+    step - unix % step
+}
+
 /// Does `code` match at `unix`, allowing one step of drift either way?
 pub fn check(secret: &[u8], code: &str, unix: u64) -> bool {
     let code = code.trim();
@@ -107,6 +122,24 @@ mod tests {
             assert_eq!(totp(k, t, 8), want, "t = {t}");
             assert_eq!(totp(k, t, 6), want[2..], "6 digits at t = {t}");
         }
+    }
+
+    #[test]
+    fn cond_10_codes_follow_the_chosen_step() {
+        let b32 = base32_encode(b"choir secret bytes!!");
+        // 30 s is the old code exactly.
+        assert_eq!(
+            rehearsal_code_step(&b32, 1_000_000, 30),
+            rehearsal_code(&b32, 1_000_000)
+        );
+        // A 3-minute code stays the same for the whole 3 minutes.
+        let start = 1_000_000 - 1_000_000 % 180;
+        let first = rehearsal_code_step(&b32, start, 180).unwrap();
+        assert_eq!(rehearsal_code_step(&b32, start + 179, 180).unwrap(), first);
+        assert_eq!(seconds_left_step(start, 180), 180);
+        assert_eq!(seconds_left_step(start + 179, 180), 1);
+        assert_eq!(seconds_left_step(start + 30, 60), 60 - (start + 30) % 60);
+        assert_eq!(STEPS, [30, 60, 180]);
     }
 
     #[test]

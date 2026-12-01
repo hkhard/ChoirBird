@@ -244,6 +244,7 @@ music with the camera. It runs on the device in Google Play services.
 | precomputed-hash | 0.1.1 | MIT | crates.io |
 | proc-macro2 | 1.0.107 | MIT OR Apache-2.0 | crates.io |
 | pxfm | 0.1.30 | BSD-3-Clause OR Apache-2.0 | crates.io |
+| qrcode | 0.14.1 | MIT OR Apache-2.0 | crates.io |
 | quick-xml | 0.37.5 | MIT | crates.io |
 | quick-xml | 0.42.0 | MIT | crates.io |
 | quote | 1.0.47 | MIT OR Apache-2.0 | crates.io |

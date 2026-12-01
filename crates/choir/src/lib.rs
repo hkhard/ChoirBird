@@ -364,6 +364,54 @@ pub struct ConductorState {
     pub published: BTreeMap<String, PublishedSet>,
     /// COND-07: shared folder per choir id.
     pub folders: BTreeMap<String, String>,
+    /// COND-10/11/12: the conductor's settings.
+    pub settings: ConductorSettings,
+}
+
+/// COND-12: ConductorBird's settings (the Settings window).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ConductorSettings {
+    /// COND-10: seconds per rehearsal code: 30, 60 or 180.
+    pub code_step: u64,
+    /// COND-11: show a QR code beside the rehearsal code that lets anyone
+    /// in the room join (they type their name).
+    pub qr_join: bool,
+}
+
+impl Default for ConductorSettings {
+    fn default() -> Self {
+        ConductorSettings {
+            code_step: 30,
+            qr_join: true,
+        }
+    }
+}
+
+/// COND-05/10/11: what the rehearsal screen shows for a server choir.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RoomCode {
+    pub code: String,
+    pub seconds_left: u64,
+    pub step: u64,
+    /// COND-11: the join URL for the QR code (`None` when QR join is off).
+    pub pass_url: Option<String>,
+    /// COND-11: the QR code as SVG.
+    pub qr_svg: Option<String>,
+}
+
+/// COND-11: a QR code for `text` as a small SVG (dark modules on white,
+/// with the quiet zone, so phone cameras read it on any theme).
+pub fn qr_svg(text: &str) -> Result<String, String> {
+    use qrcode::render::svg;
+    let code = qrcode::QrCode::with_error_correction_level(text, qrcode::EcLevel::M)
+        .map_err(|e| e.to_string())?;
+    Ok(code
+        .render::<svg::Color<'_>>()
+        .min_dimensions(256, 256)
+        .dark_color(svg::Color("#000000"))
+        .light_color(svg::Color("#ffffff"))
+        .build())
 }
 
 impl ConductorState {
@@ -372,6 +420,39 @@ impl ConductorState {
     }
     pub fn save(&self, path: &Path) -> Result<(), String> {
         save_json(path, self)
+    }
+    /// COND-05/10/11: the rehearsal code of `choir` at `unix`, with the QR
+    /// join pass when the settings ask for it. The pass is valid until one
+    /// code step after this code changes.
+    pub fn room_code(&mut self, choir: &str, unix: u64) -> Result<RoomCode, String> {
+        let c = self.choir(choir).ok_or("unknown choir")?.clone();
+        let secret = c
+            .rehearsal_secret
+            .ok_or("this choir has no rehearsal code")?;
+        let step = c.code_step.unwrap_or(self.settings.code_step);
+        let step = if totp::STEPS.contains(&step) {
+            step
+        } else {
+            totp::STEP
+        };
+        let code = totp::rehearsal_code_step(&secret, unix, step).ok_or("bad choir secret")?;
+        let seconds_left = totp::seconds_left_step(unix, step);
+        let (pass_url, qr_svg) = if self.settings.qr_join && !self.server.is_empty() {
+            let exp = unix + seconds_left + step;
+            let pass = self.key()?.sign_pass(choir, exp);
+            let url = client::pass_url(&self.server, &pass);
+            let svg = qr_svg(&url)?;
+            (Some(url), Some(svg))
+        } else {
+            (None, None)
+        };
+        Ok(RoomCode {
+            code,
+            seconds_left,
+            step,
+            pass_url,
+            qr_svg,
+        })
     }
     /// The signing key, made on first use.
     pub fn key(&mut self) -> Result<ConductorKey, String> {
@@ -397,6 +478,7 @@ impl ConductorState {
             choir_id: local_choir_id()?,
             name: name.to_string(),
             rehearsal_secret: None,
+            code_step: None,
             local: true,
         };
         self.folders
@@ -464,6 +546,66 @@ impl ConductorState {
 mod tests {
     use super::client::tests::{ok, Fake};
     use super::*;
+
+    fn server_conductor(step: Option<u64>) -> ConductorState {
+        ConductorState {
+            server: "https://h.example".into(),
+            choirs: vec![client::Choir {
+                choir_id: "ch1".into(),
+                name: "K".into(),
+                rehearsal_secret: Some(totp::base32_encode(b"choir secret bytes!!")),
+                code_step: step,
+                local: false,
+            }],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn cond_10_room_code_uses_the_chosen_step() {
+        let mut st = server_conductor(None);
+        assert_eq!(
+            st.settings,
+            ConductorSettings {
+                code_step: 30,
+                qr_join: true
+            }
+        );
+        st.settings.code_step = 180;
+        let t = 1_800_000_000 + 10; // a multiple of 180, plus 10 s
+        let r = st.room_code("ch1", t).unwrap();
+        assert_eq!((r.step, r.seconds_left), (180, 170));
+        // The choir's own step (as the server has it) wins.
+        let mut st = server_conductor(Some(60));
+        assert_eq!(st.room_code("ch1", t).unwrap().step, 60);
+        // A wrong step falls back to 30 s.
+        let mut st = server_conductor(Some(45));
+        assert_eq!(st.room_code("ch1", t).unwrap().step, 30);
+        assert!(st.room_code("nope", t).is_err());
+    }
+
+    #[test]
+    fn cond_11_room_code_carries_a_signed_pass_and_a_qr_code() {
+        let mut st = server_conductor(Some(60));
+        let t = 1_800_000_000 + 15; // a multiple of 60, plus 15 s
+        let r = st.room_code("ch1", t).unwrap();
+        let link = client::parse_pass_link(r.pass_url.as_deref().unwrap()).unwrap();
+        assert_eq!(link.server, "https://h.example");
+        let (choir, exp) = sign::verify_pass(&st.key().unwrap().public(), &link.pass).unwrap();
+        // Valid until one step after this code changes.
+        assert_eq!((choir.as_str(), exp), ("ch1", t + 45 + 60));
+        let svg = r.qr_svg.unwrap();
+        assert!(svg.starts_with("<?xml") || svg.starts_with("<svg"));
+        assert!(svg.contains("#000000"));
+        // QR join off: no pass.
+        st.settings.qr_join = false;
+        let r = st.room_code("ch1", t).unwrap();
+        assert_eq!((r.pass_url, r.qr_svg), (None, None));
+        // Old conductor.json without settings reads with the defaults.
+        let old: ConductorState =
+            serde_json::from_str(r#"{"server":"https://h.example"}"#).unwrap();
+        assert_eq!(old.settings, ConductorSettings::default());
+    }
     use cantor_library::bundle::{export_bundle, import_bundle_with, BundleScore};
     use cantor_library::store::{RehearsalNote, Setlist, Store};
 
@@ -718,6 +860,7 @@ mod tests {
             choir_id: "ch1".into(),
             name: "Kör".into(),
             rehearsal_secret: Some("ABC".into()),
+            code_step: None,
             local: false,
         });
         st.save(&p).unwrap();

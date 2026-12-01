@@ -89,6 +89,13 @@ impl ConductorKey {
             .map(|_| ())
             .map_err(|e| e.to_string())
     }
+    /// COND-11: a join pass for the room's QR code: "v1.<choir>.<exp>.<sig>",
+    /// the signature over "choirbird-join-pass\n<choir>\n<exp>". The
+    /// clearinghouse checks it with this conductor's public key.
+    pub fn sign_pass(&self, choir: &str, exp: u64) -> String {
+        let sig = self.0.sign(pass_message(choir, exp).as_bytes());
+        format!("v1.{choir}.{exp}.{}", B64.encode(sig.to_bytes()))
+    }
     /// The bundle with `signature.json` added (or replaced).
     pub fn sign_bundle(
         &self,
@@ -111,6 +118,29 @@ impl ConductorKey {
         let json = serde_json::to_vec_pretty(&file).map_err(|e| e.to_string())?;
         with_entry(bundle, SIGNATURE_ENTRY, &json)
     }
+}
+
+fn pass_message(choir: &str, exp: u64) -> String {
+    format!("choirbird-join-pass\n{choir}\n{exp}")
+}
+
+/// COND-11: the choir and expiry of a pass signed by `public`, or `None`.
+pub fn verify_pass(public: &str, pass: &str) -> Option<(String, u64)> {
+    let mut it = pass.splitn(4, '.');
+    let (v, choir, exp, sig) = (it.next()?, it.next()?, it.next()?, it.next()?);
+    if v != "v1" {
+        return None;
+    }
+    let exp: u64 = exp.parse().ok()?;
+    let k: [u8; 32] = B64.decode(public).ok()?.try_into().ok()?;
+    let s: [u8; 64] = B64.decode(sig).ok()?.try_into().ok()?;
+    let key = VerifyingKey::from_bytes(&k).ok()?;
+    key.verify_strict(
+        pass_message(choir, exp).as_bytes(),
+        &ed25519_dalek::Signature::from_bytes(&s),
+    )
+    .ok()?;
+    Some((choir.to_string(), exp))
 }
 
 /// Why a bundle is not trusted.
@@ -177,6 +207,22 @@ pub fn verify_bundle(bundle: &[u8], trusted: &[&str]) -> Result<Verified, Verify
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cond_11_join_pass_verifies_only_with_its_conductor_and_text() {
+        let k = ConductorKey::generate().unwrap();
+        let pass = k.sign_pass("ch1", 1_800_000_000);
+        assert!(pass.starts_with("v1.ch1.1800000000."));
+        assert_eq!(
+            verify_pass(&k.public(), &pass),
+            Some(("ch1".into(), 1_800_000_000))
+        );
+        let other = ConductorKey::generate().unwrap();
+        assert_eq!(verify_pass(&other.public(), &pass), None);
+        let forged = pass.replace(".1800000000.", ".1800000001.");
+        assert_eq!(verify_pass(&k.public(), &forged), None);
+        assert_eq!(verify_pass(&k.public(), "v2.x.1.y"), None);
+    }
     use cantor_library::bundle::{export_bundle, BundleScore};
     use cantor_library::store::Setlist;
     use std::io::Write;

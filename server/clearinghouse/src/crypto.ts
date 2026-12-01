@@ -113,15 +113,36 @@ export async function totp(secret: Uint8Array, unixSeconds: number, digits = 6, 
   return hotp(secret, Math.floor(unixSeconds / step), digits);
 }
 
-/** Accept the code at the current step or one step either side. */
-export async function verifyTotp(secret: Uint8Array, code: string, unixSeconds: number): Promise<boolean> {
+/** Accept the code at the current step or one step either side. COND-10:
+ * `step` is the choir's seconds per code (30, 60 or 180). */
+export async function verifyTotp(secret: Uint8Array, code: string, unixSeconds: number, step = 30): Promise<boolean> {
   if (!/^\d{6}$/.test(code)) return false;
   let ok = false;
   for (const d of [-1, 0, 1]) {
-    const expected = await totp(secret, unixSeconds + d * 30);
+    const expected = await totp(secret, unixSeconds + d * step, 6, step);
     if (timingSafeEqual(expected, code)) ok = true;
   }
   return ok;
+}
+
+/** base64url (no padding) to bytes; null if malformed. */
+export function b64urlDecode(s: string): Uint8Array | null {
+  if (!/^[A-Za-z0-9_-]*$/.test(s)) return null;
+  const b = atob(s.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((s.length + 3) % 4));
+  return Uint8Array.from(b, (c) => c.charCodeAt(0));
+}
+
+/** COND-11: does the conductor's Ed25519 key (base64url, 32 bytes) sign `msg`? */
+export async function verifyEd25519(publicKey: string, msg: string, sigB64: string): Promise<boolean> {
+  const pk = b64urlDecode(publicKey);
+  const sig = b64urlDecode(sigB64);
+  if (!pk || pk.length !== 32 || !sig || sig.length !== 64) return false;
+  try {
+    const key = await crypto.subtle.importKey("raw", pk, { name: "Ed25519" }, false, ["verify"]);
+    return await crypto.subtle.verify("Ed25519", key, sig, new TextEncoder().encode(msg));
+  } catch {
+    return false;
+  }
 }
 
 /** Invitation code alphabet: no 0/O, 1/I/L, so it can be read aloud and typed. */
