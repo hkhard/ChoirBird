@@ -120,7 +120,8 @@ pub fn find(image: &Gray, sys: &System) -> Vec<f64> {
         .iter()
         .filter(|(s, e)| ((e - s + 1) as f64) <= 2.0 * u)
         .map(|(s, e)| (s + e) as f64 / 2.0)
-        .filter(|c| *c >= left as f64 + u)
+        // Drop the system's start line and strokes of the clef, key and time signature: no barline is that close to the start of a line.
+        .filter(|c| *c >= left as f64 + 4.0 * u)
         .collect()
 }
 
@@ -199,6 +200,19 @@ mod tests {
         let found = find(&g, &sys);
         assert_eq!(found.len(), 3, "found {found:?}");
         for (got, want) in found.iter().zip([120.5, 220.5, 379.5]) {
+            assert!((got - want).abs() <= 1.0, "{got} not near {want}");
+        }
+    }
+
+    #[test]
+    fn lib_15_time_signature_stroke_is_not_a_barline() {
+        let (mut g, sys) = page();
+        vline(&mut g, 45, 46, 30, 70); // time signature stroke, inside the first 4u
+        vline(&mut g, 200, 201, 30, 70);
+        vline(&mut g, 379, 380, 30, 70);
+        let found = find(&g, &sys);
+        assert_eq!(found.len(), 2, "found {found:?}");
+        for (got, want) in found.iter().zip([200.5, 379.5]) {
             assert!((got - want).abs() <= 1.0, "{got} not near {want}");
         }
     }
