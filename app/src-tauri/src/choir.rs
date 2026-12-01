@@ -548,7 +548,7 @@ pub fn choir_sync_with<T: Transport>(paths: &Paths, t: &T) -> ChoirSyncReport {
         match cantor_choir::pull(t, &ms, &m.choir_id) {
             Ok(sets) => incoming.extend(sets.into_iter().map(|(s, b)| (s.name, b))),
             Err(e) if e.status == 401 => rep.errors.push(format!(
-                "{}: the conductor has removed this device",
+                "{}: the conductor has removed you or deleted the choir. The sets you have stay; choose Leave to remove the choir from this list",
                 m.choir_name
             )),
             Err(e) => rep.errors.push(format!("{}: {e}", m.choir_name)),
@@ -1191,7 +1191,7 @@ pub fn publish_with<T: Transport>(
 #[cfg(all(test, feature = "conductor"))]
 mod cond_e2e {
     use super::*;
-    use cantor_library::store::{RehearsalNote, SetItem};
+    use cantor_library::store::{RehearsalNote, SetItem, SetOrigin};
 
     fn paths(name: &str) -> Paths {
         let d = std::env::temp_dir().join(format!("cantor-cond-e2e-{name}-{}", std::process::id()));
@@ -1210,6 +1210,53 @@ mod cond_e2e {
         fn send(&self, r: client::Request) -> Result<client::Response, String> {
             panic!("network call to {}", r.url)
         }
+    }
+
+    /// The server answers 401: the device was removed or the choir deleted.
+    struct Gone;
+    impl Transport for Gone {
+        fn send(&self, _r: client::Request) -> Result<client::Response, String> {
+            Ok(client::Response {
+                status: 401,
+                body: br#"{"error":"unauthorized","message":"Unknown key."}"#.to_vec(),
+            })
+        }
+    }
+
+    #[test]
+    fn cond_13_a_deleted_choir_says_so_and_keeps_the_received_sets() {
+        let mp = paths("gone");
+        let mut lib = store(&mp);
+        let sl = lib.create_setlist("Vårkonsert");
+        lib.setlist_mut(&sl).unwrap().origin = Some(SetOrigin {
+            choir_id: "ch1".into(),
+            ..Default::default()
+        });
+        save_store(&lib).unwrap();
+        let mut ms = Memberships::default();
+        ms.add(
+            "https://h.example",
+            client::Joined {
+                choir_id: "ch1".into(),
+                choir_name: "Sune".into(),
+                conductor_name: "Hans".into(),
+                conductor_key: "PK".into(),
+                member_id: "m1".into(),
+                name: "Anna".into(),
+                part: "Alt".into(),
+                device_key: "D".into(),
+            },
+        );
+        ms.save(&memberships_path(&mp)).unwrap();
+        let r = choir_sync_with(&mp, &Gone);
+        assert!(r.imported.is_empty());
+        assert_eq!(r.errors.len(), 1, "{:?}", r.errors);
+        assert!(r.errors[0].starts_with("Sune: the conductor has removed you or deleted the choir"));
+        // Nothing is thrown away: the set and the membership stay.
+        assert!(store(&mp).setlist(&sl).is_some());
+        assert!(Memberships::load(&memberships_path(&mp))
+            .get("ch1")
+            .is_some());
     }
 
     #[test]
