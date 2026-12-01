@@ -10,6 +10,8 @@
 //! 2. [`segnet`]: the segmentation net, five masks (`segmentation/inference_segnet`)
 //! 3. [`boxes`]: mask filtering and bounding boxes (`noise_filtering`, `bounding_boxes`)
 //! 4. [`staffs`]: staffs, notes on staffs, braces, systems (`staff_detection`, ...)
+//! 4. [`hairpins`]: ours, not homr's: erase crescendo/diminuendo wedges
+//!    so the transformer does not read them as slurs
 //! 5. [`staff_images`]: dewarped staff strips for the transformer (`staff_dewarping`, `staff_parsing`)
 //! 6. [`transformer`]: encoder + greedy decoder to symbols (`transformer/*`)
 //! 7. [`musicxml`]: MusicXML from the symbols (`music_xml_generator`)
@@ -17,6 +19,7 @@
 //! [`recognize_page`] runs them all; [`Models`] holds the ONNX sessions.
 
 pub mod boxes;
+pub mod hairpins;
 pub mod image_ops;
 pub mod models;
 pub mod musicxml;
@@ -147,7 +150,10 @@ pub fn recognize_page(
     let pred = boxes::filter_predictions(pred);
     let systems = staffs::detect(&pred, &pre.image)?;
     progress("symbols", 0.5);
-    let strips = staff_images::cut(&pre.image, &systems);
+    // Ours, not homr's: wedges otherwise come out as slurs.
+    let mut image = pre.image;
+    hairpins::erase(&mut image, &systems);
+    let strips = staff_images::cut(&image, &systems);
     let mut tokens = Vec::with_capacity(strips.len());
     for (i, s) in strips.iter().enumerate() {
         progress(

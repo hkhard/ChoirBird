@@ -73,3 +73,29 @@ fn lib_10_homr_page_to_musicxml_matches_python() {
     let score = cantor_score::parse_score_file(ours.as_bytes()).expect("parses");
     assert_eq!(score.parts.len(), 5);
 }
+
+/// Our synthetic page (fixtures/omr/hairpins): 8 wedges, 4 slurs (one cut
+/// off at the right edge). The wedges are found and erased, the 3 whole
+/// slurs are still read, and nothing else is read as a slur.
+#[test]
+fn lib_10_hairpin_fixture_keeps_slurs_and_erases_wedges() {
+    use cantor_homr::{boxes, hairpins, preprocess, segnet, staffs};
+    let dir = root().join("models/homr");
+    if !dir.join(cantor_homr::models::DECODER).exists() {
+        eprintln!("skipped: no models in {}", dir.display());
+        return;
+    }
+    let cache = std::env::temp_dir().join("cantor-homr-coreml");
+    let mut models = Models::load(&dir, false, &cache).expect("load models");
+    let png = std::fs::read(root().join("fixtures/omr/hairpins/page.png")).unwrap();
+
+    let pre = preprocess::preprocess_png(&png).unwrap();
+    let pred = boxes::filter_predictions(segnet::segment(&mut models, &pre.image).unwrap());
+    let systems = staffs::detect(&pred, &pre.image).unwrap();
+    let mut image = pre.image.clone();
+    let found = hairpins::erase(&mut image, &systems);
+    assert!(found.len() >= 6, "wedges found: {found:?}");
+
+    let xml = cantor_homr::recognize_page(&mut models, &png, &mut |_, _| {}).unwrap();
+    assert_eq!(xml.matches("<slur type=\"start\"").count(), 3, "{xml}");
+}

@@ -33,7 +33,12 @@ fn main() {
         }
     }
     if let Some(out) = args.get(2) {
-        let strips = staff_images::cut(&pre.image, &systems);
+        let mut image = pre.image.clone();
+        if std::env::var_os("HOMR_KEEP_HAIRPINS").is_none() {
+            let found = cantor_homr::hairpins::erase(&mut image, &systems);
+            println!("hairpins erased: {}", found.len());
+        }
+        let strips = staff_images::cut(&image, &systems);
         let tokens: Vec<_> = strips
             .iter()
             .map(|s| transformer::read_staff(&mut models, s).unwrap())
