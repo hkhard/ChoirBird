@@ -55,3 +55,11 @@ None are required: no dashboard click was needed. Optional:
   same answer whether the address has an account or not.
 - Swedish or English after the app's language.
 - Tests never send: `MAIL_TEST` puts the message in KV (`vitest.config.ts`).
+
+## Plan limit (checked 2026-12-02)
+
+On the Cloudflare Workers Free plan, Email Sending only delivers to verified
+destination addresses (Email Routing → Destination addresses). Other
+recipients fail with `E_RECIPIENT_PLAN_RESTRICTED`, visible only in
+`npx wrangler tail` (the API still answers ok). Real customers need Workers
+Paid ($5/month, 3,000 mails included) or another provider.
