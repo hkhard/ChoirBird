@@ -3353,7 +3353,8 @@ pub fn run() {
             app.manage(start_converter(app.handle().clone()));
             // COND-12: on a Mac, ConductorBird's Settings live where every
             // Mac app has them: the app-name menu, "Settings…" with Cmd+,.
-            #[cfg(all(target_os = "macos", feature = "conductor"))]
+            // COND-18: on Windows, first in the File menu, with Ctrl+,.
+            #[cfg(all(any(target_os = "macos", target_os = "windows"), feature = "conductor"))]
             {
                 use tauri::menu::{Menu, MenuItemBuilder, MenuItemKind, PredefinedMenuItem};
                 use tauri::Emitter;
@@ -3362,10 +3363,12 @@ pub fn run() {
                 let settings = MenuItemBuilder::with_id("settings", "Settings…")
                     .accelerator("CmdOrCtrl+,")
                     .build(h)?;
-                if let Some(MenuItemKind::Submenu(app_menu)) = menu.items()?.first() {
-                    // After "About ConductorBird" and its separator.
-                    app_menu.insert(&settings, 2)?;
-                    app_menu.insert(&PredefinedMenuItem::separator(h)?, 3)?;
+                // Mac: after "About ConductorBird" and its separator.
+                // Windows: at the top of File.
+                let at = if cfg!(target_os = "macos") { 2 } else { 0 };
+                if let Some(MenuItemKind::Submenu(first)) = menu.items()?.first() {
+                    first.insert(&settings, at)?;
+                    first.insert(&PredefinedMenuItem::separator(h)?, at + 1)?;
                 }
                 app.set_menu(menu)?;
                 app.on_menu_event(|h, e| {
