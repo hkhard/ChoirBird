@@ -33,7 +33,9 @@ jobs:
           npm ci
           npm run build
       - name: Core tests
-        run: cargo test --workspace
+        # Note recognition (cantor-homr) needs ONNX Runtime linked: a later
+        # COND-18 step. Everything else must pass on Windows.
+        run: cargo test --workspace --exclude cantor-homr
       - name: ConductorBird compiles
         working-directory: app/src-tauri
         run: cargo check --features conductor
