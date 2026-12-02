@@ -22,3 +22,16 @@ Same Tauri 2 app, `conductor` feature, built for `x86_64-pc-windows-msvc`.
 
 Everything beyond compiling: WebView2 rendering, Credential Manager,
 installer, SmartScreen.
+
+## Status 2026-12-02
+
+Done, green on `windows-latest` (run 46860731566): UI build, core tests
+(without cantor-homr), clippy -D warnings with `conductor`, and an
+unsigned NSIS installer (37 MB) uploaded as the artifact
+`ConductorBird-windows-installer`. Secrets in Credential Manager, links via
+the default handler, device name from COMPUTERNAME, Settings… with Ctrl+,
+in File. Fixed on the way: BAND-02 test vs CRLF checkout, `image` dep.
+
+Left: note recognition on Windows (link ONNX Runtime, render PDF pages
+without CoreGraphics), m4a practice-track export, signing (owner), and any
+run on a real Windows 11 PC.
