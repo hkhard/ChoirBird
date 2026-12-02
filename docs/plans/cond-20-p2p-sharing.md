@@ -26,6 +26,24 @@ that syncs and updates members' copies.
 - **Phones:** download in the foreground; they serve others only while
   the app is open (iOS stops background networking).
 
+## Hard rule (owner, 2026-12-02): no copies on our servers
+
+Most scores are copyrighted, so the clearinghouse must never store score
+files, not even temporarily. It may hold only metadata: choir, set id,
+version, root hash, signature, peer ids, and the set list (titles).
+Today the clearinghouse DOES store `.cantorset` bundles in R2/KV
+(`src/index.ts` `r2Key`, `src/store.ts`); that must be removed and the
+existing objects deleted. The relay only forwards end-to-end encrypted
+QUIC traffic (it cannot read or keep files), so a relay is allowed.
+
+Consequences:
+- No always-on seed. A set is available only while some peer that has
+  it is online. Mitigations: the conductor's computers seed in the
+  background (menu-bar/tray, wake on schedule); members keep and serve
+  what they have; publish early ("available from N devices" in the UI).
+- Members' copies are their own local copies, as with a handed-out PDF.
+- Decision 2 below is settled: P2P only.
+
 ## Decisions for the owner
 
 1. **Relay.** Phones on mobile data are often unreachable directly.
@@ -48,5 +66,6 @@ that syncs and updates members' copies.
 2. `crates/p2p`: blob store, publish/fetch of signed sets, tests.
 3. Conductor folder watch -> new set version.
 4. Member side: fetch on sync, serve while open, progress UI.
-5. Clearinghouse: announce root hashes and peer ids per choir.
+5. Clearinghouse: announce root hashes and peer ids per choir; delete
+   bundle storage (R2/KV) and the stored objects.
 6. Retire or keep COND-07 folders per decision 3.
