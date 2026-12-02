@@ -1,0 +1,39 @@
+name: windows
+
+# COND-18: ConductorBird on Windows 11. GitHub-hosted runner (public repo):
+# no secrets and no private scores here.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    if: github.repository == 'hkhard/ChoirBird'
+    runs-on: windows-latest
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: UI build
+        working-directory: app/ui
+        run: |
+          npm ci
+          npm run build
+      - name: Core tests
+        run: cargo test --workspace
+      - name: ConductorBird compiles
+        working-directory: app/src-tauri
+        run: cargo check --features conductor
