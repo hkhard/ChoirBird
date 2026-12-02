@@ -55,6 +55,10 @@ objc2-core-foundation = { version = "0.3", features = ["CFData", "CFCGTypes"] }
 [target.'cfg(target_os = "macos")'.dependencies]
 security-framework = "3"
 
+# COND-18: on Windows the same secrets live in the Credential Manager.
+[target.'cfg(target_os = "windows")'.dependencies]
+keyring = { version = "3", default-features = false, features = ["windows-native"] }
+
 [target.'cfg(target_os = "ios")'.dependencies]
 objc2-user-notifications = { version = "0.3", default-features = false, features = ["std", "block2", "UNUserNotificationCenter", "UNNotificationContent", "UNNotificationRequest", "UNNotificationSound", "UNNotificationTrigger"] }
 objc2 = "0.6"

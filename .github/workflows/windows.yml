@@ -42,4 +42,4 @@ jobs:
         # Private bundled scores are git-ignored; the build needs the folder.
         run: |
           mkdir -p resources/scores
-          cargo check --features conductor
+          cargo clippy --features conductor -- -D warnings

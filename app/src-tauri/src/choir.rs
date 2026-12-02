@@ -181,13 +181,37 @@ mod keychain {
     }
 }
 
+/// COND-18: the same secrets on Windows, in the Credential Manager.
+#[cfg(target_os = "windows")]
+mod keychain {
+    const SERVICE: &str = "se.nikielhard.conductorbird";
+    fn entry(path: &std::path::Path, what: &str) -> Result<keyring::Entry, String> {
+        keyring::Entry::new(SERVICE, &format!("{what}:{}", path.display()))
+            .map_err(|e| format!("Credential Manager: {e}"))
+    }
+    pub fn get(path: &std::path::Path, what: &str) -> Option<String> {
+        entry(path, what).ok()?.get_password().ok()
+    }
+    pub fn set(path: &std::path::Path, what: &str, v: &str) -> Result<(), String> {
+        entry(path, what)?
+            .set_password(v)
+            .map_err(|e| format!("Credential Manager: {e}"))
+    }
+    #[cfg_attr(test, allow(dead_code))]
+    pub fn delete(path: &std::path::Path, what: &str) {
+        if let Ok(e) = entry(path, what) {
+            let _ = e.delete_credential();
+        }
+    }
+}
+
 fn load_conductor(p: &std::path::Path) -> ConductorState {
     let mut st = ConductorState::load(p);
     // Folders saved before quotes were stripped ("'/Users/…/ChoirBird/").
     for f in st.folders.values_mut() {
         *f = expand_home(f);
     }
-    #[cfg(all(target_os = "macos", not(test)))]
+    #[cfg(all(any(target_os = "macos", target_os = "windows"), not(test)))]
     {
         // "keychain" in the file: the secret is in the Keychain. If the
         // Keychain does not give it back, the marker stays, so signing fails
@@ -212,7 +236,7 @@ fn load_conductor(p: &std::path::Path) -> ConductorState {
 }
 
 fn save_conductor(st: &ConductorState, p: &std::path::Path) -> Result<(), String> {
-    #[cfg(all(target_os = "macos", not(test)))]
+    #[cfg(all(any(target_os = "macos", target_os = "windows"), not(test)))]
     {
         for (what, v) in [
             ("api_key", &st.api_key),
@@ -812,7 +836,11 @@ pub fn open_url(url: String) -> Result<(), String> {
             .map_err(|e| e.to_string())?;
         Ok(())
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    {
+        open_on_windows(&url)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         let _ = url;
         Err("open the link in a browser".into())
@@ -863,6 +891,17 @@ fn check_server(server: &str) -> Result<String, String> {
     Ok(server)
 }
 
+/// COND-18: open an https or mailto link with the default Windows handler.
+/// The URL is one argument, never parsed by a shell.
+#[cfg(target_os = "windows")]
+fn open_on_windows(url: &str) -> Result<(), String> {
+    std::process::Command::new("rundll32.exe")
+        .args(["url.dll,FileProtocolHandler", url])
+        .status()
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 /// This Mac's name for the Devices list ("Hans MacBook Air").
 fn device_name() -> String {
     #[cfg(target_os = "macos")]
@@ -877,6 +916,17 @@ fn device_name() -> String {
             }
         }
     }
+    #[cfg(target_os = "windows")]
+    {
+        if let Ok(n) = std::env::var("COMPUTERNAME") {
+            let n = n.trim().to_string();
+            if !n.is_empty() {
+                return n.chars().take(100).collect();
+            }
+        }
+        return "Windows PC".into();
+    }
+    #[allow(unreachable_code)]
     "Mac".into()
 }
 
@@ -1404,7 +1454,11 @@ pub fn conductor_open_mail(url: String) -> Result<(), String> {
             .map_err(|e| e.to_string())?;
         Ok(())
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    {
+        open_on_windows(&url)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         let _ = url;
         Err("open the link from the copied text".into())
