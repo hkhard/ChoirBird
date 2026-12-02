@@ -40,6 +40,9 @@ tauri = { version = "2", features = [] }
 url = "2"
 tauri-plugin-log = "2"
 tauri-plugin-deep-link = "2"
+# LIB-10: clean scanned pages before note recognition (scan_clean.rs), on
+# every platform (COND-18: Windows too).
+image = { version = "0.25", default-features = false, features = ["png"] }
 
 [target.'cfg(any(target_os = "ios", target_os = "macos"))'.dependencies]
 cantor-homr = { path = "../../crates/homr", optional = true, default-features = false }
@@ -47,7 +50,6 @@ libc = { version = "0.2", optional = true }
 # LIB-10: render PDF pages for on-device note recognition.
 objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGBitmapContext", "CGColorSpace", "CGContext", "CGImage", "CGDataProvider", "CGPDFDocument", "CGPDFPage"] }
 objc2-core-foundation = { version = "0.3", features = ["CFData", "CFCGTypes"] }
-image = { version = "0.25", default-features = false, features = ["png"] }
 
 # COND: ConductorBird keeps its API key and signing seed in the Keychain.
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -77,8 +79,6 @@ ndk = { version = "0.9", default-features = false }
 ndk-sys = "0.6"
 ndk-context = "0.1"
 jni = "0.21"
-# LIB-10: clean scanned pages before note recognition (scan_clean.rs).
-image = { version = "0.25", default-features = false, features = ["png"] }
 
 [features]
 # LIB-10: on-device note recognition (homr port, AGPL-only crate, 129 MB of
