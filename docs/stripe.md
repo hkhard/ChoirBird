@@ -80,6 +80,12 @@ SDK), routes in `src/index.ts`, migration `0006_stripe.sql`.
 - `POST /v1/billing-portal` (conductor key): a Stripe customer portal
   session for the stored customer, `return_url` `PUBLIC_URL/checkout/return`.
   404 `no_subscription` without a Stripe customer.
+- `POST /v1/cancel {choice}` (conductor key, COND-17). Inside the 30-day
+  grace after the first purchase (`grace_until`, set once per email):
+  `offer` refunds 25% of the latest payment and keeps the plan (once,
+  `retention_used`); `cancel` refunds the rest and cancels now. After the
+  grace: `cancel` sets `cancel_at_period_end`, and `offer` is 409
+  `offer_unavailable`. `GET /v1/plan` adds `grace_until` and `offer`.
 - `GET /v1/plan` returns `period`, `status` (Stripe status, or the old Lemon
   Squeezy status for old rows), `cancel_at_period_end`, `manage` (a Stripe
   customer exists, so "Manage subscription" works) and `simulation`.
@@ -114,8 +120,9 @@ npm run dev
 1. **Activate Managed Payments** in the Stripe Dashboard (Settings >
    Managed Payments, or <https://dashboard.stripe.com/settings/managed-payments>),
    accept its terms, and finish the account and payout checks.
-2. **Customer portal.** Settings > Billing > Customer portal: allow
-   cancelling, switching between the monthly and yearly price, and updating
+2. **Customer portal.** Settings > Billing > Customer portal: turn
+   cancelling **off** (COND-17: the app cancels, so the 30-day refund and
+   the 25% offer apply), allow switching between the monthly and yearly price, and updating
    the payment method. Save (activates the portal for the API).
 3. **Webhook endpoint.** Developers > Webhooks > Add endpoint:
    - URL: `https://choirbird-clearinghouse.hans-hard.workers.dev/v1/stripe/webhook`

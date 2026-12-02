@@ -253,3 +253,36 @@ export async function stripeGet(vars: StripeVars, path: string): Promise<any> {
   if (!res.ok) throw new StripeError(res.status, String(body?.error?.message ?? `Stripe answered ${res.status}`));
   return body;
 }
+
+/** COND-17: DELETE in the Stripe API (cancel a subscription now). */
+export async function stripeDelete(vars: StripeVars, path: string): Promise<any> {
+  const res = await fetch(`https://api.stripe.com${path}`, {
+    method: "DELETE",
+    headers: { authorization: `Bearer ${(vars.STRIPE_SECRET_KEY ?? "").trim()}` },
+  });
+  let body: any = null;
+  try {
+    body = await res.json();
+  } catch {
+    body = null;
+  }
+  if (!res.ok) throw new StripeError(res.status, String(body?.error?.message ?? `Stripe answered ${res.status}`));
+  return body;
+}
+
+/** COND-17: days after the first purchase in which a cancel is refunded. */
+export const GRACE_DAYS = 30;
+
+/** COND-17: the payment of a subscription's latest invoice (what a refund
+ *  goes back against). */
+export async function paidIntent(vars: StripeVars, sub: string): Promise<{ id: string; amount: number; currency: string }> {
+  const s = await stripeGet(vars, `/v1/subscriptions/${encodeURIComponent(sub)}`);
+  const inv = typeof s?.latest_invoice === "string" ? s.latest_invoice : s?.latest_invoice?.id;
+  if (typeof inv !== "string") throw new StripeError(404, "no invoice");
+  const ps = await stripeGet(vars, `/v1/invoice_payments?invoice=${encodeURIComponent(inv)}&status=paid&limit=1`);
+  const p = ps?.data?.[0];
+  const id = p?.payment?.payment_intent;
+  const amount = Number(p?.amount_paid);
+  if (typeof id !== "string" || !Number.isFinite(amount) || amount <= 0) throw new StripeError(404, "no paid payment");
+  return { id, amount, currency: String(p?.currency ?? "") };
+}

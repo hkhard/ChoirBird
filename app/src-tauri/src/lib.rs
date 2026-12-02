@@ -3610,6 +3610,7 @@ pub fn run() {
             choir::conductor_plan,
             choir::conductor_checkout,
             choir::conductor_billing_portal,
+            choir::conductor_cancel,
             choir::open_url,
             choir::conductor_settings,
             choir::conductor_delete_choir,

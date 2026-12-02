@@ -8,7 +8,7 @@
   import { api, type ConductorDevice, type ConductorInfo, type ConductorSeats, type ConductorSettings } from './api'
   import Appearance from './Appearance.svelte'
   import { t, i18n, setLang } from './i18n.svelte'
-  import { confirmBox } from './prompts.svelte'
+  import { choose, confirmBox } from './prompts.svelte'
 
   export type Pane = 'general' | 'account' | 'choirs' | 'code'
   let {
@@ -209,6 +209,25 @@
         msg = String(e).includes('(404)') ? t('cond.subNoPortal') : t('choir.failed', { e: String(e) })
       }
     })
+  // COND-17: inside the 30-day grace the one-time offer comes first
+  // (25% back and stay); cancelling there ends the plan with a refund.
+  const cancelSub = () =>
+    run(async () => {
+      if (!plan) return
+      let choice: 'offer' | 'cancel' = 'cancel'
+      if (plan.offer) {
+        const i = await choose(t('cond.cancelOfferAsk'), [{ label: t('cond.cancelKeep') }, { label: t('cond.cancelRefund'), danger: true }])
+        if (i === null) return
+        if (i === 0) choice = 'offer'
+      } else if (!(await confirmBox(plan.grace_until ? t('cond.cancelGraceAsk') : t('cond.cancelAsk', { date: planDate(plan.expires) })))) return
+      try {
+        const r = await api.conductorCancel(choice)
+        msg = r.kept ? t('cond.cancelKept') : r.ended ? t('cond.cancelEnded') : t('cond.cancelEnds', { date: planDate(r.ends ?? plan.expires) })
+      } catch (e) {
+        msg = t('choir.failed', { e: String(e) })
+      }
+      plan = await api.conductorPlan()
+    })
   const refresh = () =>
     run(async () => {
       plan = await api.conductorPlan()
@@ -368,6 +387,9 @@
           {/if}
           {#if plan?.manage}
             <div class="item"><span></span><button disabled={busy} onclick={manage}>{t('cond.subManage')}</button></div>
+          {/if}
+          {#if subscribed && (!plan?.cancel_at_period_end || plan?.grace_until)}
+            <div class="item"><span></span><button disabled={busy} onclick={cancelSub}>{t('cond.subCancel')}</button></div>
           {/if}
           {#if plan?.simulation && plan.plan !== null && plan.expires !== null}
             <div class="item"><span></span><button disabled={busy} onclick={renew}>{t('cond.planRenew')}</button></div>

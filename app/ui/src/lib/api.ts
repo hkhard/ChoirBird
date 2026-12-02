@@ -292,6 +292,9 @@ export const api = {
       status?: string | null
       cancel_at_period_end?: boolean
       manage?: boolean
+      /** COND-17: end of the 30-day grace while it runs; offer: 25% back, once. */
+      grace_until?: number | null
+      offer?: boolean
       simulation?: boolean
       signed_in_as?: string | null
       role?: 'owner' | 'admin' | null
@@ -300,6 +303,9 @@ export const api = {
   conductorCheckout: (period: 'monthly' | 'yearly', email: string) => invoke<string>('conductor_checkout', { period, email }),
   /** COND-15: a Stripe customer portal URL for the subscription. */
   conductorBillingPortal: () => invoke<string>('conductor_billing_portal'),
+  /** COND-17: 'offer' keeps the plan with 25% back; 'cancel' ends it. */
+  conductorCancel: (choice: 'offer' | 'cancel') =>
+    invoke<{ ok: boolean; kept?: boolean; ended?: boolean; ends?: number | null }>('conductor_cancel', { choice }),
   /** COND-15: open an https Stripe / Link page in the browser. */
   openUrl: (url: string) => invoke<void>('open_url', { url }),
   conductorCreateChoir: (name: string) => invoke<ConductorChoir>('conductor_create_choir', { name }),

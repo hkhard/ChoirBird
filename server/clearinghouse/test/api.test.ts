@@ -1252,3 +1252,71 @@ describe("COND-16 sign in by email, devices, seats and score admins", () => {
     expect(((await r.json()) as Json).conductor_keys).toContain(pub);
   });
 });
+
+describe("COND-17 grace and retention offer", () => {
+  async function payer(email: string, graceUntil: number | null) {
+    const { key } = await signedIn(email);
+    await env.DB.prepare(
+      "UPDATE entitlements SET source = 'stripe', stripe_customer = 'cus_G', stripe_subscription = 'sub_G', stripe_status = 'active', grace_until = ? WHERE email = ?",
+    )
+      .bind(graceUntil, email)
+      .run();
+    return key;
+  }
+  const stripeReply = (path: string) => {
+    if (path === "/v1/subscriptions/sub_G") return { body: { id: "sub_G", latest_invoice: "in_G", items: { data: [{ current_period_end: 2000000000 }] } } };
+    if (path === "/v1/invoice_payments") return { body: { data: [{ amount_paid: 9500, currency: "eur", payment: { payment_intent: "pi_G" } }] } };
+    return { body: { id: "re_G" } };
+  };
+  const soon = () => Math.floor(Date.now() / 1000) + 10 * 86400;
+
+  it("cond_17 inside the grace the plan offers 25% back once, and keeping refunds 25%", async () => {
+    const key = await payer("keep@example.org", soon());
+    const plan = (await (await call("GET", "/v1/plan", { key })).json()) as Json;
+    expect(plan.offer).toBe(true);
+    expect(plan.grace_until).toBeGreaterThan(Date.now() / 1000);
+    const m = mockStripe(stripeReply);
+    try {
+      const r = (await (await call("POST", "/v1/cancel", { key, body: { choice: "offer" } })).json()) as Json;
+      expect(r.kept).toBe(true);
+      expect(r.refunded).toBe(2375);
+      const refund = m.seen.find((s) => s.path === "/v1/refunds")!;
+      expect(refund.form.get("payment_intent")).toBe("pi_G");
+      expect(refund.form.get("amount")).toBe("2375");
+      await expectError(await call("POST", "/v1/cancel", { key, body: { choice: "offer" } }), 409, "offer_unavailable");
+    } finally {
+      m.restore();
+    }
+    expect(((await (await call("GET", "/v1/plan", { key })).json()) as Json).offer).toBe(false);
+  });
+
+  it("cond_17 cancelling inside the grace refunds the rest and ends the plan now", async () => {
+    const key = await payer("leave@example.org", soon());
+    const m = mockStripe(stripeReply);
+    try {
+      const r = (await (await call("POST", "/v1/cancel", { key, body: { choice: "cancel" } })).json()) as Json;
+      expect(r.ended).toBe(true);
+      const refund = m.seen.find((s) => s.path === "/v1/refunds")!;
+      expect(refund.form.has("amount")).toBe(false);
+    } finally {
+      m.restore();
+    }
+    const row = (await entRow("leave@example.org"))!;
+    expect(row.expires).toBeLessThanOrEqual(Math.floor(Date.now() / 1000));
+  });
+
+  it("cond_17 after the grace there is no offer and cancel waits for the period end", async () => {
+    const key = await payer("late@example.org", 1);
+    expect(((await (await call("GET", "/v1/plan", { key })).json()) as Json).offer).toBe(false);
+    const m = mockStripe(stripeReply);
+    try {
+      await expectError(await call("POST", "/v1/cancel", { key, body: { choice: "offer" } }), 409, "offer_unavailable");
+      const r = (await (await call("POST", "/v1/cancel", { key, body: { choice: "cancel" } })).json()) as Json;
+      expect(r.ends).toBe(2000000000);
+      expect(m.seen.some((s) => s.path === "/v1/refunds")).toBe(false);
+      expect(m.seen.at(-1)!.form.get("cancel_at_period_end")).toBe("true");
+    } finally {
+      m.restore();
+    }
+  });
+});

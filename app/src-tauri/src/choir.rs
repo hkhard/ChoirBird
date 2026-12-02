@@ -778,6 +778,24 @@ pub async fn conductor_billing_portal(app: tauri::AppHandle) -> Result<String, S
     Ok(url)
 }
 
+/// COND-17: cancel the subscription ("offer": keep it with 25% back;
+/// "cancel": end it, refunded inside the 30-day grace).
+#[tauri::command]
+pub async fn conductor_cancel(
+    app: tauri::AppHandle,
+    choice: String,
+) -> Result<serde_json::Value, String> {
+    if choice != "offer" && choice != "cancel" {
+        return Err("choice must be offer or cancel".into());
+    }
+    join_conductor(with_conductor(&app, true, move |_, st| {
+        Client::new(&st.server, &Http)
+            .cancel(&st.api_key, &choice)
+            .map_err(err)
+    }))
+    .await
+}
+
 /// COND-15: open a Stripe page (checkout, customer portal, Link) in the
 /// system browser. Only those https hosts.
 #[tauri::command]

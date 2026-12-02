@@ -14,7 +14,17 @@ import {
   verifyEd25519,
   verifyTotp,
 } from "./crypto";
-import { checkoutForm, configured, planChange, signatureOk, stripeGet, stripePost, StripeError, type PlanChange, type StripeVars } from "./stripe";
+import {
+  checkoutForm,
+  configured,
+  GRACE_DAYS,
+  paidIntent,
+  planChange,
+  signatureOk,
+  stripeDelete,
+  stripeGet,
+  stripePost,
+  StripeError, type PlanChange, type StripeVars } from "./stripe";
 import { checkoutPage, joinPage, passPage, signInPage } from "./page";
 import { sendMail, signInMail, type MailEnv } from "./mail";
 import { bundleStore, type BundleStore } from "./store";
@@ -255,6 +265,10 @@ async function applyStripe(env: Env, ch: PlanChange): Promise<Record<string, unk
         .bind(expires, ch.customer, ch.subscription, email)
         .run();
     }
+    // COND-17: the grace starts at the first purchase only, never again.
+    await env.DB.prepare("UPDATE entitlements SET grace_until = ? WHERE email = ? AND grace_until IS NULL")
+      .bind(ch.created + GRACE_DAYS * 86400, email)
+      .run();
     return { ok: true, email, kind: "checkout", expires };
   }
 
@@ -503,7 +517,8 @@ async function route(req: Request, env: Env): Promise<Response> {
     const c = await conductorOnly(req, env);
     const e = await env.DB.prepare(
       `SELECT email, plan, source, expires, period, COALESCE(stripe_status, ls_status) AS status,
-         cancel_at_period_end, stripe_customer IS NOT NULL AS manage FROM entitlements WHERE conductor_id = ?`,
+         cancel_at_period_end, stripe_customer IS NOT NULL AS manage, grace_until, retention_used
+         FROM entitlements WHERE conductor_id = ?`,
     )
       .bind(c.id)
       .first<{ email: string; plan: string; source: string; expires: number | null }>();
@@ -511,14 +526,22 @@ async function route(req: Request, env: Env): Promise<Response> {
     const simulation = (who: string | null) => !!who && simulatedFor(env, who);
     // COND-16: who is signed in on this Mac, and as what.
     const account = { signed_in_as: c.device_email, role: isOwner(c) ? "owner" : "admin" };
-    if (e)
+    if (e) {
+      const x = e as Record<string, unknown>;
+      const grace = typeof x.grace_until === "number" && x.grace_until > now() && x.source === "stripe" ? x.grace_until : null;
+      const used = !!x.retention_used;
+      delete x.retention_used;
       return json({
         ...e,
         ...account,
+        grace_until: grace,
+        // COND-17: 25% back, once, only inside the grace.
+        offer: !!grace && !used && x.status !== "canceled",
         cancel_at_period_end: !!(e as Record<string, unknown>).cancel_at_period_end,
         manage: !!(e as Record<string, unknown>).manage,
         simulation: simulation(e.email),
       });
+    }
     const me = await env.DB.prepare("SELECT email FROM conductors WHERE id = ?").bind(c.id).first<{ email: string }>();
     return json({
       ...account,
@@ -529,6 +552,8 @@ async function route(req: Request, env: Env): Promise<Response> {
       period: null,
       status: null,
       cancel_at_period_end: false,
+      grace_until: null,
+      offer: false,
       manage: false,
       simulation: simulation(me?.email ?? null),
     });
@@ -568,6 +593,54 @@ async function route(req: Request, env: Env): Promise<Response> {
     return new Response(JSON.stringify({ url: s.url }), {
       headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
     });
+  }
+
+  // COND-17: POST /v1/cancel {choice: "cancel" | "offer"}. Inside the grace,
+  // "cancel" ends the plan now and refunds the rest of the payment, and
+  // "offer" keeps it and refunds 25% (once). After the grace, "cancel" ends
+  // it at the period end and there is no offer.
+  if (r.length === 1 && r[0] === "cancel" && m === "POST") {
+    const c = await conductorOnly(req, env);
+    const choice = (await readJson(req)).choice;
+    if (choice !== "cancel" && choice !== "offer") fail(400, "bad_field", "choice must be cancel or offer.");
+    if (!(env.STRIPE_SECRET_KEY ?? "").trim()) fail(503, "not_configured", "Subscriptions are not set up on this server yet.");
+    const e = await env.DB.prepare(
+      `SELECT email, stripe_subscription, stripe_status, grace_until, retention_used FROM entitlements
+       WHERE conductor_id = ? AND source = 'stripe'`,
+    )
+      .bind(c.id)
+      .first<{ email: string; stripe_subscription: string | null; stripe_status: string | null; grace_until: number | null; retention_used: number }>();
+    if (!e?.stripe_subscription || e.stripe_status === "canceled") fail(404, "no_subscription", "There is no subscription to cancel.");
+    const sub = e!.stripe_subscription!;
+    const inGrace = (e!.grace_until ?? 0) > now();
+    if (choice === "offer") {
+      if (!inGrace || e!.retention_used) fail(409, "offer_unavailable", "The offer is not available.");
+      const pi = await paidIntent(env, sub).catch(stripeFail);
+      // Claim the offer first, so two taps never refund twice.
+      const claimed = await env.DB.prepare("UPDATE entitlements SET retention_used = 1 WHERE email = ? AND retention_used = 0").bind(e!.email).run();
+      if (!claimed.meta.changes) fail(409, "offer_unavailable", "The offer is not available.");
+      const back = Math.floor(pi.amount * 0.25);
+      const f = new URLSearchParams({ payment_intent: pi.id, amount: String(back), "metadata[cond17]": "retention" });
+      await stripePost(env, "/v1/refunds", f).catch(stripeFail);
+      // A cancel already planned in the portal is undone: they stay.
+      await stripePost(env, `/v1/subscriptions/${sub}`, new URLSearchParams({ cancel_at_period_end: "false" })).catch(stripeFail);
+      await env.DB.prepare("UPDATE entitlements SET cancel_at_period_end = 0 WHERE email = ?").bind(e!.email).run();
+      return json({ ok: true, kept: true, refunded: back, currency: pi.currency });
+    }
+    if (inGrace) {
+      const pi = await paidIntent(env, sub).catch(stripeFail);
+      // No amount: Stripe refunds what is left (after a retention refund).
+      await stripePost(env, "/v1/refunds", new URLSearchParams({ payment_intent: pi.id, "metadata[cond17]": "grace" })).catch(stripeFail);
+      await stripeDelete(env, `/v1/subscriptions/${sub}`).catch(stripeFail);
+      await env.DB.prepare("UPDATE entitlements SET expires = ?, stripe_status = 'canceled', cancel_at_period_end = 0 WHERE email = ?")
+        .bind(now(), e!.email)
+        .run();
+      return json({ ok: true, ended: true, refunded: "rest" });
+    }
+    const s = await stripePost(env, `/v1/subscriptions/${sub}`, new URLSearchParams({ cancel_at_period_end: "true" })).catch(stripeFail);
+    await env.DB.prepare("UPDATE entitlements SET cancel_at_period_end = 1 WHERE email = ?").bind(e!.email).run();
+    const end = Number(s?.items?.data?.[0]?.current_period_end ?? s?.current_period_end ?? 0) || null;
+    return json({ ok: true, ends: end });
   }
 
   // COND-15: POST /v1/billing-portal -> a Stripe customer portal session for

@@ -341,6 +341,19 @@ impl<'a, T: Transport> Client<'a, T> {
         Ok(c.url)
     }
 
+    /// COND-17: cancel the conductor's subscription. `choice` "offer" keeps
+    /// it with 25% of the payment back (once, inside the 30-day grace);
+    /// "cancel" ends it now with a refund inside the grace, else at the
+    /// period end. 409 `offer_unavailable`, 404 `no_subscription`.
+    pub fn cancel(&self, key: &str, choice: &str) -> Result<serde_json::Value, ApiError> {
+        self.json(
+            "POST",
+            "/v1/cancel",
+            Some(key),
+            Some(serde_json::json!({ "choice": choice })),
+        )
+    }
+
     /// COND-15: a Stripe customer portal URL for the conductor's
     /// subscription. 404 `no_subscription` when there is none.
     pub fn billing_portal(&self, key: &str) -> Result<String, ApiError> {
@@ -769,6 +782,12 @@ pub struct MyPlan {
     pub cancel_at_period_end: bool,
     #[serde(default)]
     pub manage: bool,
+    /// COND-17: end of the 30-day grace after the first purchase (only
+    /// while it runs), and whether the one-time 25% offer is open.
+    #[serde(default)]
+    pub grace_until: Option<i64>,
+    #[serde(default)]
+    pub offer: bool,
     #[serde(default)]
     pub simulation: bool,
     /// COND-16: who is signed in on this Mac, and "owner" or "admin".
