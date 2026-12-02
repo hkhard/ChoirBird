@@ -69,3 +69,21 @@ Consequences:
 5. Clearinghouse: announce root hashes and peer ids per choir; delete
    bundle storage (R2/KV) and the stored objects.
 6. Retire or keep COND-07 folders per decision 3.
+
+## Decided 2026-12-02
+
+- Relay: n0's public relay for the spike, then our own relay as a
+  Cloudflare Worker + Durable Objects (iroh relay protocol over WebSocket,
+  forwards encrypted packets only, stores nothing). Fallback: `iroh-relay`
+  on a small VPS. Needs Workers Paid.
+- Delete the stored bundles once P2P works (owner question still open).
+
+## Nearby sharing (AirDrop-like)
+
+- Same Wi-Fi (rehearsal room): iroh local discovery (mDNS) connects
+  devices directly, no internet needed. iOS needs the Local Network
+  permission (`NSLocalNetworkUsageDescription`, `NSBonjourServices`).
+- No shared Wi-Fi (AirDrop proper, AWDL/Bluetooth): not in iroh. Possible
+  later as an iroh custom transport over Apple's peer-to-peer Wi-Fi
+  (Network.framework `includePeerToPeer` / MultipeerConnectivity),
+  iPhone/iPad/Mac only; Android would need Wi-Fi Aware/Nearby separately.
