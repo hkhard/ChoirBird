@@ -38,4 +38,8 @@ jobs:
         run: cargo test --workspace --exclude cantor-homr
       - name: ConductorBird compiles
         working-directory: app/src-tauri
-        run: cargo check --features conductor
+        shell: bash
+        # Private bundled scores are git-ignored; the build needs the folder.
+        run: |
+          mkdir -p resources/scores
+          cargo check --features conductor
