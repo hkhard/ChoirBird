@@ -8,7 +8,7 @@
   import { api, type ConductorDevice, type ConductorInfo, type ConductorSeats, type ConductorSettings } from './api'
   import Appearance from './Appearance.svelte'
   import { t, i18n, setLang } from './i18n.svelte'
-  import { choose, confirmBox } from './prompts.svelte'
+  import { ask, choose, confirmBox } from './prompts.svelte'
 
   export type Pane = 'general' | 'account' | 'choirs' | 'code'
   let {
@@ -42,6 +42,28 @@
     } catch (e) {
       msg = t('backup.failed', { e: String(e) })
     }
+  }
+  // COND-19: folder choirs (no server) move with a one-time code.
+  const copyTransfer = () =>
+    run(async () => {
+      try {
+        await navigator.clipboard.writeText(await api.conductorTransferCode())
+        msg = t('cfg.transferCopied')
+      } catch (e) {
+        msg = t('choir.failed', { e: String(e) })
+      }
+    })
+  const takeTransfer = async () => {
+    const code = await ask(t('cfg.transferAsk'))
+    if (!code) return
+    await run(async () => {
+      try {
+        msg = t('cfg.transferTaken', { n: String(await api.conductorTakeTransfer(code)) })
+        info = await api.conductorInfo()
+      } catch (e) {
+        msg = t('choir.failed', { e: String(e) })
+      }
+    })
   }
   const stopSync = () =>
     run(async () => {
@@ -298,6 +320,20 @@
       delete folders[id]
       msg = t('cfg.deleted', { choir })
     })
+  // COND-19: the system folder dialog instead of typing a path.
+  const browseFolder = async (id: string | null) => {
+    try {
+      const f = await api.choirPickFolder()
+      if (!f) return
+      if (id === null) local.folder = f
+      else {
+        folders[id] = f
+        saveFolder(id)
+      }
+    } catch (e) {
+      msg = t('choir.failed', { e: String(e) })
+    }
+  }
   const saveFolder = (id: string) =>
     run(async () => {
       const f = (folders[id] ?? '').trim()
@@ -376,6 +412,12 @@
         {/if}
       </div>
       <p class="foot">{t('cfg.syncHint')}</p>
+      <h4>{t('cfg.transferTitle')}</h4>
+      <div class="group">
+        <div class="item"><span>{t('cfg.transferFrom')}</span><button disabled={busy} onclick={copyTransfer}>{t('cfg.transferCopy')}</button></div>
+        <div class="item"><span>{t('cfg.transferTo')}</span><button disabled={busy} onclick={takeTransfer}>{t('cfg.transferPaste')}</button></div>
+      </div>
+      <p class="foot">{t('cfg.transferHint')}</p>
     {:else if pane === 'account'}
       {#if info.registered}
         <div class="group">
@@ -523,6 +565,7 @@
               <span><b>{c.name}</b> <span class="hint">{c.local ? t('cfg.kindFolder') : t('cfg.kindServer')}</span></span>
               <span class="folderctl">
                 <input bind:value={folders[c.choir_id]} placeholder="~/Dropbox/Kören" aria-label={t('cfg.folderFor', { choir: c.name })} />
+                <button disabled={busy} onclick={() => browseFolder(c.choir_id)} aria-label={t('cfg.browseFor', { choir: c.name })}>{t('cfg.browse')}</button>
                 <button disabled={busy} onclick={() => saveFolder(c.choir_id)}>{t('common.save')}</button>
                 <button class="danger" disabled={busy} onclick={() => deleteChoir(c.choir_id, c.name, c.local)} aria-label={t('cfg.deleteOne', { choir: c.name })}
                   >{t('common.delete')}</button
@@ -548,7 +591,7 @@
       <p class="foot">{t('cond.localIntro')}</p>
       <div class="group">
         <label class="item"><span>{t('cond.choirName')}</span><input bind:value={local.name} aria-label={t('cfg.localName')} /></label>
-        <label class="item"><span>{t('cond.folder')}</span><input bind:value={local.folder} placeholder="~/Dropbox/Kören" aria-label={t('cfg.localFolder')} /></label>
+        <label class="item"><span>{t('cond.folder')}</span><input bind:value={local.folder} placeholder="~/Dropbox/Kören" aria-label={t('cfg.localFolder')} /><button disabled={busy} onclick={() => browseFolder(null)}>{t('cfg.browse')}</button></label>
       </div>
       <div class="actions">
         <button disabled={busy || !local.name.trim() || !local.folder.trim() || !(info.name || name.trim())} onclick={createLocal}>{t('cond.localCreate')}</button>

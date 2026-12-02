@@ -825,6 +825,25 @@ pub async fn conductor_cancel(
     .await
 }
 
+/// COND-19: a one-time code that moves this computer's folder choirs (and
+/// the key their cards carry) to another computer of the conductor.
+#[tauri::command]
+pub fn conductor_transfer_code(paths: State<'_, Paths>) -> Result<String, String> {
+    need_conductor()?;
+    load_conductor(&conductor_path(&paths)).transfer_code()
+}
+
+/// COND-19: take folder choirs from another computer's transfer code.
+#[tauri::command]
+pub fn conductor_take_transfer(code: String, paths: State<'_, Paths>) -> Result<usize, String> {
+    need_conductor()?;
+    let p = conductor_path(&paths);
+    let mut st = load_conductor(&p);
+    let n = st.take_transfer(&code)?;
+    save_conductor(&st, &p)?;
+    Ok(n)
+}
+
 /// COND-15: open a Stripe page (checkout, customer portal, Link) in the
 /// system browser. Only those https hosts.
 #[tauri::command]

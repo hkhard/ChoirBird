@@ -3642,6 +3642,8 @@ pub fn run() {
             choir::conductor_checkout,
             choir::conductor_billing_portal,
             choir::conductor_cancel,
+            choir::conductor_transfer_code,
+            choir::conductor_take_transfer,
             choir::open_url,
             choir::conductor_settings,
             choir::conductor_delete_choir,

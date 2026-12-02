@@ -82,6 +82,9 @@ pub struct ChoirCard {
     pub conductor_key: String,
 }
 
+/// COND-19: how a folder-choir transfer code starts.
+pub const TRANSFER_PREFIX: &str = "CBT1-";
+
 /// Write the choir card into `dir`.
 pub fn write_choir_card(dir: &Path, card: &ChoirCard) -> Result<PathBuf, String> {
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -567,6 +570,89 @@ impl ConductorState {
         self.folders.retain(|k, _| local.contains(k));
         self.published.retain(|_, p| local.contains(&p.choir_id));
     }
+    /// COND-19: a one-time code that moves this computer's folder choirs
+    /// (no server) to another computer of the same conductor: the key their
+    /// cards carry and the choirs' ids and names. It holds a secret, so it
+    /// is shown, copied and pasted, never sent anywhere.
+    pub fn transfer_code(&self) -> Result<String, String> {
+        use base64::Engine;
+        let choirs: Vec<(String, String)> = self
+            .choirs
+            .iter()
+            .filter(|c| c.local)
+            .map(|c| (c.choir_id.clone(), c.name.clone()))
+            .collect();
+        if choirs.is_empty() {
+            return Err("there are no folder choirs to move".into());
+        }
+        let seed = if self.folder_seed.is_empty() {
+            &self.signing_seed
+        } else {
+            &self.folder_seed
+        };
+        if seed.is_empty() {
+            return Err("there is no key to move".into());
+        }
+        let body = serde_json::json!({ "seed": seed, "choirs": choirs });
+        let raw = serde_json::to_vec(&body).map_err(|e| e.to_string())?;
+        Ok(format!(
+            "{TRANSFER_PREFIX}{}",
+            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(raw)
+        ))
+    }
+    /// COND-19: take folder choirs from another computer's transfer code.
+    /// From then on this computer signs their sets with the same key, so
+    /// members notice no change. Refused when this computer already has
+    /// folder choirs with another key. Returns how many choirs were added;
+    /// their folders are chosen afterwards.
+    pub fn take_transfer(&mut self, code: &str) -> Result<usize, String> {
+        use base64::Engine;
+        #[derive(Deserialize)]
+        struct T {
+            seed: String,
+            choirs: Vec<(String, String)>,
+        }
+        let bad = || "that is not a transfer code from ConductorBird".to_string();
+        let b64 = code.trim().strip_prefix(TRANSFER_PREFIX).ok_or_else(bad)?;
+        let raw = base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .decode(b64.trim())
+            .map_err(|_| bad())?;
+        let t: T = serde_json::from_slice(&raw).map_err(|_| bad())?;
+        let incoming = ConductorKey::from_seed(&t.seed).map_err(|_| bad())?;
+        if t.choirs.is_empty() || t.choirs.len() > 1000 {
+            return Err(bad());
+        }
+        let have_local = self.choirs.iter().any(|c| c.local);
+        if have_local {
+            let mine = if self.folder_seed.is_empty() {
+                &self.signing_seed
+            } else {
+                &self.folder_seed
+            };
+            let same = ConductorKey::from_seed(mine)
+                .map(|k| k.public() == incoming.public())
+                .unwrap_or(false);
+            if !same {
+                return Err("this computer already has folder choirs with another key".into());
+            }
+        }
+        self.folder_seed = t.seed;
+        let mut added = 0;
+        for (id, name) in t.choirs {
+            if !id.starts_with("local-") || self.choirs.iter().any(|c| c.choir_id == id) {
+                continue;
+            }
+            self.choirs.push(client::Choir {
+                choir_id: id,
+                name,
+                rehearsal_secret: None,
+                code_step: None,
+                local: true,
+            });
+            added += 1;
+        }
+        Ok(added)
+    }
     /// COND-07: create a choir with no server. Its card goes into `folder`.
     pub fn create_local_choir(
         &mut self,
@@ -986,6 +1072,44 @@ mod tests {
         assert!(write_to_folder(&dir, "..", &b)
             .unwrap()
             .ends_with("Set.cantorset"));
+    }
+
+    #[test]
+    fn cond_19_folder_choirs_move_with_a_transfer_code() {
+        let dir = tmp("xfer");
+        let mut a = ConductorState {
+            name: "Anna".into(),
+            ..Default::default()
+        };
+        assert!(a.transfer_code().is_err(), "nothing to move yet");
+        let c = a
+            .create_local_choir("Kammarkören", &dir.join("shared").to_string_lossy())
+            .unwrap();
+        let code = a.transfer_code().unwrap();
+        assert!(code.starts_with(TRANSFER_PREFIX));
+        let a_key = a.signing_key(&c.choir_id).unwrap().public();
+
+        // Computer B, signed in to the same account, has its own key.
+        let mut b = ConductorState {
+            signing_seed: ConductorKey::generate().unwrap().seed(),
+            ..Default::default()
+        };
+        assert_eq!(b.take_transfer(&code).unwrap(), 1);
+        assert_eq!(b.signing_key(&c.choir_id).unwrap().public(), a_key);
+        assert!(b.choir(&c.choir_id).is_some_and(|x| x.local));
+        // Again: nothing new, still fine.
+        assert_eq!(b.take_transfer(&code).unwrap(), 0);
+
+        // A third computer with its own folder choirs refuses another key.
+        let mut d = ConductorState {
+            name: "Anna".into(),
+            ..Default::default()
+        };
+        d.create_local_choir("Annan kör", &dir.join("other").to_string_lossy())
+            .unwrap();
+        assert!(d.take_transfer(&code).unwrap_err().contains("another key"));
+        assert!(b.take_transfer("CBT1-nonsense").is_err());
+        assert!(b.take_transfer("hello").is_err());
     }
 
     #[test]

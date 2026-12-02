@@ -306,6 +306,9 @@ export const api = {
   /** COND-17: 'offer' keeps the plan with 25% back; 'cancel' ends it. */
   conductorCancel: (choice: 'offer' | 'cancel') =>
     invoke<{ ok: boolean; kept?: boolean; ended?: boolean; ends?: number | null }>('conductor_cancel', { choice }),
+  /** COND-19: move folder choirs (and their key) to another computer. */
+  conductorTransferCode: () => invoke<string>('conductor_transfer_code'),
+  conductorTakeTransfer: (code: string) => invoke<number>('conductor_take_transfer', { code }),
   /** COND-15: open an https Stripe / Link page in the browser. */
   openUrl: (url: string) => invoke<void>('open_url', { url }),
   conductorCreateChoir: (name: string) => invoke<ConductorChoir>('conductor_create_choir', { name }),

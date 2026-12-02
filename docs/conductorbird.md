@@ -179,6 +179,28 @@ later move to a server by creating a server choir.
 Direct Dropbox and Google Drive API access (OAuth) is not built: it needs
 app registrations with those companies, which wait for the firm.
 
+## One conductor, several computers (COND-19)
+
+Mac and Windows alike. Do this once per extra computer:
+
+1. **Sign in** with the same email (Settings > Account). The account's
+   server choirs, members, invitations and published sets are there at
+   once. A sign-in uses one of the account's 3 seats.
+2. **Library**: Settings > General > Sync between devices > Choose folder,
+   the same folder in OneDrive, Dropbox, Google Drive or iCloud Drive on
+   every computer (DATA-02). Scores, setlists, rehearsal notes and
+   instructions then converge; sync runs at start and with Sync now.
+3. **Folder choirs** (no server) only: on the old computer, Settings >
+   General > Copy transfer code; on the new one, Paste transfer code, then
+   choose each choir's folder under Choirs. The code carries the key the
+   choir card holds, so members notice nothing. It is secret: move it by
+   hand (USB stick), not by email.
+
+Publishing from any computer works: a set's version is at least the
+publish time (unix seconds), so the latest publish wins for members and
+the clearinghouse. Members' phones must have the COND-16 release to trust
+a second computer's key for server choirs.
+
 ## Code map
 
 | Part | Where |
