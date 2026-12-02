@@ -2350,6 +2350,24 @@ fn device_id(paths: &Paths) -> String {
     id
 }
 
+/// COND-19: the system's folder dialog (Mac, Windows). None when cancelled.
+#[cfg(desktop)]
+pub(crate) async fn pick_folder(app: &tauri::AppHandle) -> Option<String> {
+    use tauri_plugin_dialog::DialogExt;
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.dialog().file().pick_folder(move |p| {
+        let _ = tx.send(p);
+    });
+    let picked = tauri::async_runtime::spawn_blocking(move || rx.recv().ok().flatten())
+        .await
+        .ok()
+        .flatten()?;
+    picked
+        .into_path()
+        .ok()
+        .map(|p| p.to_string_lossy().into_owned())
+}
+
 /// The chosen sync folder, if any (resolved from its bookmark).
 fn sync_folder(paths: &Paths) -> Option<PathBuf> {
     let b = std::fs::read(folder::bookmark_path(&paths.user)).ok()?;
@@ -2425,7 +2443,14 @@ async fn choose_sync_folder(
         }
         #[cfg(not(target_os = "ios"))]
         {
-            path.map(|p| p.into_bytes())
+            match path {
+                Some(p) => Some(p.into_bytes()),
+                // COND-19: no path given on a desktop: ask with a dialog.
+                #[cfg(desktop)]
+                None => pick_folder(&app).await.map(|p| p.into_bytes()),
+                #[cfg(not(desktop))]
+                None => None,
+            }
         }
     };
     let Some(b) = bookmark else {
@@ -3306,6 +3331,9 @@ pub fn run() {
         .plugin(android_pdf_plugin())
         .plugin(tauri_plugin_deep_link::init())
         .setup(|app| {
+            // COND-19: native folder dialog on Mac and Windows.
+            #[cfg(desktop)]
+            app.handle().plugin(tauri_plugin_dialog::init())?;
             if cfg!(debug_assertions) {
                 app.handle().plugin(
                     tauri_plugin_log::Builder::default()

@@ -15,7 +15,39 @@
     onclose,
     pane: start = 'general',
     signinLink = '',
-  }: { onclose: () => void; pane?: Pane; signinLink?: string } = $props()
+    onsynced,
+  }: { onclose: () => void; pane?: Pane; signinLink?: string; onsynced?: () => void | Promise<void> } = $props()
+
+  // COND-19: the same library (scores, setlists, notes) on every computer
+  // the conductor uses: DATA-02 sync through a shared folder.
+  let syncName: string | null = $state(null)
+  api.syncFolderName().then((n) => (syncName = n)).catch(() => {})
+  const syncNow = () =>
+    run(async () => {
+      try {
+        const r = await api.syncNow()
+        msg = t('sync.done', { sent: r.sent, received: r.received })
+        if (r.changed) await onsynced?.()
+      } catch (e) {
+        msg = t('backup.failed', { e: String(e) })
+      }
+    })
+  const chooseSync = async () => {
+    try {
+      const n = await api.chooseSyncFolder()
+      if (n) {
+        syncName = n
+        await syncNow()
+      }
+    } catch (e) {
+      msg = t('backup.failed', { e: String(e) })
+    }
+  }
+  const stopSync = () =>
+    run(async () => {
+      await api.forgetSyncFolder()
+      syncName = null
+    })
 
   // svelte-ignore state_referenced_locally
   let pane: Pane = $state(start)
@@ -332,6 +364,18 @@
         <div class="item"><span>{t('cond.checkCode')}</span><b class="mono">{info.fingerprint}</b></div>
       </div>
       <p class="foot">{t('cfg.checkCodeHint')}</p>
+      <h4>{t('sync.title')}</h4>
+      <div class="group">
+        <div class="item">
+          <span>{syncName ? t('sync.folder', { name: syncName }) : t('cfg.syncNone')}</span>
+          <button disabled={busy} onclick={chooseSync}>{t(syncName ? 'sync.change' : 'sync.choose')}</button>
+        </div>
+        {#if syncName}
+          <div class="item"><span></span><button disabled={busy} onclick={syncNow}>{t('sync.now')}</button></div>
+          <div class="item"><span></span><button disabled={busy} onclick={stopSync}>{t('sync.stop')}</button></div>
+        {/if}
+      </div>
+      <p class="foot">{t('cfg.syncHint')}</p>
     {:else if pane === 'account'}
       {#if info.registered}
         <div class="group">

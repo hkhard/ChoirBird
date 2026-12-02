@@ -262,6 +262,7 @@ music with the camera. It runs on the device in Google Play services.
 | regex-lite | 0.1.9 | MIT OR Apache-2.0 | crates.io |
 | regex-syntax | 0.8.12 | MIT OR Apache-2.0 | crates.io |
 | reqwest | 0.13.5 | MIT OR Apache-2.0 | crates.io |
+| rfd | 0.17.2 | MIT | crates.io |
 | ring | 0.17.14 | Apache-2.0 AND ISC | crates.io |
 | rustc-hash | 2.1.3 | Apache-2.0 OR MIT | crates.io |
 | rustls | 0.23.46 | Apache-2.0 OR ISC OR MIT | crates.io |
@@ -327,6 +328,8 @@ music with the camera. It runs on the device in Google Play services.
 | tauri-codegen | 2.7.6 | Apache-2.0 OR MIT | crates.io |
 | tauri-macros | 2.7.6 | Apache-2.0 OR MIT | crates.io |
 | tauri-plugin-deep-link | 2.6.3 | Apache-2.0 OR MIT | crates.io |
+| tauri-plugin-dialog | 2.8.4 | Apache-2.0 OR MIT | crates.io |
+| tauri-plugin-fs | 2.7.1 | Apache-2.0 OR MIT | crates.io |
 | tauri-plugin-log | 2.10.2 | Apache-2.0 OR MIT | crates.io |
 | tauri-runtime | 2.12.4 | Apache-2.0 OR MIT | crates.io |
 | tauri-runtime-wry | 2.12.5 | Apache-2.0 OR MIT | crates.io |

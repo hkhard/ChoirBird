@@ -55,6 +55,10 @@ objc2-core-foundation = { version = "0.3", features = ["CFData", "CFCGTypes"] }
 [target.'cfg(target_os = "macos")'.dependencies]
 security-framework = "3"
 
+# COND-19: a native folder dialog on desktop (sync folder, choir folder).
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+tauri-plugin-dialog = "2"
+
 # COND-18: on Windows the same secrets live in the Credential Manager.
 [target.'cfg(target_os = "windows")'.dependencies]
 keyring = { version = "3", default-features = false, features = ["windows-native"] }

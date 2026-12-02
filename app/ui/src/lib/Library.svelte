@@ -1308,6 +1308,10 @@
 {#if settingsPane}<ConductorSettings
     pane={settingsPane}
     {signinLink}
+    onsynced={async () => {
+      await onrefresh()
+      await reload()
+    }}
     onclose={() => {
       settingsPane = null
       signinLink = ''

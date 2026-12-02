@@ -649,6 +649,16 @@ impl ConductorState {
             }
         }
     }
+    /// COND-19: the next version when the conductor may publish from more
+    /// than one computer. Each computer only knows its own last version, so
+    /// the version is also at least `now` (unix seconds): a set published
+    /// later from another computer is always newer for members and the
+    /// clearinghouse, with no coordination between the computers.
+    pub fn next_version_at(&self, setlist_id: &str, choir: &str, now: u64) -> PublishedSet {
+        let mut p = self.next_version(setlist_id, choir);
+        p.version = p.version.max(now);
+        p
+    }
     pub fn mark_published(&mut self, setlist_id: &str, p: PublishedSet) {
         self.published.insert(setlist_id.to_string(), p);
     }
@@ -976,6 +986,23 @@ mod tests {
         assert!(write_to_folder(&dir, "..", &b)
             .unwrap()
             .ends_with("Set.cantorset"));
+    }
+
+    #[test]
+    fn cond_19_a_second_computer_publishes_a_newer_version() {
+        // COND-19: computer B never published this set; computer A did
+        // (version 2). B's version, published later, is still higher.
+        let b = ConductorState::default();
+        let later = b.next_version_at("18ab-3f-1", "ch1", 1_796_200_000);
+        assert_eq!(later.set_id, "18ab-3f-1");
+        assert!(later.version > 2);
+        // And A keeps counting up past it.
+        let mut a2 = ConductorState::default();
+        a2.mark_published("18ab-3f-1", later.clone());
+        assert_eq!(
+            a2.next_version_at("18ab-3f-1", "ch1", 5).version,
+            later.version + 1
+        );
     }
 
     #[test]

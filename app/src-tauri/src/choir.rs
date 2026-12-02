@@ -122,7 +122,12 @@ pub async fn choir_pick_folder(app: tauri::AppHandle) -> Result<Option<String>, 
             )
         }))
     }
-    #[cfg(not(target_os = "ios"))]
+    #[cfg(desktop)]
+    {
+        // COND-19: the system's folder dialog.
+        Ok(crate::pick_folder(&app).await)
+    }
+    #[cfg(all(not(target_os = "ios"), not(desktop)))]
     {
         let _ = app;
         Err("type the folder's path".into())
@@ -1511,7 +1516,13 @@ pub fn publish_with<T: Transport>(
         .ok_or("the setlist does not exist")?
         .name
         .clone();
-    let next = st.next_version(setlist, choir);
+    // COND-19: at least the current time, so another computer of the same
+    // conductor that published this set before is always overtaken.
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let next = st.next_version_at(setlist, choir, now);
     // The setlist carries its origin so members see who sent it.
     let mut lib = store(paths);
     if let Some(sl) = lib.setlist_mut(setlist) {
@@ -1836,7 +1847,8 @@ mod cond_e2e {
         st.folders
             .insert(cid.clone(), shared.to_string_lossy().to_string());
         let rep = publish_with(&cp, &mut st, &sl, &cid, &Http).unwrap();
-        assert_eq!(rep.version, 1);
+        assert!(rep.version >= 1);
+        let first_version = rep.version;
         assert!(rep.folder_file.is_some());
 
         // Member A joins with a password, member B with the rehearsal code.
@@ -1897,7 +1909,7 @@ mod cond_e2e {
             publish_with(&cp, &mut st, &sl, &cid, &Http)
                 .unwrap()
                 .version,
-            2
+            first_version + 1
         );
         let got2 = choir_sync_with(&mp, &Http);
         assert_eq!(got2.setlists, got.setlists, "same setlist, new version");
