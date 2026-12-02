@@ -108,7 +108,9 @@ fn band_02_chords_move_with_the_model_spelled_for_the_key() {
 
 #[test]
 fn band_02_c7_in_c_up_a_semitone_is_db7() {
+    // Windows checkouts may turn the fixture's line ends into CRLF.
     let xml = BLUES
+        .replace("\r\n", "\n")
         .replace("<fifths>-1</fifths>", "<fifths>0</fifths>")
         .replace(
             "<root-step>F</root-step></root>\n        <kind text=\"7\">",
