@@ -87,3 +87,34 @@ Consequences:
   later as an iroh custom transport over Apple's peer-to-peer Wi-Fi
   (Network.framework `includePeerToPeer` / MultipeerConnectivity),
   iPhone/iPad/Mac only; Android would need Wi-Fi Aware/Nearby separately.
+
+## Spike results (2026-12-02, `spikes/p2p`, iroh 1.5.0, iroh-blobs 0.105)
+
+Run on one Mac (M-series, home Wi-Fi), 50 MB random file, `p2p-spike`
+send/receive. All transfers byte-identical (`cmp`).
+
+| Path | Connect | Throughput |
+|---|---|---|
+| Direct, loopback (`--local`, relay off) | 4 ms | 50 MB in 0.39 s (130 MB/s) |
+| Via n0 public relay (euc1, Frankfurt) | 165 ms | 5 MB in 40 s (0.12 MB/s) |
+| Direct via LAN IP, same Mac | timed out | blocked |
+
+Findings:
+- iroh-blobs works as advertised: dial by key, verified, identical output.
+- n0's public relay is throttled to about 0.1 MB/s. A 50 MB set would take
+  7 minutes. Unusable for production; confirms our own relay.
+- The macOS application firewall (on here) silently drops incoming UDP to
+  an unsigned, unknown binary, so the LAN path failed and iroh held to the
+  relay. The signed app must handle this: ConductorBird is signed, and on
+  first listen macOS asks "accept incoming connections"; members on iOS
+  need the Local Network permission. To verify on real devices.
+- Builds: macOS and `aarch64-apple-ios` check clean. Android and Windows
+  fail locally only because `ring` needs the NDK / MSVC C compiler, which
+  this Mac lacks; CI and the app builds have them. To verify in CI.
+- Licences of the dependency tree: MIT/Apache/BSD/ISC/Zlib/Unicode/CDLA-
+  Permissive-2.0; nothing GPL in iroh (the one AGPL line is the spike crate
+  itself). CDLA-Permissive-2.0 (webpki-roots) needs a `tools/licenses.py`
+  check.
+
+Not yet tried: two physical devices, an iPad, mDNS between two machines,
+NAT hole punching across networks.

@@ -1,0 +1,16 @@
+[package]
+name = "p2p-spike"
+version = "0.0.0"
+edition = "2021"
+license = "AGPL-3.0-only"
+publish = false
+
+[workspace]
+
+[dependencies]
+anyhow = "1.0.105"
+iroh = "1.5"
+iroh-blobs = "0.105"
+iroh-mdns-address-lookup = "0.6.1"
+tokio = { version = "1.54.1", features = ["full"] }
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
