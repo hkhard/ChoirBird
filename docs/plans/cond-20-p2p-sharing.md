@@ -1,0 +1,52 @@
+# COND-20: peer-to-peer score sharing per choir
+
+Owner request 2026-12-02: replace the Google Drive / Dropbox shared folder
+(COND-07) with BitTorrent-like peer-to-peer distribution. The conductor
+points ConductorBird at a local folder; each choir gets its own P2P swarm
+that syncs and updates members' copies.
+
+## Proposal
+
+- **Stack: iroh** (n0, MIT/Apache-2.0, Rust, 1.0 since 2026-06-15).
+  Devices dial each other by Ed25519 public key; QUIC with hole punching;
+  a stateless relay when a direct path fails. `iroh-blobs` gives
+  BLAKE3 content-addressed, verified, resumable transfer (the BitTorrent
+  part: any member who has a piece can serve it). Not BitTorrent itself:
+  no DHT, no public trackers, nothing visible to strangers.
+- **What travels:** the same signed `.cantorset` bundles as today, split
+  into blobs (one per score file) under a hash sequence. Members already
+  verify the conductor's signature, so a peer cannot slip in a fake.
+- **Per choir:** a "swarm" = the conductor's computers plus the members'
+  devices. Membership and peer addresses come from the clearinghouse
+  (members already join there), or from the folder choir card.
+- **Announce:** the conductor publishes "set X, version N, root hash H"
+  (signed); members fetch H from whoever is online, conductor first.
+- **Conductor folder:** ConductorBird watches a local folder; files
+  dropped there become a new version of the choir's set.
+- **Phones:** download in the foreground; they serve others only while
+  the app is open (iOS stops background networking).
+
+## Decisions for the owner
+
+1. **Relay.** Phones on mobile data are often unreachable directly.
+   n0's public relays are free but rate-limited ("development/testing");
+   production means a self-hosted `iroh-relay` (a small VPS, Docker) or
+   n0's paid hosted relays.
+2. **Availability.** If no one with the set is online (conductor's Mac
+   asleep, members' apps closed), nobody can download. Keep the
+   clearinghouse R2 copy as an always-on seed (recommended), or accept
+   P2P-only?
+3. **Keep Drive/Dropbox folders** as an option, or remove them?
+4. AGENTS.md says "the client makes no network calls" outside the
+   clearinghouse; P2P changes that rule.
+
+## Steps once decided
+
+1. Spike: two desktop ConductorBirds and one iPad exchange a 50 MB set
+   via iroh-blobs through a relay; measure; check iOS and Android builds
+   and licences (`tools/licenses.py`).
+2. `crates/p2p`: blob store, publish/fetch of signed sets, tests.
+3. Conductor folder watch -> new set version.
+4. Member side: fetch on sync, serve while open, progress UI.
+5. Clearinghouse: announce root hashes and peer ids per choir.
+6. Retire or keep COND-07 folders per decision 3.
