@@ -201,3 +201,12 @@ Open:
 - Members on old app versions cannot get peer-to-peer sets.
 - Access control on the node: anyone with a set's hash could fetch it;
   limit serving to the choir's device ids.
+
+### First real-device run (owner, 2026-12-03)
+
+ConductorBird 1.2.1 on the Mac -> ChoirBird 1.2.1 (TestFlight build 301)
+on an iPhone: "Send to the choir" then "Fetch new now" delivered the set
+peer to peer. A score added to the published setlist afterwards also
+reached the phone without further steps. Not yet tried: Android (Play
+internal 1.2.1 (301)), mobile data through the relay from the app,
+member-to-member with the conductor offline.
