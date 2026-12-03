@@ -113,6 +113,20 @@ function provider(env: Env, choirId: string, setId: string, endpoint: string, bl
   ).bind(choirId, setId, endpoint, blake3, now());
 }
 
+/** COND-20: this endpoint is the caller's device in the choir. */
+function registerEndpoint(env: Env, choirId: string, who: Caller, endpoint: string) {
+  const [kind, owner] = who.kind === "member" ? ["member", who.member.id] : ["device", who.conductor.device_id];
+  return env.DB.prepare(
+    `INSERT INTO choir_endpoints (choir_id, endpoint, kind, owner, updated) VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT (choir_id, endpoint) DO UPDATE SET kind = excluded.kind, owner = excluded.owner, updated = excluded.updated`,
+  ).bind(choirId, endpoint, kind, owner, now());
+}
+
+/** COND-20: endpoints whose owner still belongs to the choir. */
+const VALID_ENDPOINT = `((e.kind = 'member' AND EXISTS (SELECT 1 FROM members m WHERE m.id = e.owner AND m.choir_id = e.choir_id AND m.revoked = 0))
+  OR (e.kind = 'device' AND EXISTS (SELECT 1 FROM devices d JOIN choirs ch ON ch.conductor_id = d.conductor_id
+      WHERE d.id = e.owner AND d.revoked = 0 AND ch.id = e.choir_id)))`;
+
 async function readJson(req: Request): Promise<Record<string, unknown>> {
   let body: unknown;
   try {
@@ -741,6 +755,8 @@ async function route(req: Request, env: Env): Promise<Response> {
     await env.DB.batch([
       env.DB.prepare("DELETE FROM sets WHERE choir_id = ?").bind(choirId),
       env.DB.prepare("DELETE FROM set_providers WHERE choir_id = ?").bind(choirId),
+      env.DB.prepare("DELETE FROM choir_endpoints WHERE choir_id = ?").bind(choirId),
+      env.DB.prepare("DELETE FROM push_tokens WHERE choir_id = ?").bind(choirId),
       env.DB.prepare("DELETE FROM invites WHERE choir_id = ?").bind(choirId),
       env.DB.prepare("DELETE FROM members WHERE choir_id = ?").bind(choirId),
       env.DB.prepare("DELETE FROM choirs WHERE id = ?").bind(choirId),
@@ -801,10 +817,18 @@ async function route(req: Request, env: Env): Promise<Response> {
     if (sub === "members" && r.length === 4 && m === "DELETE") {
       const c = await conductorOnly(req, env);
       await ownChoir(env, c, choirId);
+      const memberId = checkId(p(4), "member");
       const res = await env.DB.prepare("UPDATE members SET revoked = 1 WHERE id = ? AND choir_id = ?")
-        .bind(checkId(p(4), "member"), choirId)
+        .bind(memberId, choirId)
         .run();
       if (!res.meta.changes) fail(404, "not_found", "No such member.");
+      // COND-20: the removed member's devices stop being peers at once.
+      const theirs = `SELECT endpoint FROM choir_endpoints WHERE choir_id = ? AND kind = 'member' AND owner = ?`;
+      await env.DB.batch([
+        env.DB.prepare(`DELETE FROM set_providers WHERE choir_id = ? AND endpoint IN (${theirs})`).bind(choirId, choirId, memberId),
+        env.DB.prepare(`DELETE FROM push_tokens WHERE choir_id = ? AND endpoint IN (${theirs})`).bind(choirId, choirId, memberId),
+        env.DB.prepare("DELETE FROM choir_endpoints WHERE choir_id = ? AND kind = 'member' AND owner = ?").bind(choirId, memberId),
+      ]);
       return json({ ok: true });
     }
 
@@ -874,16 +898,38 @@ async function route(req: Request, env: Env): Promise<Response> {
       );
     }
 
+    // COND-20: POST .../endpoint: this device's peer-to-peer endpoint id.
+    if (sub === "endpoint" && r.length === 3 && m === "POST") {
+      const who = await choirReader(req, env, choirId);
+      const endpoint = hex64((await readJson(req)).endpoint, "endpoint");
+      await registerEndpoint(env, choirId, who, endpoint).run();
+      return json({ ok: true });
+    }
+
+    // COND-20: GET .../peers: the choir's devices and the hashes of its
+    // current sets. A device serves a set only to these devices.
+    if (sub === "peers" && r.length === 3 && m === "GET") {
+      await choirReader(req, env, choirId);
+      const eps = await env.DB.prepare(`SELECT e.endpoint FROM choir_endpoints e WHERE e.choir_id = ? AND ${VALID_ENDPOINT}`)
+        .bind(choirId)
+        .all<{ endpoint: string }>();
+      const hs = await env.DB.prepare("SELECT blake3 FROM sets WHERE choir_id = ? AND blake3 IS NOT NULL AND blake3 != ''")
+        .bind(choirId)
+        .all<{ blake3: string }>();
+      return json({ endpoints: eps.results.map((e) => e.endpoint), hashes: hs.results.map((h) => h.blake3) });
+    }
+
     // COND-20: POST/DELETE .../push: this device's push token, so it can be
     // woken to serve sets. ids only; the token is forgotten when dead.
     if (sub === "push" && r.length === 3 && (m === "POST" || m === "DELETE")) {
-      await choirReader(req, env, choirId);
+      const who = await choirReader(req, env, choirId);
       const b = await readJson(req);
       const endpoint = hex64(b.endpoint, "endpoint");
       if (m === "DELETE") {
         await env.DB.prepare("DELETE FROM push_tokens WHERE choir_id = ? AND endpoint = ?").bind(choirId, endpoint).run();
         return json({ ok: true });
       }
+      await registerEndpoint(env, choirId, who, endpoint).run();
       const platform = b.platform as Platform;
       if (!PLATFORMS.includes(platform)) fail(400, "bad_platform", "platform must be apns, apns-sandbox or fcm.");
       const token = b.token;
@@ -929,6 +975,7 @@ async function route(req: Request, env: Env): Promise<Response> {
           blake3,
         ),
         provider(env, choirId, setId, endpoint, blake3),
+        registerEndpoint(env, choirId, { kind: "conductor", conductor: c }, endpoint),
       ]);
       // An older uploaded copy of this set must not linger (copyright).
       await store(env).delete(r2Key(choirId, setId));
@@ -940,9 +987,10 @@ async function route(req: Request, env: Env): Promise<Response> {
     // only). A device is woken at most once per 30 s.
     if (sub === "sets" && r.length === 5 && p(5) === "want" && m === "POST") {
       const setId = checkId(p(4), "set");
-      await choirReader(req, env, choirId);
+      const who = await choirReader(req, env, choirId);
       const b = await readJson(req);
       const me = hex64(b.endpoint, "endpoint");
+      await registerEndpoint(env, choirId, who, me).run();
       const cur = await env.DB.prepare("SELECT blake3 FROM sets WHERE choir_id = ? AND id = ?")
         .bind(choirId, setId)
         .first<{ blake3: string | null }>();
@@ -973,7 +1021,7 @@ async function route(req: Request, env: Env): Promise<Response> {
     // has the current version and serves it to the choir.
     if (sub === "sets" && r.length === 5 && p(5) === "have" && m === "POST") {
       const setId = checkId(p(4), "set");
-      await choirReader(req, env, choirId);
+      const who = await choirReader(req, env, choirId);
       const b = await readJson(req);
       const blake3 = hex64(b.blake3, "blake3");
       const endpoint = hex64(b.endpoint, "endpoint");
@@ -982,7 +1030,7 @@ async function route(req: Request, env: Env): Promise<Response> {
         .first<{ blake3: string | null }>();
       if (!cur) fail(404, "not_found", "No such set.");
       if (cur!.blake3 !== blake3) fail(409, "stale", "That is not the current version of the set.");
-      await provider(env, choirId, setId, endpoint, blake3).run();
+      await env.DB.batch([provider(env, choirId, setId, endpoint, blake3), registerEndpoint(env, choirId, who, endpoint)]);
       return json({ ok: true });
     }
 

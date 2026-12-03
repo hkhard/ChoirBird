@@ -12,6 +12,7 @@
 //! the HTTP transport and the paths.
 
 pub mod client;
+pub mod peers;
 pub mod sign;
 pub mod totp;
 

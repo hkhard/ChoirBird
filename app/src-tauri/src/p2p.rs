@@ -31,10 +31,14 @@ static PUSH: Mutex<Option<(String, String)>> = Mutex::new(None);
 
 async fn node() -> Result<&'static Node, String> {
     let dir = DIR.get().cloned().ok_or("peer-to-peer is not ready")?;
-    NODE.get_or_init(|| async move { Node::start(&dir, Relay::ChoirBird).await })
-        .await
-        .as_ref()
-        .map_err(|e| e.clone())
+    // COND-20: serve only the choir's own devices (`choir::peer_access`).
+    let user = dir.parent().map(|p| p.to_path_buf()).unwrap_or_default();
+    NODE.get_or_init(|| async move {
+        Node::start(&dir, Relay::ChoirBird, crate::choir::peer_access(user)).await
+    })
+    .await
+    .as_ref()
+    .map_err(|e| e.clone())
 }
 
 /// Sets where the node keeps its data (`<user>/p2p`); the first call wins.

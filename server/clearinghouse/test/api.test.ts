@@ -1442,4 +1442,33 @@ describe("COND-20 peer-to-peer sets (metadata only)", () => {
     // Leaving with DELETE removes the token.
     expect((await call("DELETE", `/v1/choirs/${ch.choir_id}/push`, { key: m.device_key, body: { endpoint: H("2") } })).status).toBe(200);
   });
+
+  const peers = async (key: string, choirId: string) => (await (await call("GET", `/v1/choirs/${choirId}/peers`, { key })).json()) as Json;
+  const endpoint = (key: string, choirId: string, ep: string) => call("POST", `/v1/choirs/${choirId}/endpoint`, { key, body: { endpoint: ep } });
+
+  it("cond_20 peers lists the choir's devices and current set hashes; a removed member drops out", async () => {
+    const { c, ch, m } = await setup();
+    await announce(c.key, ch.choir_id, "s", { name: "S", version: 1, blake3: H("a"), size: 10, endpoint: H("1") });
+    expect((await endpoint(m.device_key, ch.choir_id, H("2"))).status).toBe(200);
+    // have and push register the device too.
+    const m2 = (await (await join(await invite(c.key, ch.choir_id), "blue river stone")).json()) as Json;
+    expect((await have(m2.device_key, ch.choir_id, "s", { blake3: H("a"), endpoint: H("3") })).status).toBe(200);
+    let p = await peers(m.device_key, ch.choir_id);
+    expect(p.endpoints.sort()).toEqual([H("1"), H("2"), H("3")]);
+    expect(p.hashes).toEqual([H("a")]);
+    // A new version replaces the hash.
+    await announce(c.key, ch.choir_id, "s", { name: "S", version: 2, blake3: H("b"), size: 10, endpoint: H("1") });
+    expect((await peers(c.key, ch.choir_id)).hashes).toEqual([H("b")]);
+    // The conductor removes a member: its device is no longer a peer and
+    // no longer listed as a provider.
+    expect((await call("DELETE", `/v1/choirs/${ch.choir_id}/members/${m2.member_id}`, { key: c.key })).status).toBe(200);
+    p = await peers(c.key, ch.choir_id);
+    expect(p.endpoints.sort()).toEqual([H("1"), H("2")]);
+    const list = (await (await call("GET", `/v1/choirs/${ch.choir_id}/sets`, { key: c.key })).json()) as Json[];
+    expect(list[0].providers).toEqual([H("1")]);
+    // Other choirs and strangers see nothing.
+    const other = await choir(c.key, "Annan kör");
+    await expectError(await call("GET", `/v1/choirs/${other.choir_id}/peers`, { key: m.device_key }), 403);
+    await expectError(await endpoint(m.device_key, ch.choir_id, "nope"), 400, "bad_endpoint");
+  });
 });

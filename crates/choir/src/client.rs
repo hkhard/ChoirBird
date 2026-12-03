@@ -154,6 +154,15 @@ pub struct Joined {
     pub conductor_keys: Option<Vec<String>>,
 }
 
+/// COND-20: who belongs to a choir, for serving its sets peer to peer.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Peers {
+    #[serde(default)]
+    pub endpoints: Vec<String>,
+    #[serde(default)]
+    pub hashes: Vec<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SetInfo {
     pub set_id: String,
@@ -721,6 +730,25 @@ impl<'a, T: Transport> Client<'a, T> {
             Some(serde_json::json!({ "endpoint": endpoint })),
         )?;
         Ok(v["woken"].as_u64().unwrap_or(0) as u32)
+    }
+
+    /// COND-20: registers this device's endpoint id with the choir, so the
+    /// choir's other devices will serve it.
+    pub fn endpoint(&self, key: &str, choir: &str, endpoint: &str) -> Result<(), ApiError> {
+        need_id(choir)?;
+        self.json::<serde_json::Value>(
+            "POST",
+            &format!("/v1/choirs/{choir}/endpoint"),
+            Some(key),
+            Some(serde_json::json!({ "endpoint": endpoint })),
+        )
+        .map(|_| ())
+    }
+
+    /// COND-20: the choir's devices and the hashes of its current sets.
+    pub fn peers(&self, key: &str, choir: &str) -> Result<Peers, ApiError> {
+        need_id(choir)?;
+        self.json("GET", &format!("/v1/choirs/{choir}/peers"), Some(key), None)
     }
 
     /// COND-20: this device's push token (`platform` is "apns",

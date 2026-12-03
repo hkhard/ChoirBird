@@ -622,6 +622,52 @@ impl PeerSets for NoPeers {
     }
 }
 
+/// COND-20: the choirs this device can ask the clearinghouse about, as a
+/// member and (ConductorBird) as their conductor.
+pub fn peer_creds(user: &std::path::Path) -> Vec<cantor_choir::peers::Cred> {
+    use cantor_choir::peers::Cred;
+    let mut out: Vec<Cred> = Memberships::load(&user.join(".choir").join("memberships.json"))
+        .choirs
+        .into_iter()
+        .filter(|m| !m.server.is_empty() && !m.device_key.is_empty())
+        .map(|m| Cred {
+            server: m.server,
+            key: m.device_key,
+            choir: m.choir_id,
+        })
+        .collect();
+    if is_conductor() {
+        let st = load_conductor(&user.join(".conductor").join("conductor.json"));
+        if !st.server.is_empty() && !st.api_key.is_empty() {
+            out.extend(st.choirs.iter().filter(|c| !c.local).map(|c| Cred {
+                server: st.server.clone(),
+                key: st.api_key.clone(),
+                choir: c.choir_id.clone(),
+            }));
+        }
+    }
+    out
+}
+
+/// COND-20: this device serves a set only to devices of a choir it is in,
+/// and only that choir's current sets (asked of the clearinghouse, cached).
+pub fn peer_access(user: std::path::PathBuf) -> cantor_p2p::Access {
+    static CACHE: std::sync::OnceLock<cantor_choir::peers::PeerCache> = std::sync::OnceLock::new();
+    cantor_p2p::Access::check(move |peer, hash| {
+        let ok = CACHE.get_or_init(Default::default).allowed(
+            &Http,
+            &peer_creds(&user),
+            peer,
+            hash,
+            std::time::Instant::now(),
+        );
+        if !ok {
+            log::info!("p2p: refused {}", &peer[..peer.len().min(10)]);
+        }
+        ok
+    })
+}
+
 /// The app's node (`p2p.rs`).
 pub struct AppPeers(pub tauri::AppHandle);
 impl PeerSets for AppPeers {
@@ -674,8 +720,13 @@ pub fn choir_sync_peers<T: Transport>(
         let mut waiting: Vec<String> = Vec::new();
         let cl = Client::new(&m.server, t);
         // So this device can be woken to serve sets while in the background.
-        if let (Some(me), Some((platform, token))) = (peers.me(), peers.push()) {
-            let _ = cl.push_token(&m.device_key, &m.choir_id, &me, &platform, &token);
+        // So the choir's devices serve this one (COND-20), and so it can be
+        // woken to serve sets while in the background.
+        if let Some(me) = peers.me() {
+            let _ = cl.endpoint(&m.device_key, &m.choir_id, &me);
+            if let Some((platform, token)) = peers.push() {
+                let _ = cl.push_token(&m.device_key, &m.choir_id, &me, &platform, &token);
+            }
         }
         let mut p2p = |s: &client::SetInfo| -> Result<Vec<u8>, String> {
             // Nobody reachable: wake the devices that have it, then try once more.
@@ -1943,7 +1994,7 @@ mod cond_e2e {
             if r.url.ends_with("/want") {
                 return ok(serde_json::json!({"woken": 1}));
             }
-            if r.url.ends_with("/push") {
+            if r.url.ends_with("/push") || r.url.ends_with("/endpoint") {
                 return ok(serde_json::json!({"ok": true}));
             }
             panic!("unexpected {} {}", r.method, r.url)
@@ -1959,7 +2010,11 @@ mod cond_e2e {
         fn new(dir: &std::path::Path) -> NodePeers {
             let rt = tokio::runtime::Runtime::new().unwrap();
             let node = rt
-                .block_on(cantor_p2p::Node::start(dir, cantor_p2p::Relay::Off))
+                .block_on(cantor_p2p::Node::start(
+                    dir,
+                    cantor_p2p::Relay::Off,
+                    cantor_p2p::Access::Open,
+                ))
                 .unwrap();
             NodePeers { rt, node }
         }
@@ -2158,6 +2213,10 @@ mod cond_e2e {
         let want = sent.iter().find(|r| r.url.ends_with("/want")).unwrap();
         assert!(want.url.contains("/v1/choirs/ch1/sets/"), "{urls:?}");
         assert!(want.body.len() < 200, "ids only");
+        // The member registered its device with the choir (who may be served).
+        let ep = sent.iter().find(|r| r.url.ends_with("/v1/choirs/ch1/endpoint")).unwrap();
+        let b: serde_json::Value = serde_json::from_slice(&ep.body).unwrap();
+        assert_eq!(b["endpoint"], member.me.node.id().as_str());
     }
 
     #[test]

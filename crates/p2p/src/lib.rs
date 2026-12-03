@@ -12,14 +12,33 @@
 //! Integrity: the hash is BLAKE3 and verified while streaming, so a peer
 //! cannot send different bytes. Authenticity stays with the conductor's
 //! signature inside the bundle, checked by the caller as before.
+//!
+//! Security: every connection is QUIC with TLS 1.3, authenticated by the
+//! devices' own keys, so the relay and the network see only ciphertext. A
+//! node serves a set only to devices its [`Access`] policy allows (the
+//! choir's own devices, for that choir's sets). No third party is used to
+//! find devices: providers are dialled through the ChoirBird relay.
 
-use std::{path::Path, str::FromStr, time::Duration};
+use std::{
+    collections::HashMap,
+    path::Path,
+    str::FromStr,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 use iroh::{
     address_lookup::memory::MemoryLookup, endpoint::presets, protocol::Router, Endpoint,
     EndpointId, RelayMode, RelayUrl, SecretKey,
 };
-use iroh_blobs::{api::remote::GetProgressItem, store::fs::FsStore, BlobsProtocol, Hash};
+use iroh_blobs::{
+    api::remote::GetProgressItem,
+    provider::events::{
+        AbortReason, ConnectMode, EventMask, EventSender, ObserveMode, ProviderMessage, RequestMode,
+    },
+    store::fs::FsStore,
+    BlobsProtocol, Hash,
+};
 use n0_future::StreamExt;
 
 pub use iroh::EndpointAddr;
@@ -64,6 +83,105 @@ pub enum Progress {
     Done { size: u64 },
 }
 
+/// `(peer endpoint id, hash) -> allowed`.
+pub type Allow = Arc<dyn Fn(&str, &str) -> bool + Send + Sync>;
+
+/// Who may download what from this node.
+#[derive(Clone)]
+pub enum Access {
+    /// Anyone who knows the endpoint id and the hash (tests, tools).
+    Open,
+    /// Ask for each request: `(peer endpoint id, hash) -> allowed`. Called
+    /// off the async runtime, so it may block (for example to ask the
+    /// clearinghouse who is in the choir).
+    Check(Allow),
+}
+
+impl Access {
+    pub fn check(f: impl Fn(&str, &str) -> bool + Send + Sync + 'static) -> Access {
+        Access::Check(Arc::new(f))
+    }
+}
+
+impl std::fmt::Debug for Access {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Access::Open => "Access::Open",
+            Access::Check(_) => "Access::Check",
+        })
+    }
+}
+
+/// The provider's event hook: rejects connections without a known peer,
+/// and every request the policy does not allow. Only single-blob gets are
+/// served; get-many, push and observe are off.
+fn guard(access: Access) -> Option<EventSender> {
+    let Access::Check(allowed) = access else {
+        return None;
+    };
+    let mask = EventMask {
+        connected: ConnectMode::Intercept,
+        get: RequestMode::Intercept,
+        get_many: RequestMode::Disabled,
+        push: RequestMode::Disabled,
+        observe: ObserveMode::Disabled,
+        ..EventMask::DEFAULT
+    };
+    let (tx, mut rx) = EventSender::channel(64, mask);
+    let peers: Arc<Mutex<HashMap<u64, String>>> = Default::default();
+    tokio::spawn(async move {
+        while let Some(msg) = rx.recv().await {
+            match msg {
+                ProviderMessage::ClientConnected(m) => {
+                    let res = match m.endpoint_id {
+                        Some(id) => {
+                            if let Ok(mut p) = peers.lock() {
+                                p.insert(m.connection_id, id.to_string());
+                            }
+                            Ok(())
+                        }
+                        None => Err(AbortReason::Permission),
+                    };
+                    m.tx.send(res).await.ok();
+                }
+                ProviderMessage::ConnectionClosed(m) => {
+                    if let Ok(mut p) = peers.lock() {
+                        p.remove(&m.inner.connection_id);
+                    }
+                }
+                ProviderMessage::GetRequestReceived(m) => {
+                    let peer = peers
+                        .lock()
+                        .ok()
+                        .and_then(|p| p.get(&m.connection_id).cloned());
+                    let hash = m.request.hash.to_hex().to_string();
+                    let single = m.request.ranges.is_blob();
+                    let f = allowed.clone();
+                    tokio::spawn(async move {
+                        let ok = match peer {
+                            Some(peer) if single => {
+                                tokio::task::spawn_blocking(move || f(&peer, &hash))
+                                    .await
+                                    .unwrap_or(false)
+                            }
+                            _ => false,
+                        };
+                        m.tx.send(if ok {
+                            Ok(())
+                        } else {
+                            Err(AbortReason::Permission)
+                        })
+                        .await
+                        .ok();
+                    });
+                }
+                _ => {}
+            }
+        }
+    });
+    Some(tx)
+}
+
 fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
@@ -74,32 +192,42 @@ pub struct Node {
     router: Router,
     store: FsStore,
     lookup: MemoryLookup,
+    /// Our relay: every ChoirBird device is reachable through it.
+    home: Option<RelayUrl>,
 }
 
 impl Node {
     /// Starts the node with its data in `dir` (blob store and device key,
     /// kept across restarts so the endpoint id stays the same).
-    pub async fn start(dir: &Path, relay: Relay) -> Result<Node, String> {
+    /// `access` decides who may download from it.
+    pub async fn start(dir: &Path, relay: Relay, access: Access) -> Result<Node, String> {
         tokio::fs::create_dir_all(dir).await.map_err(err)?;
         let key = load_or_create_key(&dir.join("p2p.key")).await?;
         let lookup = MemoryLookup::new();
-        let mut b = Endpoint::builder(presets::N0)
+        // Minimal: no third-party address lookup (n0's DNS and pkarr). Peers
+        // are found through our relay (see `fetch_from`).
+        let mut b = Endpoint::builder(presets::Minimal)
             .secret_key(key)
             .address_lookup(lookup.clone());
-        b = match &relay {
-            Relay::ChoirBird => b.relay_mode(RelayMode::custom([relay_url(CHOIRBIRD_RELAY)?])),
-            Relay::Url(u) => b.relay_mode(RelayMode::custom([relay_url(u)?])),
-            Relay::Off => b.relay_mode(RelayMode::Disabled),
+        let home = match &relay {
+            Relay::ChoirBird => Some(relay_url(CHOIRBIRD_RELAY)?),
+            Relay::Url(u) => Some(relay_url(u)?),
+            Relay::Off => None,
+        };
+        b = match &home {
+            Some(u) => b.relay_mode(RelayMode::custom([u.clone()])),
+            None => b.relay_mode(RelayMode::Disabled),
         };
         let endpoint = b.bind().await.map_err(err)?;
         let store = FsStore::load(dir.join("blobs")).await.map_err(err)?;
         let router = Router::builder(endpoint)
-            .accept(iroh_blobs::ALPN, BlobsProtocol::new(&store, None))
+            .accept(iroh_blobs::ALPN, BlobsProtocol::new(&store, guard(access)))
             .spawn();
         Ok(Node {
             router,
             store,
             lookup,
+            home,
         })
     }
 
@@ -211,6 +339,10 @@ impl Node {
         progress: &mut impl FnMut(Progress),
     ) -> Result<(), String> {
         let id = EndpointId::from_str(provider).map_err(err)?;
+        if let Some(u) = &self.home {
+            self.lookup
+                .add_endpoint_info(EndpointAddr::new(id).with_relay_url(u.clone()));
+        }
         let conn = tokio::time::timeout(
             CONNECT_TIMEOUT,
             self.router.endpoint().connect(id, iroh_blobs::ALPN),
@@ -277,8 +409,12 @@ mod tests {
     }
 
     async fn pair(dir: &Path) -> (Node, Node) {
-        let a = Node::start(&dir.join("a"), Relay::Off).await.unwrap();
-        let b = Node::start(&dir.join("b"), Relay::Off).await.unwrap();
+        let a = Node::start(&dir.join("a"), Relay::Off, Access::Open)
+            .await
+            .unwrap();
+        let b = Node::start(&dir.join("b"), Relay::Off, Access::Open)
+            .await
+            .unwrap();
         (a, b)
     }
 
@@ -287,6 +423,53 @@ mod tests {
         let a = n.addr();
         let port = a.ip_addrs().next().map(|s| s.port()).unwrap();
         EndpointAddr::new(a.id).with_ip_addr(([127, 0, 0, 1], port).into())
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn cond_20_only_allowed_devices_get_a_set_and_only_their_choirs_sets() {
+        let dir = tempfile::tempdir().unwrap();
+        // The phone serves two sets: one for the alto's choir, one not.
+        let allowed: Arc<std::sync::Mutex<Vec<(String, String)>>> = Default::default();
+        let a = allowed.clone();
+        let phone = Node::start(
+            &dir.path().join("phone"),
+            Relay::Off,
+            Access::check(move |peer, hash| {
+                a.lock()
+                    .unwrap()
+                    .iter()
+                    .any(|(p, h)| p == peer && h == hash)
+            }),
+        )
+        .await
+        .unwrap();
+        let ours = phone.share(bytes(50_000)).await.unwrap();
+        let theirs = phone.share(bytes(60_000)).await.unwrap();
+        let alto = Node::start(&dir.path().join("alto"), Relay::Off, Access::Open)
+            .await
+            .unwrap();
+        let stranger = Node::start(&dir.path().join("x"), Relay::Off, Access::Open)
+            .await
+            .unwrap();
+        allowed.lock().unwrap().push((alto.id(), ours.hash.clone()));
+        for n in [&alto, &stranger] {
+            n.add_peer_addr(loopback(&phone));
+        }
+        // A device that is not in the choir gets nothing.
+        assert!(stranger
+            .fetch(&ours.hash, &[phone.id()], |_| {})
+            .await
+            .is_err());
+        // A member gets its choir's set, but not another choir's.
+        assert!(alto
+            .fetch(&theirs.hash, &[phone.id()], |_| {})
+            .await
+            .is_err());
+        let got = alto.fetch(&ours.hash, &[phone.id()], |_| {}).await.unwrap();
+        assert_eq!(got.len(), 50_000);
+        for n in [phone, alto, stranger] {
+            n.shutdown().await.unwrap();
+        }
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -339,7 +522,7 @@ mod tests {
     async fn cond_20_a_member_passes_a_set_on_when_the_conductor_is_offline() {
         let dir = tempfile::tempdir().unwrap();
         let (conductor, alto) = pair(dir.path()).await;
-        let tenor = Node::start(&dir.path().join("c"), Relay::Off)
+        let tenor = Node::start(&dir.path().join("c"), Relay::Off, Access::Open)
             .await
             .unwrap();
         let shared = conductor.share(bytes(200_000)).await.unwrap();
@@ -363,13 +546,13 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn cond_20_the_device_key_and_shared_sets_survive_a_restart() {
         let dir = tempfile::tempdir().unwrap();
-        let n = Node::start(&dir.path().join("a"), Relay::Off)
+        let n = Node::start(&dir.path().join("a"), Relay::Off, Access::Open)
             .await
             .unwrap();
         let id = n.id();
         let shared = n.share(b"set".to_vec()).await.unwrap();
         n.shutdown().await.unwrap();
-        let n = Node::start(&dir.path().join("a"), Relay::Off)
+        let n = Node::start(&dir.path().join("a"), Relay::Off, Access::Open)
             .await
             .unwrap();
         assert_eq!(n.id(), id);
@@ -383,7 +566,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn cond_20_fetch_fails_clearly_without_a_provider_or_with_bad_input() {
         let dir = tempfile::tempdir().unwrap();
-        let n = Node::start(&dir.path().join("a"), Relay::Off)
+        let n = Node::start(&dir.path().join("a"), Relay::Off, Access::Open)
             .await
             .unwrap();
         let missing = Hash::new(b"nobody has this").to_hex().to_string();
@@ -397,12 +580,14 @@ mod tests {
             .fetch(&missing, &["not-a-key".into()], |_| {})
             .await
             .is_err());
-        assert!(Node::start(&dir.path().join("b"), Relay::Url("::".into()))
-            .await
-            .is_err());
+        assert!(
+            Node::start(&dir.path().join("b"), Relay::Url("::".into()), Access::Open)
+                .await
+                .is_err()
+        );
         std::fs::create_dir_all(dir.path().join("c")).unwrap();
         std::fs::write(dir.path().join("c/p2p.key"), b"short").unwrap();
-        assert!(Node::start(&dir.path().join("c"), Relay::Off)
+        assert!(Node::start(&dir.path().join("c"), Relay::Off, Access::Open)
             .await
             .unwrap_err()
             .contains("damaged"));

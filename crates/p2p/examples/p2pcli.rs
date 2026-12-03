@@ -4,7 +4,7 @@
 //!   p2pcli DIR fetch HASH ID...  fetches HASH from the given endpoint ids
 //!
 //! Uses the ChoirBird relay. Set RUST_LOG (e.g. iroh=debug) for iroh logs.
-use cantor_p2p::{Node, Progress, Relay};
+use cantor_p2p::{Access, Node, Progress, Relay};
 
 #[tokio::main]
 async fn main() -> Result<(), String> {
@@ -15,7 +15,7 @@ async fn main() -> Result<(), String> {
     let a: Vec<String> = std::env::args().skip(1).collect();
     let usage = "usage: p2pcli DIR serve FILE | p2pcli DIR fetch HASH ID...";
     let dir = std::path::PathBuf::from(a.first().ok_or(usage)?);
-    let node = Node::start(&dir, Relay::ChoirBird).await?;
+    let node = Node::start(&dir, Relay::ChoirBird, Access::Open).await?;
     println!("id {}", node.id());
     match a.get(1).map(String::as_str) {
         Some("serve") => {
