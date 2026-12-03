@@ -80,6 +80,20 @@ Mozart's Lacrymosa is included so you can try it straight away.
 
 ChoirBird is free software (GNU AGPL-3.0). The source is linked in About ChoirBird › Licence.
 
+## What to Test (build 1.2.0)
+
+Svenska:
+• Nytt: dirigentens listor kommer nu direkt från dirigentens dator eller från andra i kören (peer-to-peer), inte från en server. Under hämtningen visas hur långt den har kommit.
+• Fungerar "Hämta nytt nu" i Min kör? Visas förloppet, och kommer listan fram?
+• Om ingen som har listan är uppkopplad står det att appen väntar. Försök igen när dirigentens dator är på.
+• Berätta vad som var svårt, gick fel eller saknas (skärmbild i TestFlight).
+
+English:
+• New: the conductor's setlists now come straight from the conductor's computer or from others in the choir (peer to peer), not from a server. While fetching, the app shows how far it has come.
+• Does "Fetch new now" in My choir work? Is the progress shown, and does the setlist arrive?
+• If nobody who has the setlist is online, the app says it is waiting. Try again when the conductor's computer is on.
+• Tell us what was hard, went wrong or is missing (screenshot in TestFlight).
+
 ## What to Test (build 1.1.3)
 
 Svenska:
