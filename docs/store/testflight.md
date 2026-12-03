@@ -80,6 +80,18 @@ Mozart's Lacrymosa is included so you can try it straight away.
 
 ChoirBird is free software (GNU AGPL-3.0). The source is linked in About ChoirBird › Licence.
 
+## What to Test (build 1.2.3)
+
+Svenska:
+• Nytt: listor delas nu bara mellan körens egna enheter. En okänd enhet får inget, och reläservern släpper bara in registrerade ChoirBird-enheter.
+• Prova: tryck "Hämta nytt nu" på en telefon i kören. Kommer nya listor fram som förut, även på mobildata?
+• Berätta vad som var svårt, gick fel eller saknas (skärmbild i TestFlight).
+
+English:
+• New: setlists are now shared only between the choir's own devices. An unknown device gets nothing, and the relay server lets in only registered ChoirBird devices.
+• Try: tap "Fetch new now" on a phone in the choir. Do new setlists arrive as before, also on mobile data?
+• Tell us what was hard, went wrong or is missing (screenshot in TestFlight).
+
 ## What to Test (build 1.2.2)
 
 Svenska:
