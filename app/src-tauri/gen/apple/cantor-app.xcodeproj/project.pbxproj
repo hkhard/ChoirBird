@@ -14,12 +14,14 @@
 		19E11DC1813A2393B352064D /* main.mm in Sources */ = {isa = PBXBuildFile; fileRef = 1472A025A14A54FFF45ECCE4 /* main.mm */; };
 		1C3770287C7F906690A6037F /* VisionKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 6E81F03821D960D6A96D1359 /* VisionKit.framework */; };
 		1DFFFD123787B612762E5D8C /* QuartzCore.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 95ADB3FAAA0B61065F963C1B /* QuartzCore.framework */; };
+		28BB004BC4D6C9B14DBCBBA0 /* SystemConfiguration.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 37A698B8624820BACD2CA20F /* SystemConfiguration.framework */; };
 		2BF2DC39E1B45A0A8D9C82E8 /* assets in Resources */ = {isa = PBXBuildFile; fileRef = 2E44A71E6478D1B37E3CFD97 /* assets */; };
 		31AC920C9AA2B84A94EDDE57 /* WebKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = E0CB91FD271B2D5CD497AA88 /* WebKit.framework */; };
 		52A9660EC4258A1C7490D484 /* CoreAudio.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = E560804DB7EBD4ED9A86B190 /* CoreAudio.framework */; };
 		5AAC04C9D2FD4213CC52B7F1 /* MediaPlayer.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 4E063A8582581B6EEB62004F /* MediaPlayer.framework */; };
 		6F448E9A1129C0B1277A69D9 /* Security.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 5547730EBDF6EC342909782B /* Security.framework */; };
 		7849C1EB11878F3DB55F68C2 /* AVFoundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 187087B8AD45B360EDEBEFFA /* AVFoundation.framework */; };
+		7CC752A26CEB40B61125C736 /* libresolv.tbd in Frameworks */ = {isa = PBXBuildFile; fileRef = 7FEB517CC25CA12982F142B1 /* libresolv.tbd */; };
 		956FDC98BEFBAF1C8C9270A3 /* AudioToolbox.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 715F8714E0D0184083A1CB57 /* AudioToolbox.framework */; };
 		A6F76FC54ACD9EFBC16A38A8 /* CoreGraphics.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 8C0857B713169D568B67D355 /* CoreGraphics.framework */; };
 		BE686E6D16D9FED26E1678DA /* CoreMIDI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 5546B4873004DA93EA2CA0F5 /* CoreMIDI.framework */; };
@@ -35,9 +37,11 @@
 		04B5AA6279F1F4F6EF68C8D5 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		1472A025A14A54FFF45ECCE4 /* main.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = main.mm; sourceTree = "<group>"; };
 		187087B8AD45B360EDEBEFFA /* AVFoundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = AVFoundation.framework; path = System/Library/Frameworks/AVFoundation.framework; sourceTree = SDKROOT; };
+		195F5CE3DF636AA81102071B /* p2p.rs */ = {isa = PBXFileReference; path = p2p.rs; sourceTree = "<group>"; };
 		290A91F9CD34A955B5ACAB98 /* MetalKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = MetalKit.framework; path = System/Library/Frameworks/MetalKit.framework; sourceTree = SDKROOT; };
 		2E44A71E6478D1B37E3CFD97 /* assets */ = {isa = PBXFileReference; lastKnownFileType = folder; path = assets; sourceTree = SOURCE_ROOT; };
 		32708CEDD4B35779051957B2 /* m4a.rs */ = {isa = PBXFileReference; path = m4a.rs; sourceTree = "<group>"; };
+		37A698B8624820BACD2CA20F /* SystemConfiguration.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = SystemConfiguration.framework; path = System/Library/Frameworks/SystemConfiguration.framework; sourceTree = SDKROOT; };
 		3E8673E7F53042CD0C5E0DDC /* LaunchScreen.storyboard */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; path = LaunchScreen.storyboard; sourceTree = "<group>"; };
 		44B79F7BCFAE8E49B003D688 /* guard.rs */ = {isa = PBXFileReference; path = guard.rs; sourceTree = "<group>"; };
 		4D68CACA82D717EBA3EA0A69 /* audio.rs */ = {isa = PBXFileReference; path = audio.rs; sourceTree = "<group>"; };
@@ -51,12 +55,15 @@
 		70D0B66F917AF2DC5506425F /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		715F8714E0D0184083A1CB57 /* AudioToolbox.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = AudioToolbox.framework; path = System/Library/Frameworks/AudioToolbox.framework; sourceTree = SDKROOT; };
 		7C4A9A8F07BDF3F814FFAEF4 /* ChoirBird.icon */ = {isa = PBXFileReference; lastKnownFileType = wrapper.icon; path = ChoirBird.icon; sourceTree = "<group>"; };
+		7FEB517CC25CA12982F142B1 /* libresolv.tbd */ = {isa = PBXFileReference; lastKnownFileType = "sourcecode.text-based-dylib-definition"; name = libresolv.tbd; path = usr/lib/libresolv.tbd; sourceTree = SDKROOT; };
 		8C0857B713169D568B67D355 /* CoreGraphics.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreGraphics.framework; path = System/Library/Frameworks/CoreGraphics.framework; sourceTree = SDKROOT; };
 		936589A28830A2BC9A4B0411 /* UIKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = UIKit.framework; path = System/Library/Frameworks/UIKit.framework; sourceTree = SDKROOT; };
+		953269484E188F350B9E5D19 /* scan_clean.rs */ = {isa = PBXFileReference; path = scan_clean.rs; sourceTree = "<group>"; };
 		95ADB3FAAA0B61065F963C1B /* QuartzCore.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = QuartzCore.framework; path = System/Library/Frameworks/QuartzCore.framework; sourceTree = SDKROOT; };
 		9C1A6E3A767B7BE0917F1092 /* cantor-app_iOS.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = "cantor-app_iOS.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		A11BBE77188038AD7D143C34 /* remote.rs */ = {isa = PBXFileReference; path = remote.rs; sourceTree = "<group>"; };
 		A557194360FFE4C9DBCEA63E /* cantor-app_iOS.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = "cantor-app_iOS.entitlements"; sourceTree = "<group>"; };
+		AC320A2142AAE1474328C6D0 /* choir.rs */ = {isa = PBXFileReference; path = choir.rs; sourceTree = "<group>"; };
 		B0E9C6C570AAA2F8090B4ED9 /* app.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = app.xcconfig; sourceTree = "<group>"; };
 		B18371A1F37EC83A768BB531 /* share.rs */ = {isa = PBXFileReference; path = share.rs; sourceTree = "<group>"; };
 		B4478AEA3DC3E8261E326227 /* scan.rs */ = {isa = PBXFileReference; path = scan.rs; sourceTree = "<group>"; };
@@ -65,6 +72,7 @@
 		D126E6ED9A4DB723DECB0B06 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/InfoPlist.strings; sourceTree = "<group>"; };
 		DC087E07AC886A65D626EFDF /* android_assets.rs */ = {isa = PBXFileReference; path = android_assets.rs; sourceTree = "<group>"; };
 		DDB93FD6486BED063207C584 /* homr_recognizer.rs */ = {isa = PBXFileReference; path = homr_recognizer.rs; sourceTree = "<group>"; };
+		E03D06431DA79A3BF8D2052B /* android_pdf.rs */ = {isa = PBXFileReference; path = android_pdf.rs; sourceTree = "<group>"; };
 		E0CB91FD271B2D5CD497AA88 /* WebKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = WebKit.framework; path = System/Library/Frameworks/WebKit.framework; sourceTree = SDKROOT; };
 		E560804DB7EBD4ED9A86B190 /* CoreAudio.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreAudio.framework; path = System/Library/Frameworks/CoreAudio.framework; sourceTree = SDKROOT; };
 		E899C3B3D3173D3F4547B82B /* bindings.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = bindings.h; sourceTree = "<group>"; };
@@ -93,6 +101,8 @@
 				0452C1B0503E24F2D6BBE4A1 /* MetalKit.framework in Frameworks */,
 				1DFFFD123787B612762E5D8C /* QuartzCore.framework in Frameworks */,
 				6F448E9A1129C0B1277A69D9 /* Security.framework in Frameworks */,
+				28BB004BC4D6C9B14DBCBBA0 /* SystemConfiguration.framework in Frameworks */,
+				7CC752A26CEB40B61125C736 /* libresolv.tbd in Frameworks */,
 				F88675384658814571651652 /* UIKit.framework in Frameworks */,
 				31AC920C9AA2B84A94EDDE57 /* WebKit.framework in Frameworks */,
 			);
@@ -122,8 +132,10 @@
 			isa = PBXGroup;
 			children = (
 				DC087E07AC886A65D626EFDF /* android_assets.rs */,
+				E03D06431DA79A3BF8D2052B /* android_pdf.rs */,
 				F6F639B2B4E7FBCFD18BEDBB /* apple_convert.rs */,
 				4D68CACA82D717EBA3EA0A69 /* audio.rs */,
+				AC320A2142AAE1474328C6D0 /* choir.rs */,
 				F3C4EF3728A452357C243852 /* convert.rs */,
 				58D6D51E1A9156AFF6C8BDE2 /* folder.rs */,
 				44B79F7BCFAE8E49B003D688 /* guard.rs */,
@@ -131,7 +143,9 @@
 				F52348C07A9677F29F8F7AC2 /* lib.rs */,
 				32708CEDD4B35779051957B2 /* m4a.rs */,
 				CF6331A9FD49E328B65A700E /* main.rs */,
+				195F5CE3DF636AA81102071B /* p2p.rs */,
 				A11BBE77188038AD7D143C34 /* remote.rs */,
+				953269484E188F350B9E5D19 /* scan_clean.rs */,
 				B4478AEA3DC3E8261E326227 /* scan.rs */,
 				B18371A1F37EC83A768BB531 /* share.rs */,
 			);
@@ -171,11 +185,13 @@
 				8C0857B713169D568B67D355 /* CoreGraphics.framework */,
 				5546B4873004DA93EA2CA0F5 /* CoreMIDI.framework */,
 				6C09ADEAA95206A808FAFB82 /* libapp.a */,
+				7FEB517CC25CA12982F142B1 /* libresolv.tbd */,
 				4E063A8582581B6EEB62004F /* MediaPlayer.framework */,
 				EA39971724FBF6A09C7944B6 /* Metal.framework */,
 				290A91F9CD34A955B5ACAB98 /* MetalKit.framework */,
 				95ADB3FAAA0B61065F963C1B /* QuartzCore.framework */,
 				5547730EBDF6EC342909782B /* Security.framework */,
+				37A698B8624820BACD2CA20F /* SystemConfiguration.framework */,
 				936589A28830A2BC9A4B0411 /* UIKit.framework */,
 				F46510020A038D4147B8A1C2 /* Vision.framework */,
 				6E81F03821D960D6A96D1359 /* VisionKit.framework */,
@@ -221,14 +237,14 @@
 			path = "cantor-app_iOS";
 			sourceTree = "<group>";
 		};
-		"TEMP_7BA9F85E-2926-4D7E-8679-73BCA07230CD" /* x86_64 */ = {
+		"TEMP_2086C024-E442-4184-B745-CD065B9226B6" /* x86_64 */ = {
 			isa = PBXGroup;
 			children = (
 			);
 			path = x86_64;
 			sourceTree = "<group>";
 		};
-		"TEMP_C5866CB3-E2ED-4732-B03F-A9DCBDCC6FB7" /* arm64 */ = {
+		"TEMP_B7FFCEFD-97F8-4149-BC6C-44880A9F8BBA" /* arm64 */ = {
 			isa = PBXGroup;
 			children = (
 			);

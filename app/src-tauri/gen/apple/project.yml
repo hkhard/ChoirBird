@@ -184,6 +184,9 @@ targets:
       - sdk: MetalKit.framework
       - sdk: QuartzCore.framework
       - sdk: Security.framework
+      # COND-20: iroh (peer-to-peer) reads network settings and DNS servers.
+      - sdk: SystemConfiguration.framework
+      - sdk: libresolv.tbd
       - sdk: UIKit.framework
       - sdk: WebKit.framework
     preBuildScripts:
