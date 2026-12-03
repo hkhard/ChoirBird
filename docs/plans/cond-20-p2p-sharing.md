@@ -271,3 +271,16 @@ Not verified: any real push. Waiting for the owner's APNs key (.p8) and a
 Firebase project. iOS throttles silent pushes and never delivers them to an
 app the user swiped away; the cold-launch path (app not in memory) is
 untested.
+
+### Wake-up push on real devices (owner, 2026-12-03)
+
+ChoirBird 1.2.2 (TestFlight build 311, Play internal 311). ConductorBird
+published "Nyårskonsert" and quit; the iPhone fetched it (21:22:42 UTC)
+and went to the background (not swiped away). On the S10 "Fetch new now"
+first tried the offline Mac and the sleeping iPhone, then asked the server:
+the iPhone got an APNs wake-up at 21:24:00 and the S10 had the set at
+21:24:09 (the server's `woken` and `set_providers` rows). Verified: iOS
+background wake-up and member-to-member fetch through it. The owner noted
+the first attempts take a while (two 20 s connect timeouts before the
+want); acceptable for now. Not verified: Android being woken (FCM token
+registered, no wake sent to it yet), cold launch, an app swiped away.
