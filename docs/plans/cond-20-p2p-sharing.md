@@ -214,3 +214,23 @@ Same day: the S10 (ChoirBird 1.2.1 from Play internal) joined the choir by
 a new invite; with ConductorBird closed it received the set from the
 iPhone, member to member. Verified on real devices: Mac -> iPhone and
 iPhone -> Android with the conductor offline.
+
+### Mobile data through the relay (owner, 2026-12-03)
+
+iPhone on mobile data (ChoirBird open) -> S10 on home Wi-Fi: the first try
+ended in "waiting". Temporary relay logs (ids only) showed the S10's 12
+packets delivered to the iPhone and no reply; the iPhone had reconnected to
+the relay 5 s earlier (after a relay redeploy), so it was not ready within
+the 20 s connect timeout. Then, with `crates/p2p/examples/p2pcli.rs` and
+the `p2p-diag` workflow (a GitHub runner fetching over the relay):
+- Mac on home Wi-Fi -> runner: 5 MB in 4.5 s.
+- Mac on the iPhone hotspot -> runner: 5 MB in 7.5 s.
+- iPhone app on mobile data -> runner: "Sista" (3.6 MB) in 9.3 s.
+A retry S10 <- iPhone on mobile data then delivered the set. Verified:
+member to member across networks through the relay.
+
+Follow-ups: retry once with a longer timeout when a provider was just
+seen reconnecting; a wake-up push (APNs/FCM, metadata only) so a phone
+with ChoirBird in the background can still serve. Not verified: the
+iPhone with ChoirBird in the background (iOS suspends it; expected to
+fail until the push exists).
