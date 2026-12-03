@@ -210,3 +210,7 @@ peer to peer. A score added to the published setlist afterwards also
 reached the phone without further steps. Not yet tried: Android (Play
 internal 1.2.1 (301)), mobile data through the relay from the app,
 member-to-member with the conductor offline.
+Same day: the S10 (ChoirBird 1.2.1 from Play internal) joined the choir by
+a new invite; with ConductorBird closed it received the set from the
+iPhone, member to member. Verified on real devices: Mac -> iPhone and
+iPhone -> Android with the conductor offline.
