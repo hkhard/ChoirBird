@@ -128,3 +128,12 @@ before the switch. Each Mac asked once: firewall (incoming) and Desktop
 folder access (the spike writes to ~/Desktop).
 Same pair, `--local` (relay off), 100.7 MB: connected in 21 ms, 10.7 s,
 9.4 MB/s over the direct LAN path. A 50 MB set takes about 5 s.
+
+### Across networks (owner, 2026-12-03)
+
+Receiver on a phone hotspot, sender at home, 100.7 MB: connected in
+711 ms, 813 s, 0.12 MB/s. Path list held only the relay: hole punching
+through the mobile carrier's NAT failed. So members on mobile data will
+depend on the relay, and its throughput decides the experience. Our own
+relay must be measured against a target of at least 5 MB/s per transfer
+(50 MB set in 10 s) before we pick Worker vs VPS.
