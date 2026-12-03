@@ -1,0 +1,15 @@
+[package]
+name = "cantor-p2p"
+description = "Peer-to-peer set sharing per choir (COND-20): iroh endpoints, content-addressed blobs, ChoirBird relay. Stores nothing on servers."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+iroh = "1.5"
+iroh-blobs = "0.105"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "fs"] }
+n0-future = "0.3"
+
+[dev-dependencies]
+tempfile = "3"
