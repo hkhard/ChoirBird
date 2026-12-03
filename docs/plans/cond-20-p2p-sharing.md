@@ -165,3 +165,11 @@ Measured from this Mac, both ends forced relay-only (`SPIKE_RELAY_ONLY=1`,
 That is about 55x n0's public relay and far inside the 5-minute target.
 Not yet measured: a real phone on mobile data, many members at once
 (one DO carries all traffic), cost under load.
+
+### Worker relay across networks (owner, 2026-12-03)
+
+MacBook Air on a phone hotspot, sender at home, 100.7 MB through
+choirbird-relay: connected in 472 ms, 51 s, 2.0 MB/s, relay path only.
+n0's public relay on the same route: 813 s. A 50 MB set now takes about
+25 s on mobile data. Target (<= 5 min) met; likely limited by the
+hotspot's upload/download, not the relay.
