@@ -145,3 +145,23 @@ sync is running and progressing. Target: a 50 MB set in at most 5 min over
 the relay (at least 0.2 MB/s, aim 0.5 MB/s = under 2 min). Progress UI
 (per set: bytes done / total, from how many devices, "waiting for a
 device that has it") is a requirement, not polish.
+
+## Worker relay (2026-12-03, `server/relay`, deployed)
+
+https://choirbird-relay.hans-hard.workers.dev, one Durable Object "hub"
+with hibernating WebSockets; iroh relay protocol v2 (challenge auth,
+datagram forwarding, ping/pong). Stores nothing. Runs on the Workers free
+plan. Pitfall found: the ClientAuth signature length is a postcard
+(LEB128) varint, not a QUIC varint.
+
+Measured from this Mac, both ends forced relay-only (`SPIKE_RELAY_ONLY=1`,
+`--relay URL`), byte-identical:
+
+| Size | Connect | Time | Throughput |
+|---|---|---|---|
+| 5 MB | 128 ms | 0.93 s | 5.4 MB/s |
+| 50 MB | 130 ms | 7.2 s | 6.9 MB/s |
+
+That is about 55x n0's public relay and far inside the 5-minute target.
+Not yet measured: a real phone on mobile data, many members at once
+(one DO carries all traffic), cost under load.

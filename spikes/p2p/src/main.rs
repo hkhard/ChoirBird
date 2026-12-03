@@ -9,10 +9,17 @@ use iroh::{endpoint::presets, protocol::Router, Endpoint, RelayMode};
 use iroh_blobs::{store::mem::MemStore, ticket::BlobTicket, BlobsProtocol};
 use iroh_mdns_address_lookup::MdnsAddressLookup;
 
-async fn endpoint(local: bool) -> Result<Endpoint> {
+async fn endpoint(local: bool, relay: Option<&str>) -> Result<Endpoint> {
     let mut b = Endpoint::builder(presets::N0).address_lookup(MdnsAddressLookup::builder());
     if local {
         b = b.relay_mode(RelayMode::Disabled);
+    } else if let Some(url) = relay {
+        let url: iroh::RelayUrl = url.parse()?;
+        b = b.relay_mode(RelayMode::custom([url]));
+        // SPIKE_RELAY_ONLY=1: no direct UDP, to measure the relay alone.
+        if std::env::var_os("SPIKE_RELAY_ONLY").is_some() {
+            b = b.clear_ip_transports();
+        }
     }
     Ok(b.bind().await?)
 }
@@ -22,8 +29,14 @@ async fn main() -> Result<()> {
     tracing_subscriber::fmt().with_env_filter(tracing_subscriber::EnvFilter::from_default_env()).with_writer(std::io::stderr).init();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let local = args.iter().any(|a| a == "--local");
-    let a: Vec<&str> = args.iter().map(String::as_str).filter(|a| *a != "--local").collect();
-    let ep = endpoint(local).await?;
+    // --relay URL: use this relay (e.g. our Worker) instead of n0's.
+    let relay = args.iter().position(|a| a == "--relay").and_then(|i| args.get(i + 1)).cloned();
+    let a: Vec<&str> = args
+        .iter()
+        .map(String::as_str)
+        .filter(|a| *a != "--local" && *a != "--relay" && Some(*a) != relay.as_deref())
+        .collect();
+    let ep = endpoint(local, relay.as_deref()).await?;
     let store = MemStore::new();
     match a.as_slice() {
         ["send", file] => {
@@ -62,7 +75,7 @@ async fn main() -> Result<()> {
             store.blobs().export(ticket.hash(), std::path::absolute(PathBuf::from(out))?).await?;
             ep.close().await;
         }
-        _ => bail!("usage: send FILE [--local] | receive TICKET OUT [--local]"),
+        _ => bail!("usage: send FILE [--local|--relay URL] | receive TICKET OUT [--local|--relay URL]"),
     }
     Ok(())
 }
