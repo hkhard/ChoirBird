@@ -80,6 +80,20 @@ Mozart's Lacrymosa is included so you can try it straight away.
 
 ChoirBird is free software (GNU AGPL-3.0). The source is linked in About ChoirBird › Licence.
 
+## What to Test (build 1.2.2)
+
+Svenska:
+• Nytt: om ingen som har listan är uppkopplad väcker appen telefonerna som har den. De skickar listan även om ChoirBird ligger i bakgrunden.
+• Prova: lägg ChoirBird i bakgrunden på en telefon som har listan (stäng den inte helt). Tryck "Hämta nytt nu" på en annan. Står det "väcker telefoner" och kommer listan fram?
+• En app som är helt stängd (bortsvept) kan inte väckas på iPhone.
+• Berätta vad som var svårt, gick fel eller saknas (skärmbild i TestFlight).
+
+English:
+• New: if nobody who has the setlist is online, the app wakes the phones that have it. They send it even with ChoirBird in the background.
+• Try: put ChoirBird in the background on a phone that has the setlist (do not close it fully). Tap "Fetch new now" on another. Does it say "waking phones", and does the setlist arrive?
+• An app that is fully closed (swiped away) cannot be woken on iPhone.
+• Tell us what was hard, went wrong or is missing (screenshot in TestFlight).
+
 ## What to Test (build 1.2.1)
 
 Svenska:
