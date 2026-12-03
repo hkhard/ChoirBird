@@ -209,7 +209,7 @@ describe("COND-04 conductors and choirs", () => {
     expect(ch.name).toBe("Motettkören");
     expect(base32Decode(ch.rehearsal_secret).length).toBe(20);
     const list = (await (await call("GET", "/v1/choirs", { key: c.key })).json()) as Json[];
-    expect(list).toEqual([{ choir_id: ch.choir_id, name: "Motettkören", code_step: 30 }]);
+    expect(list).toEqual([{ choir_id: ch.choir_id, name: "Motettkören", code_step: 30, rehearsal_secret: ch.rehearsal_secret }]);
     const other = await register("Other");
     expect(await (await call("GET", "/v1/choirs", { key: other.key })).json()).toEqual([]);
   });

@@ -717,7 +717,11 @@ async function route(req: Request, env: Env): Promise<Response> {
       return json({ choir_id: id, name, rehearsal_secret: secret }, 201);
     }
     if (m === "GET") {
-      const rows = await env.DB.prepare("SELECT id AS choir_id, name, code_step FROM choirs WHERE conductor_id = ? ORDER BY created")
+      // COND-10/16: the secret too, so a Mac that signs in (again) can show
+      // the rehearsal code. Only the conductor's own devices get here.
+      const rows = await env.DB.prepare(
+        "SELECT id AS choir_id, name, code_step, rehearsal_secret FROM choirs WHERE conductor_id = ? ORDER BY created",
+      )
         .bind(c.id)
         .all();
       return json(rows.results);

@@ -1025,8 +1025,18 @@ fn device_name() -> String {
 /// After signing in: the account's server choirs, beside the folder choirs.
 fn take_server_choirs<T: Transport>(st: &mut ConductorState, t: &T) {
     if let Ok(list) = Client::new(&st.server, t).choirs(&st.api_key) {
+        // A server from before the secret was listed: keep the one we had.
+        let old: Vec<client::Choir> = st.choirs.clone();
         st.choirs.retain(|c| c.local);
-        st.choirs.extend(list);
+        st.choirs.extend(list.into_iter().map(|mut c| {
+            if c.rehearsal_secret.is_none() {
+                c.rehearsal_secret = old
+                    .iter()
+                    .find(|o| o.choir_id == c.choir_id)
+                    .and_then(|o| o.rehearsal_secret.clone());
+            }
+            c
+        }));
     }
 }
 
@@ -1299,6 +1309,15 @@ pub fn conductor_rehearsal_code(
     let p = conductor_path(&paths);
     let mut st = load_conductor(&p);
     let had = !st.signing_seed.is_empty();
+    // COND-16: a Mac signed in before the server listed the secret has
+    // none: fetch the choirs again once.
+    let missing = st
+        .choir(&choir)
+        .is_some_and(|c| !c.local && c.rehearsal_secret.is_none());
+    if missing && st.registered() {
+        take_server_choirs(&mut st, &Http);
+        save_conductor(&st, &p)?;
+    }
     let r = st.room_code(&choir, now())?;
     if !had {
         save_conductor(&st, &p)?;
