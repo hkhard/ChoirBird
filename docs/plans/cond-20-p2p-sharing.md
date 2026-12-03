@@ -126,3 +126,5 @@ then switched to the direct LAN path (`selected: ip:10.0.1.188`).
 Average 0.3 MB/s because most of the 5.4 s ran over the throttled relay
 before the switch. Each Mac asked once: firewall (incoming) and Desktop
 folder access (the spike writes to ~/Desktop).
+Same pair, `--local` (relay off), 100.7 MB: connected in 21 ms, 10.7 s,
+9.4 MB/s over the direct LAN path. A 50 MB set takes about 5 s.
