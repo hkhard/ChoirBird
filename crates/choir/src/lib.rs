@@ -294,11 +294,14 @@ pub fn accept(bundle: &[u8], ms: &Memberships) -> Result<SetOrigin, VerifyError>
 
 /// COND-06: download the sets of `choir` that are newer than the ones
 /// imported. The caller [`accept`]s, imports and [`Memberships::record`]s
-/// each.
+/// each. COND-20: sets shared peer to peer (non-empty `blake3`) come from
+/// `p2p` (given the set and its providers); a set it cannot get now is
+/// left for the next sync. Older uploaded sets still come from the server.
 pub fn pull<T: Transport>(
     transport: &T,
     ms: &Memberships,
     choir: &str,
+    p2p: &mut dyn FnMut(&SetInfo) -> Result<Vec<u8>, String>,
 ) -> Result<Vec<(SetInfo, Vec<u8>)>, ApiError> {
     let m = ms.get(choir).ok_or_else(|| ApiError {
         status: 404,
@@ -313,7 +316,16 @@ pub fn pull<T: Transport>(
     let c = Client::new(&m.server, transport);
     for s in c.sets(&m.device_key, choir)? {
         if s.version > ms.seen(choir, &s.set_id) {
-            let b = c.download(&m.device_key, choir, &s.set_id)?;
+            let b = if s.blake3.is_empty() {
+                c.download(&m.device_key, choir, &s.set_id)?
+            } else {
+                // Not available now (nobody with it online): skipped and
+                // tried again at the next sync. `p2p` reports the reason.
+                match p2p(&s) {
+                    Ok(b) => b,
+                    Err(_) => continue,
+                }
+            };
             out.push((s, b));
         }
     }
@@ -932,7 +944,9 @@ mod tests {
         assert_eq!(got[0].2.conductor_name, "Hans");
         // No server: pull asks nobody and gets nothing.
         let fake = Fake::new(vec![]);
-        assert!(pull(&fake, &ms, &c.choir_id).unwrap().is_empty());
+        assert!(pull(&fake, &ms, &c.choir_id, &mut |_| unreachable!())
+            .unwrap()
+            .is_empty());
         assert!(fake.sent.borrow().is_empty());
         // Rejoining keeps the versions seen.
         ms.record(&c.choir_id, "s1", 1);
@@ -1022,14 +1036,48 @@ mod tests {
                 body: vec![9],
             }),
         ]);
-        let got = pull(&f, &ms, "ch1").unwrap();
+        let got = pull(&f, &ms, "ch1", &mut |_| unreachable!()).unwrap();
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].0.set_id, "s2");
         assert_eq!(got[0].1, vec![9]);
         let sent = f.sent.borrow();
         assert_eq!(sent[1].url, "https://h/v1/choirs/ch1/sets/s2");
         assert_eq!(sent[1].bearer.as_deref(), Some("D"));
-        assert_eq!(pull(&f, &ms, "nope").unwrap_err().code, "not_member");
+        assert_eq!(
+            pull(&f, &ms, "nope", &mut |_| unreachable!())
+                .unwrap_err()
+                .code,
+            "not_member"
+        );
+    }
+
+    #[test]
+    fn cond_20_pull_takes_peer_to_peer_sets_from_p2p_and_skips_unavailable_ones() {
+        let mut ms = Memberships::default();
+        ms.add("https://h", joined("K"));
+        let f = Fake::new(vec![ok(
+            r#"[{"set_id":"s1","name":"A","version":1,"blake3":"aa","providers":["e1"]},
+                {"set_id":"s2","name":"B","version":1,"blake3":"bb","providers":[]}]"#,
+        )]);
+        let mut asked = vec![];
+        let got = pull(&f, &ms, "ch1", &mut |s| {
+            asked.push((s.set_id.clone(), s.providers.clone()));
+            if s.providers.is_empty() {
+                Err("nobody online has it".into())
+            } else {
+                Ok(vec![7])
+            }
+        })
+        .unwrap();
+        assert_eq!(got.len(), 1);
+        assert_eq!(
+            (got[0].0.set_id.as_str(), got[0].1.clone()),
+            ("s1", vec![7])
+        );
+        assert_eq!(asked.len(), 2);
+        assert_eq!(asked[0].1, vec!["e1"]);
+        // Only the list went to the server; no bundle download.
+        assert_eq!(f.sent.borrow().len(), 1);
     }
 
     #[test]

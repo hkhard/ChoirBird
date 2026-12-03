@@ -1320,3 +1320,50 @@ describe("COND-17 grace and retention offer", () => {
     }
   });
 });
+
+describe("COND-20 peer-to-peer sets (metadata only)", () => {
+  const H = (c: string) => c.repeat(64);
+  const announce = (key: string, choirId: string, setId: string, body: Json) =>
+    call("POST", `/v1/choirs/${choirId}/sets/${setId}/announce`, { key, body });
+  const have = (key: string, choirId: string, setId: string, body: Json) =>
+    call("POST", `/v1/choirs/${choirId}/sets/${setId}/have`, { key, body });
+
+  it("cond_20 announce lists the hash and the conductor's device; no bytes are stored", async () => {
+    const { c, ch, m } = await setup();
+    const res = await announce(c.key, ch.choir_id, "spring", { name: "Vårkonsert", version: 5, blake3: H("a"), size: 1234, endpoint: H("1") });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ set_id: "spring", version: 5, blake3: H("a"), size: 1234 });
+    const list = (await (await call("GET", `/v1/choirs/${ch.choir_id}/sets`, { key: m.device_key })).json()) as Json[];
+    expect(list[0]).toMatchObject({ set_id: "spring", name: "Vårkonsert", version: 5, blake3: H("a"), size: 1234, sha256: "", providers: [H("1")] });
+    expect(await env.BUNDLES_KV!.get(`choirs/${ch.choir_id}/sets/spring.cantorset`)).toBeNull();
+    await expectError(await call("GET", `/v1/choirs/${ch.choir_id}/sets/spring`, { key: m.device_key }), 404);
+  });
+
+  it("cond_20 a member that has the set becomes a provider; a new version resets the list", async () => {
+    const { c, ch, m } = await setup();
+    await announce(c.key, ch.choir_id, "s", { name: "S", version: 1, blake3: H("a"), size: 10, endpoint: H("1") });
+    expect((await have(m.device_key, ch.choir_id, "s", { blake3: H("a"), endpoint: H("2") })).status).toBe(200);
+    let list = (await (await call("GET", `/v1/choirs/${ch.choir_id}/sets`, { key: m.device_key })).json()) as Json[];
+    expect(list[0].providers.sort()).toEqual([H("1"), H("2")]);
+    await expectError(await have(m.device_key, ch.choir_id, "s", { blake3: H("b"), endpoint: H("2") }), 409, "stale");
+    await expectError(await have(m.device_key, ch.choir_id, "none", { blake3: H("a"), endpoint: H("2") }), 404);
+    await announce(c.key, ch.choir_id, "s", { name: "S", version: 2, blake3: H("b"), size: 11, endpoint: H("1") });
+    list = (await (await call("GET", `/v1/choirs/${ch.choir_id}/sets`, { key: m.device_key })).json()) as Json[];
+    expect(list[0]).toMatchObject({ version: 2, blake3: H("b"), providers: [H("1")] });
+  });
+
+  it("cond_20 announce replaces an uploaded copy and checks its input", async () => {
+    const { c, ch, m } = await setup();
+    expect((await publish(c.key, ch.choir_id, "s", bundle(), 1)).status).toBe(200);
+    expect((await announce(c.key, ch.choir_id, "s", { name: "S", version: 2, blake3: H("c"), size: 5, endpoint: H("1") })).status).toBe(200);
+    await expectError(await call("GET", `/v1/choirs/${ch.choir_id}/sets/s`, { key: m.device_key }), 404);
+    await expectError(await announce(c.key, ch.choir_id, "s", { name: "S", version: 2, blake3: H("d"), size: 5, endpoint: H("1") }), 409, "version_conflict");
+    await expectError(await announce(c.key, ch.choir_id, "s", { name: "S", version: 3, blake3: "xyz", size: 5, endpoint: H("1") }), 400, "bad_blake3");
+    await expectError(await announce(c.key, ch.choir_id, "s", { name: "S", version: 3, blake3: H("d"), size: 5, endpoint: "nope" }), 400, "bad_endpoint");
+    await expectError(await announce(c.key, ch.choir_id, "s", { name: "S", version: 0, blake3: H("d"), size: 5, endpoint: H("1") }), 400, "bad_version");
+    await expectError(await announce(c.key, ch.choir_id, "s", { name: "S", version: 3, blake3: H("d"), size: 0, endpoint: H("1") }), 400, "bad_size");
+    await expectError(await announce(m.device_key, ch.choir_id, "s", { name: "S", version: 3, blake3: H("d"), size: 5, endpoint: H("1") }), 403);
+    expect((await call("DELETE", `/v1/choirs/${ch.choir_id}/sets/s`, { key: c.key })).status).toBe(200);
+    expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM set_providers WHERE choir_id = ?").bind(ch.choir_id).first<Json>()).toMatchObject({ n: 0 });
+  });
+});

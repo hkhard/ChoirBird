@@ -583,12 +583,55 @@ pub struct ChoirSyncReport {
 pub async fn choir_sync(app: tauri::AppHandle) -> Result<ChoirSyncReport, String> {
     use tauri::Manager;
     let paths: Paths = app.state::<Paths>().inner().clone();
-    tauri::async_runtime::spawn_blocking(move || choir_sync_with(&paths, &Http))
-        .await
-        .map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(move || {
+        choir_sync_peers(&paths, &Http, &AppPeers(app.clone()))
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
+/// COND-20: how sets travel peer to peer: the app's node, or none (tests).
+pub trait PeerSets {
+    /// Fetches a set from its providers: (bytes, this device's endpoint id).
+    fn fetch(&self, s: &client::SetInfo) -> Result<(Vec<u8>, String), String>;
+    /// Shares a signed bundle: (blake3, size, this device's endpoint id).
+    fn share(&self, bytes: Vec<u8>) -> Result<(String, u64, String), String>;
+}
+
+/// No peer-to-peer (tests and the legacy upload path).
+#[cfg(test)]
+pub struct NoPeers;
+#[cfg(test)]
+impl PeerSets for NoPeers {
+    fn fetch(&self, _: &client::SetInfo) -> Result<(Vec<u8>, String), String> {
+        Err("peer-to-peer is off".into())
+    }
+    fn share(&self, _: Vec<u8>) -> Result<(String, u64, String), String> {
+        Err("peer-to-peer is off".into())
+    }
+}
+
+/// The app's node (`p2p.rs`).
+pub struct AppPeers(pub tauri::AppHandle);
+impl PeerSets for AppPeers {
+    fn fetch(&self, s: &client::SetInfo) -> Result<(Vec<u8>, String), String> {
+        crate::p2p::fetch(&self.0, s)
+    }
+    fn share(&self, bytes: Vec<u8>) -> Result<(String, u64, String), String> {
+        crate::p2p::share(&self.0, bytes)
+    }
+}
+
+#[cfg(test)]
 pub fn choir_sync_with<T: Transport>(paths: &Paths, t: &T) -> ChoirSyncReport {
+    choir_sync_peers(paths, t, &NoPeers)
+}
+
+pub fn choir_sync_peers<T: Transport>(
+    paths: &Paths,
+    t: &T,
+    peers: &dyn PeerSets,
+) -> ChoirSyncReport {
     let mut rep = ChoirSyncReport::default();
     let mut ms = Memberships::load(&memberships_path(paths));
     // COND-16: the conductor's signed-in Macs, fetched over TLS; a Mac that
@@ -606,7 +649,31 @@ pub fn choir_sync_with<T: Transport>(paths: &Paths, t: &T) -> ChoirSyncReport {
     let ms = ms;
     let mut incoming: Vec<(String, Vec<u8>)> = Vec::new();
     for m in &ms.choirs {
-        match cantor_choir::pull(t, &ms, &m.choir_id) {
+        // COND-20: a peer-to-peer set comes from a device that has it; this
+        // device then tells the server it has it too, and serves it.
+        let mut waiting: Vec<String> = Vec::new();
+        let mut p2p = |s: &client::SetInfo| -> Result<Vec<u8>, String> {
+            match peers.fetch(s) {
+                Ok((b, me)) => {
+                    let _ = Client::new(&m.server, t).have(
+                        &m.device_key,
+                        &m.choir_id,
+                        &s.set_id,
+                        &s.blake3,
+                        &me,
+                    );
+                    Ok(b)
+                }
+                Err(e) => {
+                    waiting.push(format!(
+                        "{}: waiting for a device that has it to come online ({e})",
+                        s.name
+                    ));
+                    Err(e)
+                }
+            }
+        };
+        match cantor_choir::pull(t, &ms, &m.choir_id, &mut p2p) {
             Ok(sets) => incoming.extend(sets.into_iter().map(|(s, b)| (s.name, b))),
             Err(e) if e.status == 401 => rep.errors.push(format!(
                 "{}: the conductor has removed you or deleted the choir. The sets you have stay; choose Leave to remove the choir from this list",
@@ -614,6 +681,7 @@ pub fn choir_sync_with<T: Transport>(paths: &Paths, t: &T) -> ChoirSyncReport {
             )),
             Err(e) => rep.errors.push(format!("{}: {e}", m.choir_name)),
         }
+        rep.errors.extend(waiting);
         if let Some(f) = &m.folder {
             let Some(dir) = resolve_folder(f) else {
                 rep.errors.push(format!(
@@ -1507,18 +1575,33 @@ pub async fn conductor_publish(
     choir: String,
     app: tauri::AppHandle,
 ) -> Result<PublishReport, String> {
-    join_conductor(with_conductor(&app, false, move |paths, st| {
-        publish_with(paths, st, &setlist, &choir, &Http)
+    join_conductor(with_conductor(&app.clone(), false, move |paths, st| {
+        publish_peers(paths, st, &setlist, &choir, &Http, Some(&AppPeers(app)))
     }))
     .await
 }
 
+#[cfg(test)]
 pub fn publish_with<T: Transport>(
     paths: &Paths,
     st: &mut ConductorState,
     setlist: &str,
     choir: &str,
     t: &T,
+) -> Result<PublishReport, String> {
+    publish_peers(paths, st, setlist, choir, t, None)
+}
+
+/// COND-20: with `peers`, the set is shared peer to peer and only its hash
+/// is announced; the server gets no score bytes. Without (tests of the
+/// older upload path), it is uploaded.
+pub fn publish_peers<T: Transport>(
+    paths: &Paths,
+    st: &mut ConductorState,
+    setlist: &str,
+    choir: &str,
+    t: &T,
+    peers: Option<&dyn PeerSets>,
 ) -> Result<PublishReport, String> {
     let (cname, local) = st
         .choir(choir)
@@ -1570,16 +1653,34 @@ pub fn publish_with<T: Transport>(
         None => None,
     };
     if !local {
-        Client::new(&st.server, t)
-            .publish(
-                &st.api_key,
-                choir,
-                &next.set_id,
-                &name,
-                next.version,
-                signed,
-            )
-            .map_err(err)?;
+        let c = Client::new(&st.server, t);
+        match peers {
+            Some(p) => {
+                let (blake3, size, me) = p.share(signed)?;
+                c.announce(
+                    &st.api_key,
+                    choir,
+                    &next.set_id,
+                    &name,
+                    next.version,
+                    &blake3,
+                    size,
+                    &me,
+                )
+                .map_err(err)?;
+            }
+            None => {
+                c.publish(
+                    &st.api_key,
+                    choir,
+                    &next.set_id,
+                    &name,
+                    next.version,
+                    signed,
+                )
+                .map_err(err)?;
+            }
+        }
     }
     let rep = PublishReport {
         set_id: next.set_id.clone(),
@@ -1744,6 +1845,169 @@ mod cond_e2e {
         assert!(Memberships::load(&memberships_path(&mp))
             .get("ch1")
             .is_some());
+    }
+
+    /// COND-20: a clearinghouse in memory that only keeps set metadata.
+    #[derive(Default)]
+    struct MetaOnly {
+        sets: std::cell::RefCell<Vec<serde_json::Value>>,
+        sent: std::cell::RefCell<Vec<client::Request>>,
+    }
+    impl Transport for MetaOnly {
+        fn send(&self, r: client::Request) -> Result<client::Response, String> {
+            let ok = |v: serde_json::Value| {
+                Ok(client::Response {
+                    status: 200,
+                    body: serde_json::to_vec(&v).unwrap(),
+                })
+            };
+            self.sent.borrow_mut().push(r.clone());
+            let body: serde_json::Value =
+                serde_json::from_slice(&r.body).unwrap_or(serde_json::Value::Null);
+            if r.url.ends_with("/announce") {
+                let set = r.url.rsplit('/').nth(1).unwrap().to_string();
+                self.sets.borrow_mut().push(serde_json::json!({
+                    "set_id": set, "name": body["name"], "version": body["version"],
+                    "blake3": body["blake3"], "size": body["size"],
+                    "providers": [body["endpoint"]],
+                }));
+                return ok(
+                    serde_json::json!({"set_id": set, "version": body["version"],
+                    "blake3": body["blake3"], "size": body["size"]}),
+                );
+            }
+            if r.url.ends_with("/have") {
+                let mut sets = self.sets.borrow_mut();
+                sets[0]["providers"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(body["endpoint"].clone());
+                return ok(serde_json::json!({"ok": true}));
+            }
+            if r.url.ends_with("/sets") {
+                return ok(serde_json::Value::Array(self.sets.borrow().clone()));
+            }
+            if r.url.ends_with("/keys") {
+                return Err("offline".into());
+            }
+            panic!("unexpected {} {}", r.method, r.url)
+        }
+    }
+
+    /// COND-20: a device's real peer-to-peer node (loopback, no relay).
+    struct NodePeers {
+        rt: tokio::runtime::Runtime,
+        node: cantor_p2p::Node,
+    }
+    impl NodePeers {
+        fn new(dir: &std::path::Path) -> NodePeers {
+            let rt = tokio::runtime::Runtime::new().unwrap();
+            let node = rt
+                .block_on(cantor_p2p::Node::start(dir, cantor_p2p::Relay::Off))
+                .unwrap();
+            NodePeers { rt, node }
+        }
+        fn loopback(&self) -> cantor_p2p::EndpointAddr {
+            let a = self.node.addr();
+            let port = a.ip_addrs().next().unwrap().port();
+            cantor_p2p::EndpointAddr::new(a.id).with_ip_addr(([127, 0, 0, 1], port).into())
+        }
+    }
+    impl PeerSets for NodePeers {
+        fn fetch(&self, s: &client::SetInfo) -> Result<(Vec<u8>, String), String> {
+            let b = self
+                .rt
+                .block_on(self.node.fetch(&s.blake3, &s.providers, |_| {}))?;
+            Ok((b, self.node.id()))
+        }
+        fn share(&self, bytes: Vec<u8>) -> Result<(String, u64, String), String> {
+            let s = self.rt.block_on(self.node.share(bytes))?;
+            Ok((s.hash, s.size, self.node.id()))
+        }
+    }
+
+    #[test]
+    fn cond_20_a_set_travels_peer_to_peer_and_the_server_gets_no_score() {
+        let cp = paths("p2pconductor");
+        std::fs::write(cp.user.join("Ave.pdf"), b"%PDF-1.4 ave").unwrap();
+        let mut lib = store(&cp);
+        let sl = lib.create_setlist("Julkonsert");
+        lib.setlist_mut(&sl).unwrap().items.push(SetItem::Score {
+            score: "1:Ave".into(),
+            start_page: None,
+            note: String::new(),
+        });
+        save_store(&lib).unwrap();
+        let mut st = ConductorState {
+            name: "Hans".into(),
+            server: "https://h.example".into(),
+            api_key: "K".into(),
+            choirs: vec![client::Choir {
+                choir_id: "ch1".into(),
+                name: "Kammarkören".into(),
+                rehearsal_secret: None,
+                code_step: None,
+                local: false,
+            }],
+            ..Default::default()
+        };
+        let key = st.key().unwrap().public();
+        let server = MetaOnly::default();
+        let conductor = NodePeers::new(&cp.user.join("p2p"));
+        let rep = publish_peers(&cp, &mut st, &sl, "ch1", &server, Some(&conductor)).unwrap();
+        assert!(rep.uploaded);
+        {
+            let sent = server.sent.borrow();
+            assert_eq!(sent.len(), 1);
+            assert_eq!(sent[0].method, "POST");
+            assert!(sent[0]
+                .url
+                .ends_with(&format!("/v1/choirs/ch1/sets/{}/announce", rep.set_id)));
+            assert!(sent[0].body.len() < 1000, "metadata only, no bundle");
+        }
+
+        let mp = paths("p2pmember");
+        let mut ms = Memberships::default();
+        ms.add(
+            "https://h.example",
+            client::Joined {
+                choir_id: "ch1".into(),
+                choir_name: "Kammarkören".into(),
+                conductor_name: "Hans".into(),
+                conductor_key: key,
+                member_id: "m1".into(),
+                name: "Anna".into(),
+                part: "Alt".into(),
+                device_key: "D".into(),
+                conductor_keys: None,
+            },
+        );
+        ms.save(&memberships_path(&mp)).unwrap();
+        let member = NodePeers::new(&mp.user.join("p2p"));
+        member.node.add_peer_addr(conductor.loopback());
+        let r = choir_sync_peers(&mp, &server, &member);
+        assert_eq!(r.imported, vec!["Julkonsert"], "{:?}", r.errors);
+        assert!(r.errors.is_empty(), "{:?}", r.errors);
+        // The member now serves it too.
+        let sets = server.sets.borrow();
+        assert_eq!(sets[0]["providers"].as_array().unwrap().len(), 2);
+        assert_eq!(sets[0]["providers"][1], member.node.id().as_str());
+        drop(sets);
+        // Nothing new the second time; nobody to fetch from is reported.
+        assert!(choir_sync_peers(&mp, &server, &member).imported.is_empty());
+        let lonely = NodePeers::new(&mp.user.join("p2p-other"));
+        let mp2 = paths("p2pmember2");
+        ms.save(&memberships_path(&mp2)).unwrap();
+        let conductor_id = conductor.node.id();
+        drop(conductor);
+        server.sets.borrow_mut()[0]["providers"] = serde_json::json!([conductor_id]);
+        let r = choir_sync_peers(&mp2, &server, &lonely);
+        assert!(r.imported.is_empty());
+        assert!(
+            r.errors[0].starts_with("Julkonsert: waiting for a device"),
+            "{:?}",
+            r.errors
+        );
     }
 
     #[test]

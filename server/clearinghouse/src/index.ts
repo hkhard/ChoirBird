@@ -96,6 +96,22 @@ function checkId(v: string, what: string): string {
   return v;
 }
 
+/** COND-20: at most this many devices are listed per set. */
+const MAX_PROVIDERS = 20;
+
+/** A 64-character lower-case hex value (BLAKE3 hash, iroh endpoint id). */
+function hex64(v: unknown, what: string): string {
+  if (typeof v !== "string" || !/^[0-9a-f]{64}$/.test(v)) fail(400, `bad_${what}`, `${what} must be 64 hex characters.`);
+  return v as string;
+}
+
+function provider(env: Env, choirId: string, setId: string, endpoint: string, blake3: string) {
+  return env.DB.prepare(
+    `INSERT INTO set_providers (choir_id, set_id, endpoint, blake3, updated) VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT (choir_id, set_id, endpoint) DO UPDATE SET blake3 = excluded.blake3, updated = excluded.updated`,
+  ).bind(choirId, setId, endpoint, blake3, now());
+}
+
 async function readJson(req: Request): Promise<Record<string, unknown>> {
   let body: unknown;
   try {
@@ -719,6 +735,7 @@ async function route(req: Request, env: Env): Promise<Response> {
     for (const s of sets.results) await store(env).delete(r2Key(choirId, s.id));
     await env.DB.batch([
       env.DB.prepare("DELETE FROM sets WHERE choir_id = ?").bind(choirId),
+      env.DB.prepare("DELETE FROM set_providers WHERE choir_id = ?").bind(choirId),
       env.DB.prepare("DELETE FROM invites WHERE choir_id = ?").bind(choirId),
       env.DB.prepare("DELETE FROM members WHERE choir_id = ?").bind(choirId),
       env.DB.prepare("DELETE FROM choirs WHERE id = ?").bind(choirId),
@@ -830,11 +847,81 @@ async function route(req: Request, env: Env): Promise<Response> {
     if (sub === "sets" && r.length === 3 && m === "GET") {
       await choirReader(req, env, choirId);
       const rows = await env.DB.prepare(
-        "SELECT id AS set_id, name, version, sha256, size, updated FROM sets WHERE choir_id = ? ORDER BY name",
+        "SELECT id AS set_id, name, version, sha256, size, updated, blake3 FROM sets WHERE choir_id = ? ORDER BY name",
       )
         .bind(choirId)
-        .all();
-      return json(rows.results);
+        .all<Record<string, unknown> & { set_id: string; blake3: string | null }>();
+      // COND-20: who has each set (newest first), for peer-to-peer fetch.
+      const prov = await env.DB.prepare(
+        "SELECT set_id, endpoint, blake3 FROM set_providers WHERE choir_id = ? ORDER BY updated DESC",
+      )
+        .bind(choirId)
+        .all<{ set_id: string; endpoint: string; blake3: string }>();
+      return json(
+        rows.results.map((s) => ({
+          ...s,
+          blake3: s.blake3 ?? "",
+          providers: prov.results
+            .filter((p) => p.set_id === s.set_id && p.blake3 === s.blake3)
+            .slice(0, MAX_PROVIDERS)
+            .map((p) => p.endpoint),
+        })),
+      );
+    }
+
+    // COND-20: POST .../sets/:set/announce (conductor): a new version shared
+    // peer to peer. Metadata only; no score bytes reach the server.
+    if (sub === "sets" && r.length === 5 && p(5) === "announce" && m === "POST") {
+      const setId = checkId(p(4), "set");
+      const c = await conductorOnly(req, env);
+      await ownChoir(env, c, choirId);
+      await planRunning(env, c.id);
+      const b = await readJson(req);
+      const name = str(b, "name");
+      const version = Number(b.version);
+      if (!Number.isInteger(version) || version < 1) fail(400, "bad_version", "version must be a positive integer.");
+      const blake3 = hex64(b.blake3, "blake3");
+      const endpoint = hex64(b.endpoint, "endpoint");
+      const size = Number(b.size);
+      if (!Number.isInteger(size) || size < 1) fail(400, "bad_size", "size must be a positive integer.");
+      const prev = await env.DB.prepare("SELECT version FROM sets WHERE choir_id = ? AND id = ?")
+        .bind(choirId, setId)
+        .first<{ version: number }>();
+      if (prev && version <= prev.version)
+        fail(409, "version_conflict", `Version must be higher than ${prev.version}.`);
+      await env.DB.batch([
+        env.DB.prepare(
+          `INSERT INTO sets (choir_id, id, name, version, sha256, size, updated, blake3) VALUES (?, ?, ?, ?, '', ?, ?, ?)
+           ON CONFLICT (choir_id, id) DO UPDATE SET name = excluded.name, version = excluded.version,
+           sha256 = '', size = excluded.size, updated = excluded.updated, blake3 = excluded.blake3`,
+        ).bind(choirId, setId, name, version, size, now(), blake3),
+        env.DB.prepare("DELETE FROM set_providers WHERE choir_id = ? AND set_id = ? AND blake3 != ?").bind(
+          choirId,
+          setId,
+          blake3,
+        ),
+        provider(env, choirId, setId, endpoint, blake3),
+      ]);
+      // An older uploaded copy of this set must not linger (copyright).
+      await store(env).delete(r2Key(choirId, setId));
+      return json({ set_id: setId, version, blake3, size });
+    }
+
+    // COND-20: POST .../sets/:set/have (member or conductor): this device
+    // has the current version and serves it to the choir.
+    if (sub === "sets" && r.length === 5 && p(5) === "have" && m === "POST") {
+      const setId = checkId(p(4), "set");
+      await choirReader(req, env, choirId);
+      const b = await readJson(req);
+      const blake3 = hex64(b.blake3, "blake3");
+      const endpoint = hex64(b.endpoint, "endpoint");
+      const cur = await env.DB.prepare("SELECT blake3 FROM sets WHERE choir_id = ? AND id = ?")
+        .bind(choirId, setId)
+        .first<{ blake3: string | null }>();
+      if (!cur) fail(404, "not_found", "No such set.");
+      if (cur!.blake3 !== blake3) fail(409, "stale", "That is not the current version of the set.");
+      await provider(env, choirId, setId, endpoint, blake3).run();
+      return json({ ok: true });
     }
 
     if (sub === "sets" && r.length === 4) {
@@ -893,6 +980,7 @@ async function route(req: Request, env: Env): Promise<Response> {
         checkId(setId, "set");
         const res = await env.DB.prepare("DELETE FROM sets WHERE choir_id = ? AND id = ?").bind(choirId, setId).run();
         if (!res.meta.changes) fail(404, "not_found", "No such set.");
+        await env.DB.prepare("DELETE FROM set_providers WHERE choir_id = ? AND set_id = ?").bind(choirId, setId).run();
         await store(env).delete(r2Key(choirId, setId));
         return json({ ok: true });
       }

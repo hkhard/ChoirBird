@@ -17,10 +17,12 @@ use std::{path::Path, str::FromStr, time::Duration};
 
 use iroh::{
     address_lookup::memory::MemoryLookup, endpoint::presets, protocol::Router, Endpoint,
-    EndpointAddr, EndpointId, RelayMode, RelayUrl, SecretKey,
+    EndpointId, RelayMode, RelayUrl, SecretKey,
 };
 use iroh_blobs::{api::remote::GetProgressItem, store::fs::FsStore, BlobsProtocol, Hash};
 use n0_future::StreamExt;
+
+pub use iroh::EndpointAddr;
 
 /// The ChoirBird relay (server/relay): a Cloudflare Worker that forwards
 /// encrypted iroh packets and stores nothing.

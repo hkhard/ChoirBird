@@ -18,6 +18,8 @@ tauri-build = { version = "2", features = [] }
 [dev-dependencies]
 # Mock runtime for IPC tests (the UI's JSON through the real command layer).
 tauri = { version = "2", features = ["test"] }
+# COND-20 tests run real peer-to-peer nodes.
+tokio = { version = "1", features = ["rt-multi-thread"] }
 
 [dependencies]
 cantor-score = { path = "../../crates/score" }
@@ -30,6 +32,9 @@ cantor-sync = { path = "../../crates/sync" }
 cantor-ocr = { path = "../../crates/ocr" }
 # COND: choir membership and ConductorBird (signed sets, clearinghouse).
 cantor-choir = { path = "../../crates/choir" }
+# COND-20: peer-to-peer set sharing.
+cantor-p2p = { path = "../../crates/p2p" }
+tokio = { version = "1", features = ["sync"] }
 base64 = "0.22"
 ureq = { version = "3", default-features = false, features = ["rustls"] }
 cpal = "0.18"

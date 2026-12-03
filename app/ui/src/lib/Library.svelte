@@ -27,6 +27,7 @@
   import Instructions from './Instructions.svelte'
   import RehearsalNotes from './RehearsalNotes.svelte'
   import Choir from './Choir.svelte'
+  import SyncProgress from './SyncProgress.svelte'
   import ConductorSettings from './ConductorSettings.svelte'
   import { isConductor, conductorContentVisible, appName } from './edition.svelte'
 
@@ -1060,6 +1061,7 @@
 {/snippet}
 
 <main class="library" bind:this={scrollerEl} class:editing={editMode} class:cols={layout === 'columns'}>
+  <SyncProgress />
   <header>
     <img class="mark" src="/choirbird-mark.svg" alt="" width="64" height="64" />
     <div class="titles">

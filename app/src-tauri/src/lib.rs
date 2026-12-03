@@ -23,6 +23,7 @@ mod guard;
 ))]
 mod homr_recognizer;
 mod m4a;
+mod p2p;
 mod remote;
 mod scan;
 #[cfg_attr(not(feature = "homr"), allow(dead_code))]
@@ -3347,6 +3348,10 @@ pub fn run() {
                 paths.scores.display(),
                 paths.soundfont.display()
             );
+            // COND-20: the peer-to-peer node serves this device's sets
+            // while the app is open.
+            app.manage(p2p::P2p::default());
+            p2p::start(app.handle(), paths.user.clone());
             app.manage(paths);
             // Android: copy the bundled files out of the APK (the homr models
             // take seconds) only now that `Paths` is managed: the web view

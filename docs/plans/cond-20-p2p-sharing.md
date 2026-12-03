@@ -173,3 +173,31 @@ choirbird-relay: connected in 472 ms, 51 s, 2.0 MB/s, relay path only.
 n0's public relay on the same route: 813 s. A 50 MB set now takes about
 25 s on mobile data. Target (<= 5 min) met; likely limited by the
 hotspot's upload/download, not the relay.
+
+## In the app (2026-12-03)
+
+- `crates/p2p` (cantor-p2p): the device node (iroh endpoint + file blob
+  store in `<user>/p2p`, key kept across restarts), `share`, `fetch` from a
+  provider list with progress, member-to-member passing on.
+- Clearinghouse: migration 0009 (`sets.blake3`, `set_providers`),
+  `POST /v1/choirs/:c/sets/:s/announce` (conductor; metadata only, and it
+  deletes any uploaded copy of that set), `POST .../have` (member or
+  conductor device now serving it), `GET .../sets` lists `blake3` and up
+  to 20 `providers`.
+- App: the node starts at launch and serves while the app is open
+  (`app/src-tauri/src/p2p.rs`). Publishing a server choir's set shares it
+  and announces the hash; no upload. Members' sync fetches peer-to-peer
+  sets from the listed devices, then announces `have`. A set nobody online
+  has is reported ("waiting for someone who has it") and retried at the
+  next fetch. `SyncProgress.svelte` shows live progress (`p2p-progress`).
+- Folder choirs (COND-07) are unchanged.
+- Older uploaded sets still download from the server until each is
+  published again; deleting those stored copies is still the owner's call.
+
+Open:
+- iOS Local Network permission (`NSLocalNetworkUsageDescription`) for
+  same-Wi-Fi paths: goes in the iOS Info.plist (kept out of git).
+- AGENTS.md rule "the client makes no network calls" needs updating.
+- Members on old app versions cannot get peer-to-peer sets.
+- Access control on the node: anyone with a set's hash could fetch it;
+  limit serving to the choir's device ids.

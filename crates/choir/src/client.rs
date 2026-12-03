@@ -165,6 +165,21 @@ pub struct SetInfo {
     pub size: u64,
     #[serde(default, deserialize_with = "str_or_num")]
     pub updated: String,
+    /// COND-20: BLAKE3 of the bundle when shared peer to peer (empty for
+    /// sets uploaded before COND-20).
+    #[serde(default)]
+    pub blake3: String,
+    /// COND-20: endpoint ids of devices that have this version.
+    #[serde(default)]
+    pub providers: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Announced {
+    pub set_id: String,
+    pub version: u64,
+    pub blake3: String,
+    pub size: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -643,6 +658,54 @@ impl<'a, T: Transport> Client<'a, T> {
     pub fn sets(&self, key: &str, choir: &str) -> Result<Vec<SetInfo>, ApiError> {
         need_id(choir)?;
         self.json("GET", &format!("/v1/choirs/{choir}/sets"), Some(key), None)
+    }
+
+    /// COND-20: announce `version` of set `set`, shared peer to peer from
+    /// device `endpoint`. Only the hash and size reach the server.
+    #[allow(clippy::too_many_arguments)]
+    pub fn announce(
+        &self,
+        key: &str,
+        choir: &str,
+        set: &str,
+        name: &str,
+        version: u64,
+        blake3: &str,
+        size: u64,
+        endpoint: &str,
+    ) -> Result<Announced, ApiError> {
+        need_id(choir)?;
+        need_id(set)?;
+        self.json(
+            "POST",
+            &format!("/v1/choirs/{choir}/sets/{set}/announce"),
+            Some(key),
+            Some(serde_json::json!({
+                "name": name, "version": version, "blake3": blake3,
+                "size": size, "endpoint": endpoint,
+            })),
+        )
+    }
+
+    /// COND-20: this device (`endpoint`) has `blake3` of set `set` and
+    /// serves it to the choir.
+    pub fn have(
+        &self,
+        key: &str,
+        choir: &str,
+        set: &str,
+        blake3: &str,
+        endpoint: &str,
+    ) -> Result<(), ApiError> {
+        need_id(choir)?;
+        need_id(set)?;
+        self.json::<serde_json::Value>(
+            "POST",
+            &format!("/v1/choirs/{choir}/sets/{set}/have"),
+            Some(key),
+            Some(serde_json::json!({ "blake3": blake3, "endpoint": endpoint })),
+        )
+        .map(|_| ())
     }
 
     pub fn download(&self, key: &str, choir: &str, set: &str) -> Result<Vec<u8>, ApiError> {
@@ -1336,6 +1399,37 @@ pub(crate) mod tests {
             .unwrap();
         let body: serde_json::Value = serde_json::from_slice(&g.sent.borrow()[0].body).unwrap();
         assert_eq!(body["registration_code"], "");
+    }
+
+    #[test]
+    fn cond_20_announce_and_have_send_metadata_only() {
+        let f = Fake::new(vec![
+            ok(r#"{"set_id":"s1","version":3,"blake3":"bb","size":9}"#),
+            ok(r#"{"ok":true}"#),
+            ok(r#"[{"set_id":"s1","name":"V","version":3,"blake3":"bb","providers":["e1","e2"]}]"#),
+        ]);
+        let c = Client::new("https://h.example", &f);
+        let a = c
+            .announce("K", "ch1", "s1", "Vår", 3, "bb", 9, "e1")
+            .unwrap();
+        assert_eq!(a.blake3, "bb");
+        c.have("D", "ch1", "s1", "bb", "e2").unwrap();
+        let s = &c.sets("D", "ch1").unwrap()[0];
+        assert_eq!(s.providers, vec!["e1", "e2"]);
+        let sent = f.sent.borrow();
+        assert_eq!(
+            sent[0].url,
+            "https://h.example/v1/choirs/ch1/sets/s1/announce"
+        );
+        let body: serde_json::Value = serde_json::from_slice(&sent[0].body).unwrap();
+        assert_eq!(body["size"], 9);
+        assert_eq!(body["endpoint"], "e1");
+        assert_eq!(sent[0].content_type, Some("application/json"));
+        assert_eq!(sent[1].url, "https://h.example/v1/choirs/ch1/sets/s1/have");
+        assert!(c.have("D", "bad id!", "s1", "bb", "e2").is_err());
+        assert!(c
+            .announce("K", "ch1", "bad id!", "V", 1, "bb", 1, "e")
+            .is_err());
     }
 
     #[test]
