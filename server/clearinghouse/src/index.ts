@@ -28,10 +28,11 @@ import {
 import { checkoutPage, joinPage, passPage, signInPage } from "./page";
 import { sendMail, signInMail, type MailEnv } from "./mail";
 import { bundleStore, type BundleStore } from "./store";
+import { PLATFORMS, sendWake, type Platform, type PushEnv } from "./push";
 
 /** COND-15: STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET are wrangler
  *  secrets; the price ids are vars (docs/stripe.md). */
-export interface Env extends StripeVars, MailEnv {
+export interface Env extends StripeVars, MailEnv, PushEnv {
   DB: D1Database;
   /** Bundles in R2 if the account has it, else in KV (src/store.ts). */
   BUNDLES?: R2Bucket;
@@ -873,6 +874,29 @@ async function route(req: Request, env: Env): Promise<Response> {
       );
     }
 
+    // COND-20: POST/DELETE .../push: this device's push token, so it can be
+    // woken to serve sets. ids only; the token is forgotten when dead.
+    if (sub === "push" && r.length === 3 && (m === "POST" || m === "DELETE")) {
+      await choirReader(req, env, choirId);
+      const b = await readJson(req);
+      const endpoint = hex64(b.endpoint, "endpoint");
+      if (m === "DELETE") {
+        await env.DB.prepare("DELETE FROM push_tokens WHERE choir_id = ? AND endpoint = ?").bind(choirId, endpoint).run();
+        return json({ ok: true });
+      }
+      const platform = b.platform as Platform;
+      if (!PLATFORMS.includes(platform)) fail(400, "bad_platform", "platform must be apns, apns-sandbox or fcm.");
+      const token = b.token;
+      if (typeof token !== "string" || token.length < 1 || token.length > 4096) fail(400, "bad_token", "token is missing.");
+      await env.DB.prepare(
+        `INSERT INTO push_tokens (choir_id, endpoint, platform, token, updated) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT (choir_id, endpoint) DO UPDATE SET platform = excluded.platform, token = excluded.token, updated = excluded.updated`,
+      )
+        .bind(choirId, endpoint, platform, token, now())
+        .run();
+      return json({ ok: true });
+    }
+
     // COND-20: POST .../sets/:set/announce (conductor): a new version shared
     // peer to peer. Metadata only; no score bytes reach the server.
     if (sub === "sets" && r.length === 5 && p(5) === "announce" && m === "POST") {
@@ -909,6 +933,40 @@ async function route(req: Request, env: Env): Promise<Response> {
       // An older uploaded copy of this set must not linger (copyright).
       await store(env).delete(r2Key(choirId, setId));
       return json({ set_id: setId, version, blake3, size });
+    }
+
+    // COND-20: POST .../sets/:set/want (member or conductor): this device
+    // cannot reach any provider; wake the others by a silent push (ids
+    // only). A device is woken at most once per 30 s.
+    if (sub === "sets" && r.length === 5 && p(5) === "want" && m === "POST") {
+      const setId = checkId(p(4), "set");
+      await choirReader(req, env, choirId);
+      const b = await readJson(req);
+      const me = hex64(b.endpoint, "endpoint");
+      const cur = await env.DB.prepare("SELECT blake3 FROM sets WHERE choir_id = ? AND id = ?")
+        .bind(choirId, setId)
+        .first<{ blake3: string | null }>();
+      if (!cur) fail(404, "not_found", "No such set.");
+      const t = now();
+      const rows = await env.DB.prepare(
+        `SELECT t.endpoint, t.platform, t.token FROM push_tokens t
+         JOIN set_providers p ON p.choir_id = t.choir_id AND p.endpoint = t.endpoint
+         WHERE t.choir_id = ? AND p.set_id = ? AND p.blake3 = ? AND t.endpoint != ? AND t.woken < ?
+         LIMIT ?`,
+      )
+        .bind(choirId, setId, cur!.blake3 ?? "", me, t - 30, MAX_PROVIDERS)
+        .all<{ endpoint: string; platform: Platform; token: string }>();
+      let woken = 0;
+      for (const row of rows.results) {
+        const out = await sendWake(env, row.platform, row.token, { choir: choirId, set: setId });
+        if (out === "gone") {
+          await env.DB.prepare("DELETE FROM push_tokens WHERE choir_id = ? AND endpoint = ?").bind(choirId, row.endpoint).run();
+        } else if (out === "sent") {
+          woken++;
+          await env.DB.prepare("UPDATE push_tokens SET woken = ? WHERE choir_id = ? AND endpoint = ?").bind(t, choirId, row.endpoint).run();
+        }
+      }
+      return json({ woken });
     }
 
     // COND-20: POST .../sets/:set/have (member or conductor): this device

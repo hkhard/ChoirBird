@@ -1366,4 +1366,80 @@ describe("COND-20 peer-to-peer sets (metadata only)", () => {
     expect((await call("DELETE", `/v1/choirs/${ch.choir_id}/sets/s`, { key: c.key })).status).toBe(200);
     expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM set_providers WHERE choir_id = ?").bind(ch.choir_id).first<Json>()).toMatchObject({ n: 0 });
   });
+
+  const pushToken = (key: string, choirId: string, body: Json) => call("POST", `/v1/choirs/${choirId}/push`, { key, body });
+  const want = (key: string, choirId: string, setId: string, body: Json) =>
+    call("POST", `/v1/choirs/${choirId}/sets/${setId}/want`, { key, body });
+
+  /** Captures pushes to APNs and FCM (and the FCM OAuth exchange). */
+  function mockPush(apnsStatus = 200, fcmStatus = 200) {
+    const seen: { host: string; path: string; headers: Headers; body: string }[] = [];
+    const real = globalThis.fetch;
+    const spy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const u = new URL(input instanceof Request ? input.url : String(input));
+      if (u.host === "oauth2.googleapis.com")
+        return new Response(JSON.stringify({ access_token: "ya29.test", expires_in: 3600 }), { headers: { "content-type": "application/json" } });
+      if (!["api.push.apple.com", "api.sandbox.push.apple.com", "fcm.googleapis.com"].includes(u.host)) return real(input as RequestInfo, init);
+      seen.push({ host: u.host, path: u.pathname, headers: new Headers(init?.headers), body: String(init?.body ?? "") });
+      const status = u.host === "fcm.googleapis.com" ? fcmStatus : apnsStatus;
+      return new Response(status === 200 ? "{}" : JSON.stringify({ reason: "BadDeviceToken", error: { status: "NOT_FOUND" } }), { status });
+    });
+    return { seen, restore: () => spy.mockRestore() };
+  }
+
+  it("cond_20 want wakes the other providers by push with ids only, at most every 30 s", async () => {
+    const { c, ch, m } = await setup();
+    await announce(c.key, ch.choir_id, "s", { name: "S", version: 1, blake3: H("a"), size: 10, endpoint: H("1") });
+    await have(m.device_key, ch.choir_id, "s", { blake3: H("a"), endpoint: H("2") });
+    expect((await pushToken(c.key, ch.choir_id, { endpoint: H("1"), platform: "fcm", token: "fcm-tok" })).status).toBe(200);
+    expect((await pushToken(m.device_key, ch.choir_id, { endpoint: H("2"), platform: "apns", token: "ab".repeat(32) })).status).toBe(200);
+    const p = mockPush();
+    try {
+      // A third device (the member's other phone) wants the set: both are woken.
+      const r = await want(m.device_key, ch.choir_id, "s", { endpoint: H("3") });
+      expect(r.status).toBe(200);
+      expect(await r.json()).toEqual({ woken: 2 });
+      const apns = p.seen.find((s) => s.host === "api.push.apple.com")!;
+      expect(apns.path).toBe(`/3/device/${"ab".repeat(32)}`);
+      expect(apns.headers.get("apns-push-type")).toBe("background");
+      expect(apns.headers.get("apns-topic")).toBe("se.nikielhard.choirbird");
+      expect(apns.headers.get("authorization")).toMatch(/^bearer [\w-]+\.[\w-]+\.[\w-]+$/);
+      expect(JSON.parse(apns.body)).toEqual({ aps: { "content-available": 1 }, wake: { choir: ch.choir_id, set: "s" } });
+      const fcm = p.seen.find((s) => s.host === "fcm.googleapis.com")!;
+      expect(fcm.path).toBe("/v1/projects/choirbird-test/messages:send");
+      expect(fcm.headers.get("authorization")).toBe("Bearer ya29.test");
+      expect(JSON.parse(fcm.body).message).toMatchObject({ token: "fcm-tok", data: { type: "wake", choir: ch.choir_id, set: "s" }, android: { priority: "high" } });
+      // No score content anywhere in a push.
+      for (const s of p.seen) expect(s.body).not.toMatch(/blake3|\.cantorset|score/i);
+      // Asked again at once: nobody is woken twice within 30 s.
+      expect(await (await want(m.device_key, ch.choir_id, "s", { endpoint: H("3") })).json()).toEqual({ woken: 0 });
+      // The asking device is never woken for itself.
+      await env.DB.prepare("UPDATE push_tokens SET woken = 0").run();
+      expect(await (await want(c.key, ch.choir_id, "s", { endpoint: H("1") })).json()).toEqual({ woken: 1 });
+    } finally {
+      p.restore();
+    }
+  });
+
+  it("cond_20 a dead push token is forgotten; tokens check their input and membership", async () => {
+    const { c, ch, m } = await setup();
+    await announce(c.key, ch.choir_id, "s", { name: "S", version: 1, blake3: H("a"), size: 10, endpoint: H("1") });
+    await pushToken(c.key, ch.choir_id, { endpoint: H("1"), platform: "apns-sandbox", token: "cd".repeat(32) });
+    const p = mockPush(410);
+    try {
+      expect(await (await want(m.device_key, ch.choir_id, "s", { endpoint: H("2") })).json()).toEqual({ woken: 0 });
+      expect(p.seen[0].host).toBe("api.sandbox.push.apple.com");
+    } finally {
+      p.restore();
+    }
+    expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM push_tokens WHERE choir_id = ?").bind(ch.choir_id).first<Json>()).toMatchObject({ n: 0 });
+    await expectError(await pushToken(m.device_key, ch.choir_id, { endpoint: H("2"), platform: "sms", token: "x" }), 400, "bad_platform");
+    await expectError(await pushToken(m.device_key, ch.choir_id, { endpoint: H("2"), platform: "fcm", token: "" }), 400, "bad_token");
+    await expectError(await pushToken(m.device_key, ch.choir_id, { endpoint: "x", platform: "fcm", token: "t" }), 400, "bad_endpoint");
+    const other = await choir(c.key, "Annan kör");
+    await expectError(await pushToken(m.device_key, other.choir_id, { endpoint: H("2"), platform: "fcm", token: "t" }), 403);
+    await expectError(await want(m.device_key, ch.choir_id, "none", { endpoint: H("2") }), 404);
+    // Leaving with DELETE removes the token.
+    expect((await call("DELETE", `/v1/choirs/${ch.choir_id}/push`, { key: m.device_key, body: { endpoint: H("2") } })).status).toBe(200);
+  });
 });
