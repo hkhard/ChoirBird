@@ -80,7 +80,7 @@ Mozart's Lacrymosa is included so you can try it straight away.
 
 ChoirBird is free software (GNU AGPL-3.0). The source is linked in About ChoirBird › Licence.
 
-## What to Test (build 1.2.0)
+## What to Test (build 1.2.1)
 
 Svenska:
 • Nytt: dirigentens listor kommer nu direkt från dirigentens dator eller från andra i kören (peer-to-peer), inte från en server. Under hämtningen visas hur långt den har kommit.
