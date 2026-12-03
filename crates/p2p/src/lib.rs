@@ -119,6 +119,16 @@ impl Node {
         self.lookup.add_endpoint_info(addr);
     }
 
+    /// After a wake-up push: the sockets may have died while the app was
+    /// suspended. Re-checks the network and waits (at most `max`) until the
+    /// relay is reachable again, so peers can reach this device. Returns
+    /// whether it is online.
+    pub async fn wake(&self, max: std::time::Duration) -> bool {
+        let ep = self.router.endpoint();
+        ep.network_change().await;
+        tokio::time::timeout(max, ep.online()).await.is_ok()
+    }
+
     /// Adds `bytes` (a signed set bundle) to the local store and keeps it
     /// served. Returns its hash and size to announce.
     pub async fn share(&self, bytes: Vec<u8>) -> Result<Shared, String> {
@@ -277,6 +287,25 @@ mod tests {
         let a = n.addr();
         let port = a.ip_addrs().next().map(|s| s.port()).unwrap();
         EndpointAddr::new(a.id).with_ip_addr(([127, 0, 0, 1], port).into())
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn cond_20_a_woken_device_still_serves_its_sets() {
+        let dir = tempfile::tempdir().unwrap();
+        let (phone, member) = pair(dir.path()).await;
+        let shared = phone.share(bytes(100_000)).await.unwrap();
+        // Without a relay it cannot get "online"; wake gives up within max.
+        let t = std::time::Instant::now();
+        let _ = phone.wake(std::time::Duration::from_millis(300)).await;
+        assert!(t.elapsed() < std::time::Duration::from_secs(5));
+        member.add_peer_addr(loopback(&phone));
+        let got = member
+            .fetch(&shared.hash, &[phone.id()], |_| {})
+            .await
+            .unwrap();
+        assert_eq!(got.len(), 100_000);
+        phone.shutdown().await.unwrap();
+        member.shutdown().await.unwrap();
     }
 
     #[tokio::test(flavor = "multi_thread")]

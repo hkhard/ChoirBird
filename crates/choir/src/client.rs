@@ -708,6 +708,41 @@ impl<'a, T: Transport> Client<'a, T> {
         .map(|_| ())
     }
 
+    /// COND-20: no device that has set `set` could be reached; asks the
+    /// server to wake them with a silent push (ids only). Returns how many
+    /// devices were woken.
+    pub fn want(&self, key: &str, choir: &str, set: &str, endpoint: &str) -> Result<u32, ApiError> {
+        need_id(choir)?;
+        need_id(set)?;
+        let v: serde_json::Value = self.json(
+            "POST",
+            &format!("/v1/choirs/{choir}/sets/{set}/want"),
+            Some(key),
+            Some(serde_json::json!({ "endpoint": endpoint })),
+        )?;
+        Ok(v["woken"].as_u64().unwrap_or(0) as u32)
+    }
+
+    /// COND-20: this device's push token (`platform` is "apns",
+    /// "apns-sandbox" or "fcm"), so it can be woken to serve sets.
+    pub fn push_token(
+        &self,
+        key: &str,
+        choir: &str,
+        endpoint: &str,
+        platform: &str,
+        token: &str,
+    ) -> Result<(), ApiError> {
+        need_id(choir)?;
+        self.json::<serde_json::Value>(
+            "POST",
+            &format!("/v1/choirs/{choir}/push"),
+            Some(key),
+            Some(serde_json::json!({ "endpoint": endpoint, "platform": platform, "token": token })),
+        )
+        .map(|_| ())
+    }
+
     pub fn download(&self, key: &str, choir: &str, set: &str) -> Result<Vec<u8>, ApiError> {
         need_id(choir)?;
         need_id(set)?;
@@ -1399,6 +1434,26 @@ pub(crate) mod tests {
             .unwrap();
         let body: serde_json::Value = serde_json::from_slice(&g.sent.borrow()[0].body).unwrap();
         assert_eq!(body["registration_code"], "");
+    }
+
+    #[test]
+    fn cond_20_want_and_push_token_send_ids_only() {
+        let f = Fake::new(vec![ok(r#"{"woken":2}"#), ok(r#"{"ok":true}"#)]);
+        let c = Client::new("https://h.example", &f);
+        assert_eq!(c.want("D", "ch1", "s1", "e3").unwrap(), 2);
+        c.push_token("D", "ch1", "e3", "apns", "abcd").unwrap();
+        let sent = f.sent.borrow();
+        assert_eq!(sent[0].url, "https://h.example/v1/choirs/ch1/sets/s1/want");
+        let b: serde_json::Value = serde_json::from_slice(&sent[0].body).unwrap();
+        assert_eq!(b, serde_json::json!({ "endpoint": "e3" }));
+        assert_eq!(sent[1].url, "https://h.example/v1/choirs/ch1/push");
+        let b: serde_json::Value = serde_json::from_slice(&sent[1].body).unwrap();
+        assert_eq!(
+            b,
+            serde_json::json!({ "endpoint": "e3", "platform": "apns", "token": "abcd" })
+        );
+        assert!(c.want("D", "bad id!", "s1", "e").is_err());
+        assert!(c.push_token("D", "bad id!", "e", "fcm", "t").is_err());
     }
 
     #[test]

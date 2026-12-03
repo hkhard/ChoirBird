@@ -234,3 +234,40 @@ seen reconnecting; a wake-up push (APNs/FCM, metadata only) so a phone
 with ChoirBird in the background can still serve. Not verified: the
 iPhone with ChoirBird in the background (iOS suspends it; expected to
 fail until the push exists).
+
+## Wake-up push (2026-12-03, owner: push only, no longer waits)
+
+A phone with ChoirBird in the background cannot serve (iOS suspends it).
+When a fetch finds nobody, the device asks the clearinghouse to wake the
+providers; they get a silent push (ids only: choir, set) and serve for
+about 25 s, while the asking device shows "waking phones that have it" and
+tries once more after 8 s.
+
+- Server: migration 0010 `push_tokens`; `POST/DELETE /v1/choirs/:c/push`
+  (token per endpoint), `POST .../sets/:s/want` (pushes providers of the
+  current version except the asker, each at most once per 30 s; dead
+  tokens are deleted). APNs (`apns-push-type: background`, ES256 provider
+  token) and FCM HTTP v1 (service-account OAuth) in `src/push.ts`, signed
+  with WebCrypto. Secrets: APNS_KEY, APNS_KEY_ID, APNS_TEAM_ID,
+  FCM_SERVICE_ACCOUNT. Without them a platform is skipped.
+- App: `p2p.rs` node is a process global; `wake()` re-checks the network,
+  waits until the relay is reachable (max 10 s) and serves 25 s.
+  iOS: `push_ios.rs` adds the delegate methods at run time (tao owns the
+  delegate) and registers; sandbox vs production from the provisioning
+  profile. Android: `WakeService.kt` (FCM) and JNI in `push_android.rs`;
+  Firebase applies only when `gen/android/app/google-services.json`
+  (git-ignored) exists.
+- App ID: Push Notifications enabled through the ASC API (2026-12-03).
+
+Checked: clearinghouse vitest 75/75 (cond_20 want/push with mocked APNs and
+FCM, no score content in a push, 30 s limit, dead token forgotten);
+cantor-choir `cond_20_want_and_push_token_send_ids_only`; cantor-p2p
+`cond_20_a_woken_device_still_serves_its_sets`; app
+`cond_20_a_member_wakes_a_sleeping_provider_by_push_and_gets_the_set`;
+clippy clean for Mac, iOS and conductor; Android debug APK builds and
+exports both JNI symbols.
+
+Not verified: any real push. Waiting for the owner's APNs key (.p8) and a
+Firebase project. iOS throttles silent pushes and never delivers them to an
+app the user swiped away; the cold-launch path (app not in memory) is
+untested.

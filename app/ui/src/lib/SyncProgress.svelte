@@ -15,7 +15,9 @@
         ? t('p2p.receiving', { name: p.name, got: mb(p.bytes), size: mb(p.size) })
         : p.state === 'done'
           ? t('p2p.done', { name: p.name })
-          : t('p2p.waiting', { name: p.name })
+          : p.state === 'waking'
+            ? t('p2p.waking', { name: p.name })
+            : t('p2p.waiting', { name: p.name })
 
   onMount(() => {
     const timers: Record<string, number> = {}

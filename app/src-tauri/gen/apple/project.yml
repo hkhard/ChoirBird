@@ -72,7 +72,7 @@ targets:
         CFBundleShortVersionString: 0.1.0
         CFBundleVersion: "0.1.0"
         CFBundleDisplayName: ChoirBird
-        UIBackgroundModes: [audio]
+        UIBackgroundModes: [audio, remote-notification]
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: false
         # LIB-12 scan to PDF (Swedish in sv.lproj/InfoPlist.strings).
@@ -153,6 +153,10 @@ targets:
         ITSAppUsesNonExemptEncryption: false
     entitlements:
       path: cantor-app_iOS/cantor-app_iOS.entitlements
+      properties:
+        # COND-20: silent wake-up push. Export for the App Store turns it
+        # into "production".
+        aps-environment: development
     scheme:
       environmentVariables:
         RUST_BACKTRACE: full

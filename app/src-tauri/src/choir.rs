@@ -596,6 +596,17 @@ pub trait PeerSets {
     fn fetch(&self, s: &client::SetInfo) -> Result<(Vec<u8>, String), String>;
     /// Shares a signed bundle: (blake3, size, this device's endpoint id).
     fn share(&self, bytes: Vec<u8>) -> Result<(String, u64, String), String>;
+    /// This device's endpoint id, once the node runs.
+    fn me(&self) -> Option<String> {
+        None
+    }
+    /// This device's push token for wake-ups: (platform, token).
+    fn push(&self) -> Option<(String, String)> {
+        None
+    }
+    /// Devices were woken by push to serve `s`: give them time to come
+    /// online before fetching again.
+    fn after_wake(&self, _s: &client::SetInfo) {}
 }
 
 /// No peer-to-peer (tests and the legacy upload path).
@@ -619,6 +630,15 @@ impl PeerSets for AppPeers {
     }
     fn share(&self, bytes: Vec<u8>) -> Result<(String, u64, String), String> {
         crate::p2p::share(&self.0, bytes)
+    }
+    fn me(&self) -> Option<String> {
+        crate::p2p::me()
+    }
+    fn push(&self) -> Option<(String, String)> {
+        crate::p2p::push_token()
+    }
+    fn after_wake(&self, s: &client::SetInfo) {
+        crate::p2p::after_wake(&self.0, s)
     }
 }
 
@@ -652,16 +672,27 @@ pub fn choir_sync_peers<T: Transport>(
         // COND-20: a peer-to-peer set comes from a device that has it; this
         // device then tells the server it has it too, and serves it.
         let mut waiting: Vec<String> = Vec::new();
+        let cl = Client::new(&m.server, t);
+        // So this device can be woken to serve sets while in the background.
+        if let (Some(me), Some((platform, token))) = (peers.me(), peers.push()) {
+            let _ = cl.push_token(&m.device_key, &m.choir_id, &me, &platform, &token);
+        }
         let mut p2p = |s: &client::SetInfo| -> Result<Vec<u8>, String> {
-            match peers.fetch(s) {
+            // Nobody reachable: wake the devices that have it, then try once more.
+            let got = peers.fetch(s).or_else(|e| {
+                let woken = peers
+                    .me()
+                    .and_then(|me| cl.want(&m.device_key, &m.choir_id, &s.set_id, &me).ok())
+                    .unwrap_or(0);
+                if woken == 0 {
+                    return Err(e);
+                }
+                peers.after_wake(s);
+                peers.fetch(s)
+            });
+            match got {
                 Ok((b, me)) => {
-                    let _ = Client::new(&m.server, t).have(
-                        &m.device_key,
-                        &m.choir_id,
-                        &s.set_id,
-                        &s.blake3,
-                        &me,
-                    );
+                    let _ = cl.have(&m.device_key, &m.choir_id, &s.set_id, &s.blake3, &me);
                     Ok(b)
                 }
                 Err(e) => {
@@ -1909,6 +1940,12 @@ mod cond_e2e {
             if r.url.ends_with("/keys") {
                 return Err("offline".into());
             }
+            if r.url.ends_with("/want") {
+                return ok(serde_json::json!({"woken": 1}));
+            }
+            if r.url.ends_with("/push") {
+                return ok(serde_json::json!({"ok": true}));
+            }
             panic!("unexpected {} {}", r.method, r.url)
         }
     }
@@ -2027,6 +2064,100 @@ mod cond_e2e {
             "{:?}",
             r.errors
         );
+    }
+
+    /// COND-20: a member whose fetch fails asks the server to wake the
+    /// providers; once "woken" (reachable) the set arrives.
+    struct Sleepy<'a> {
+        me: NodePeers,
+        wakes_up: &'a NodePeers,
+        woken: std::cell::Cell<u32>,
+    }
+    impl PeerSets for Sleepy<'_> {
+        fn fetch(&self, s: &client::SetInfo) -> Result<(Vec<u8>, String), String> {
+            self.me.fetch(s)
+        }
+        fn share(&self, b: Vec<u8>) -> Result<(String, u64, String), String> {
+            self.me.share(b)
+        }
+        fn me(&self) -> Option<String> {
+            Some(self.me.node.id())
+        }
+        fn push(&self) -> Option<(String, String)> {
+            Some(("fcm".into(), "tok".into()))
+        }
+        fn after_wake(&self, _: &client::SetInfo) {
+            self.woken.set(self.woken.get() + 1);
+            self.me.node.add_peer_addr(self.wakes_up.loopback());
+        }
+    }
+
+    #[test]
+    fn cond_20_a_member_wakes_a_sleeping_provider_by_push_and_gets_the_set() {
+        let cp = paths("wakeconductor");
+        std::fs::write(cp.user.join("Ave.pdf"), b"%PDF-1.4 ave").unwrap();
+        let mut lib = store(&cp);
+        let sl = lib.create_setlist("Luciakonsert");
+        lib.setlist_mut(&sl).unwrap().items.push(SetItem::Score {
+            score: "1:Ave".into(),
+            start_page: None,
+            note: String::new(),
+        });
+        save_store(&lib).unwrap();
+        let mut st = ConductorState {
+            name: "Hans".into(),
+            server: "https://h.example".into(),
+            api_key: "K".into(),
+            choirs: vec![client::Choir {
+                choir_id: "ch1".into(),
+                name: "Kammarkören".into(),
+                rehearsal_secret: None,
+                code_step: None,
+                local: false,
+            }],
+            ..Default::default()
+        };
+        let key = st.key().unwrap().public();
+        let server = MetaOnly::default();
+        let phone = NodePeers::new(&cp.user.join("p2p"));
+        publish_peers(&cp, &mut st, &sl, "ch1", &server, Some(&phone)).unwrap();
+        let mp = paths("wakemember");
+        let mut ms = Memberships::default();
+        ms.add(
+            "https://h.example",
+            client::Joined {
+                choir_id: "ch1".into(),
+                choir_name: "Kammarkören".into(),
+                conductor_name: "Hans".into(),
+                conductor_key: key,
+                member_id: "m1".into(),
+                name: "Anna".into(),
+                part: "Alt".into(),
+                device_key: "D".into(),
+                conductor_keys: None,
+            },
+        );
+        ms.save(&memberships_path(&mp)).unwrap();
+        let member = Sleepy {
+            me: NodePeers::new(&mp.user.join("p2p")),
+            wakes_up: &phone,
+            woken: std::cell::Cell::new(0),
+        };
+        let r = choir_sync_peers(&mp, &server, &member);
+        assert_eq!(r.imported, vec!["Luciakonsert"], "{:?}", r.errors);
+        assert_eq!(member.woken.get(), 1);
+        let sent = server.sent.borrow();
+        let urls: Vec<&str> = sent.iter().map(|r| r.url.as_str()).collect();
+        let push = sent
+            .iter()
+            .find(|r| r.url.ends_with("/v1/choirs/ch1/push"))
+            .unwrap();
+        let b: serde_json::Value = serde_json::from_slice(&push.body).unwrap();
+        assert_eq!(b["platform"], "fcm");
+        assert_eq!(b["endpoint"], member.me.node.id().as_str());
+        let want = sent.iter().find(|r| r.url.ends_with("/want")).unwrap();
+        assert!(want.url.contains("/v1/choirs/ch1/sets/"), "{urls:?}");
+        assert!(want.body.len() < 200, "ids only");
     }
 
     #[test]

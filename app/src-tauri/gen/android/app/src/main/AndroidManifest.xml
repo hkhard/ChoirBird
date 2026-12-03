@@ -52,6 +52,15 @@
             android:theme="@android:style/Theme.Translucent.NoTitleBar"
             tools:replace="android:screenOrientation,android:theme" />
 
+        <!-- COND-20: silent wake-up push (FCM data message, ids only). -->
+        <service
+            android:name=".WakeService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
+
         <provider
           android:name="androidx.core.content.FileProvider"
           android:authorities="${applicationId}.fileprovider"

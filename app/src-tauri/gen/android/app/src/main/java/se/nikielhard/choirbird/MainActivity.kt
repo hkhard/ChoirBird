@@ -24,6 +24,8 @@ class MainActivity : TauriActivity() {
       WindowCompat.setDecorFitsSystemWindows(window, false)
     }
     super.onCreate(savedInstanceState)
+    // COND-20: hand the FCM token to Rust so other devices can wake this one.
+    WakeService.fetchToken(this)
   }
 
   override fun onWebViewCreate(webView: WebView) {

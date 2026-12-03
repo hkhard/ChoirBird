@@ -1,46 +1,110 @@
 //! COND-20: the device's peer-to-peer node (`cantor_p2p`) inside the app.
 //!
-//! One node per app, started at launch on Tauri's async runtime, so the
-//! device serves the sets it has while the app is open. Sets are fetched
-//! from the devices the clearinghouse lists, with progress sent to the UI
-//! as `p2p-progress` events.
+//! One node per process, started at launch on Tauri's async runtime, so
+//! the device serves the sets it has while the app is open. Sets are
+//! fetched from the devices the clearinghouse lists, with progress sent to
+//! the UI as `p2p-progress` events.
+//!
+//! Wake-up push: the OS starts or resumes the app for a silent push
+//! (`push_ios.rs`, `WakeService.kt`), which calls [`wake`]. The node is a
+//! process global so this also works when Android starts the process for a
+//! push without the UI.
 
 use std::path::PathBuf;
+use std::sync::{Mutex, OnceLock};
+use std::time::Duration;
 
 use cantor_choir::client::SetInfo;
 use cantor_p2p::{Node, Progress, Relay};
 use serde::Serialize;
-use tauri::{Emitter, Manager};
+use tauri::Emitter;
 use tokio::sync::OnceCell;
 
-/// The node, started once.
+/// Tauri state marker (the node itself is a process global).
 #[derive(Default)]
-pub struct P2p {
-    node: OnceCell<Result<Node, String>>,
-    dir: std::sync::OnceLock<PathBuf>,
+pub struct P2p;
+
+static NODE: OnceCell<Result<Node, String>> = OnceCell::const_new();
+static DIR: OnceLock<PathBuf> = OnceLock::new();
+/// This device's push token: (platform, token), set by the native side.
+static PUSH: Mutex<Option<(String, String)>> = Mutex::new(None);
+
+async fn node() -> Result<&'static Node, String> {
+    let dir = DIR.get().cloned().ok_or("peer-to-peer is not ready")?;
+    NODE.get_or_init(|| async move { Node::start(&dir, Relay::ChoirBird).await })
+        .await
+        .as_ref()
+        .map_err(|e| e.clone())
 }
 
-impl P2p {
-    async fn node(&self) -> Result<&Node, String> {
-        let dir = self.dir.get().cloned().ok_or("peer-to-peer is not ready")?;
-        self.node
-            .get_or_init(|| async move { Node::start(&dir, Relay::ChoirBird).await })
-            .await
-            .as_ref()
-            .map_err(|e| e.clone())
-    }
+/// Sets where the node keeps its data (`<user>/p2p`); the first call wins.
+pub fn set_user_dir(user: PathBuf) {
+    let _ = DIR.set(user.join("p2p"));
 }
 
 /// Starts the node in the background (data in `<user>/p2p`).
-pub fn start(app: &tauri::AppHandle, user: PathBuf) {
-    let p = app.state::<P2p>();
-    let _ = p.dir.set(user.join("p2p"));
-    let h = app.clone();
+pub fn start(_app: &tauri::AppHandle, user: PathBuf) {
+    set_user_dir(user);
     tauri::async_runtime::spawn(async move {
-        if let Err(e) = h.state::<P2p>().node().await {
+        if let Err(e) = node().await {
             log::warn!("p2p: {e}");
         }
     });
+}
+
+#[cfg_attr(not(any(target_os = "ios", target_os = "android")), allow(dead_code))]
+/// The native side got a push token ("apns", "apns-sandbox" or "fcm").
+pub fn set_push_token(platform: &str, token: &str) {
+    if let Ok(mut p) = PUSH.lock() {
+        *p = Some((platform.to_string(), token.to_string()));
+    }
+}
+
+pub fn push_token() -> Option<(String, String)> {
+    PUSH.lock().ok().and_then(|p| p.clone())
+}
+
+/// This device's endpoint id, if the node runs.
+pub fn me() -> Option<String> {
+    tauri::async_runtime::block_on(async { node().await.ok().map(|n| n.id()) })
+}
+
+#[cfg_attr(not(any(target_os = "ios", target_os = "android")), allow(dead_code))]
+/// How long a woken device stays up to serve (iOS gives about 30 s).
+pub const SERVE_AFTER_WAKE: Duration = Duration::from_secs(25);
+
+#[cfg_attr(not(any(target_os = "ios", target_os = "android")), allow(dead_code))]
+/// A wake-up push arrived: bring the node back online and keep serving for
+/// [`SERVE_AFTER_WAKE`]. Blocks; call from a background thread.
+pub fn wake() {
+    tauri::async_runtime::block_on(async {
+        match node().await {
+            Ok(n) => {
+                let online = n.wake(Duration::from_secs(10)).await;
+                log::info!("p2p: woken by push, online={online}");
+                tokio::time::sleep(SERVE_AFTER_WAKE).await;
+            }
+            Err(e) => log::warn!("p2p wake: {e}"),
+        }
+    });
+}
+
+/// After asking the server to wake providers: they need a few seconds to
+/// get the push and reconnect.
+pub fn after_wake(app: &tauri::AppHandle, s: &SetInfo) {
+    let _ = app.emit(
+        "p2p-progress",
+        SetProgress {
+            set_id: s.set_id.clone(),
+            name: s.name.clone(),
+            state: "waking",
+            bytes: 0,
+            size: s.size,
+            device: 0,
+            devices: s.providers.len(),
+        },
+    );
+    std::thread::sleep(Duration::from_secs(8));
 }
 
 /// Progress of one set, for the UI (`p2p-progress`).
@@ -48,7 +112,8 @@ pub fn start(app: &tauri::AppHandle, user: PathBuf) {
 pub struct SetProgress {
     pub set_id: String,
     pub name: String,
-    /// "connecting", "receiving", "done" or "waiting" (nobody online has it).
+    /// "connecting", "receiving", "done", "waking" (pushing the devices
+    /// that have it) or "waiting" (nobody online has it).
     pub state: &'static str,
     pub bytes: u64,
     pub size: u64,
@@ -71,7 +136,7 @@ pub fn fetch(app: &tauri::AppHandle, s: &SetInfo) -> Result<(Vec<u8>, String), S
     };
     let h = app.clone();
     let res = tauri::async_runtime::block_on(async {
-        let node = h.state::<P2p>().inner().node().await?;
+        let node = node().await?;
         let bytes = node
             .fetch(&s.blake3, &s.providers, |ev| {
                 match ev {
@@ -104,9 +169,9 @@ pub fn fetch(app: &tauri::AppHandle, s: &SetInfo) -> Result<(Vec<u8>, String), S
 
 /// Shares a signed bundle: returns (blake3, size, endpoint id).
 pub fn share(app: &tauri::AppHandle, bytes: Vec<u8>) -> Result<(String, u64, String), String> {
-    let h = app.clone();
+    let _ = app;
     tauri::async_runtime::block_on(async {
-        let node = h.state::<P2p>().inner().node().await?;
+        let node = node().await?;
         let s = node.share(bytes).await?;
         Ok((s.hash, s.size, node.id()))
     })

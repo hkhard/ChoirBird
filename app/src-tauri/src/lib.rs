@@ -24,6 +24,10 @@ mod guard;
 mod homr_recognizer;
 mod m4a;
 mod p2p;
+#[cfg(target_os = "android")]
+mod push_android;
+#[cfg(target_os = "ios")]
+mod push_ios;
 mod remote;
 mod scan;
 #[cfg_attr(not(feature = "homr"), allow(dead_code))]
@@ -3350,8 +3354,11 @@ pub fn run() {
             );
             // COND-20: the peer-to-peer node serves this device's sets
             // while the app is open.
-            app.manage(p2p::P2p::default());
+            app.manage(p2p::P2p);
             p2p::start(app.handle(), paths.user.clone());
+            // COND-20: a silent push wakes the app to serve sets.
+            #[cfg(target_os = "ios")]
+            push_ios::install();
             app.manage(paths);
             // Android: copy the bundled files out of the APK (the homr models
             // take seconds) only now that `Paths` is managed: the web view

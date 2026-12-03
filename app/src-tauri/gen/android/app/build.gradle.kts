@@ -97,9 +97,18 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-process:2.10.0")
     // LIB-12: document scanner (runs in Google Play services, on the device).
     implementation("com.google.android.gms:play-services-mlkit-document-scanner:16.0.0")
+    // COND-20: wake-up push (silent FCM data messages, ids only).
+    implementation(platform("com.google.firebase:firebase-bom:35.2.0"))
+    implementation("com.google.firebase:firebase-messaging")
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test.ext:junit:1.1.4")
     androidTestImplementation("androidx.test.espresso:espresso-core:3.5.0")
 }
 
 apply(from = file("tauri.build.gradle.kts"))
+
+// COND-20: Firebase config (git-ignored, from the Firebase console). Without
+// it the app builds and runs, only without wake-up pushes.
+if (file("google-services.json").exists()) {
+    apply(plugin = "com.google.gms.google-services")
+}
