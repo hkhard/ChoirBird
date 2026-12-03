@@ -118,3 +118,11 @@ Findings:
 
 Not yet tried: two physical devices, an iPad, mDNS between two machines,
 NAT hole punching across networks.
+
+### Two Macs, same Wi-Fi (owner, 2026-12-03)
+
+1.6 MB file, Mac mini -> MacBook Air: connected in 169 ms via the relay,
+then switched to the direct LAN path (`selected: ip:10.0.1.188`).
+Average 0.3 MB/s because most of the 5.4 s ran over the throttled relay
+before the switch. Each Mac asked once: firewall (incoming) and Desktop
+folder access (the spike writes to ~/Desktop).
