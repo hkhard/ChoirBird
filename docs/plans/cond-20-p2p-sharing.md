@@ -305,8 +305,10 @@ device). What was open was *who* may talk to a device and use the relay.
 - **Relay only for registered devices** (`server/relay`, reads the
   clearinghouse D1): an unregistered endpoint id gets ServerDeniesAuth.
   Yes is cached 5 min, no 30 s. The app calls `ensure_relay` right after
-  registering so a first refusal is retried at once. **Not deployed yet**:
-  1.2.2 apps register only on their next sync, so this goes out with 1.2.3.
+  registering so a first refusal is retried at once. Deployed 2026-12-03
+  with the 1.2.3 release (TestFlight build 316, Play internal 316).
+  Checked: p2pcli (unregistered id) was refused with "not a ChoirBird
+  device"; iroh backs off (10 tries in 9 s, gaps growing to 4 s).
 
-Not verified: a stranger being refused by a real app, the relay gate live,
-members and ConductorBird still getting sets after 1.2.3.
+Not verified: members and ConductorBird still getting sets on 1.2.3 (the
+app's own refusal of a stranger is covered only by the cantor-p2p test).
