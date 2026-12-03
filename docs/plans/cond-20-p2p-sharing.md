@@ -137,3 +137,11 @@ through the mobile carrier's NAT failed. So members on mobile data will
 depend on the relay, and its throughput decides the experience. Our own
 relay must be measured against a target of at least 5 MB/s per transfer
 (50 MB set in 10 s) before we pick Worker vs VPS.
+
+### Target revised (owner, 2026-12-03)
+
+Background sync of 2 to 5 minutes is fine if the app clearly shows that
+sync is running and progressing. Target: a 50 MB set in at most 5 min over
+the relay (at least 0.2 MB/s, aim 0.5 MB/s = under 2 min). Progress UI
+(per set: bytes done / total, from how many devices, "waiting for a
+device that has it") is a requirement, not polish.
