@@ -1,0 +1,35 @@
+name: p2p diag (COND-20)
+# Fetches one blob from given endpoint ids over the ChoirBird relay, with
+# iroh debug logs, from a runner on another network.
+on:
+  workflow_dispatch:
+    inputs:
+      hash:
+        description: blake3 hash
+        required: true
+      ids:
+        description: provider endpoint ids, space separated
+        required: true
+permissions:
+  contents: read
+jobs:
+  fetch:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Build
+        run: cargo build --release -p cantor-p2p --example p2pcli
+      - name: Fetch
+        env:
+          RUST_LOG: iroh=debug,iroh_relay=debug,cantor_p2p=debug
+          HASH: ${{ inputs.hash }}
+          IDS: ${{ inputs.ids }}
+        run: |
+          # shellcheck disable=SC2086
+          target/release/examples/p2pcli "$RUNNER_TEMP/p2p" fetch "$HASH" $IDS 2> iroh.log || true
+          grep -iE "relay|holepunch|path|conn" iroh.log | tail -200
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: iroh-log
+          path: iroh.log
