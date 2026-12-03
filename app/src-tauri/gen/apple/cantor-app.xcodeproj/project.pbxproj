@@ -35,9 +35,11 @@
 
 /* Begin PBXFileReference section */
 		04B5AA6279F1F4F6EF68C8D5 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		1214C03441F8BEDE060A7D4B /* push_ios.rs */ = {isa = PBXFileReference; path = push_ios.rs; sourceTree = "<group>"; };
 		1472A025A14A54FFF45ECCE4 /* main.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = main.mm; sourceTree = "<group>"; };
 		187087B8AD45B360EDEBEFFA /* AVFoundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = AVFoundation.framework; path = System/Library/Frameworks/AVFoundation.framework; sourceTree = SDKROOT; };
 		195F5CE3DF636AA81102071B /* p2p.rs */ = {isa = PBXFileReference; path = p2p.rs; sourceTree = "<group>"; };
+		21CF634FC25BF0886B8C3391 /* push_android.rs */ = {isa = PBXFileReference; path = push_android.rs; sourceTree = "<group>"; };
 		290A91F9CD34A955B5ACAB98 /* MetalKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = MetalKit.framework; path = System/Library/Frameworks/MetalKit.framework; sourceTree = SDKROOT; };
 		2E44A71E6478D1B37E3CFD97 /* assets */ = {isa = PBXFileReference; lastKnownFileType = folder; path = assets; sourceTree = SOURCE_ROOT; };
 		32708CEDD4B35779051957B2 /* m4a.rs */ = {isa = PBXFileReference; path = m4a.rs; sourceTree = "<group>"; };
@@ -144,6 +146,8 @@
 				32708CEDD4B35779051957B2 /* m4a.rs */,
 				CF6331A9FD49E328B65A700E /* main.rs */,
 				195F5CE3DF636AA81102071B /* p2p.rs */,
+				21CF634FC25BF0886B8C3391 /* push_android.rs */,
+				1214C03441F8BEDE060A7D4B /* push_ios.rs */,
 				A11BBE77188038AD7D143C34 /* remote.rs */,
 				953269484E188F350B9E5D19 /* scan_clean.rs */,
 				B4478AEA3DC3E8261E326227 /* scan.rs */,
@@ -237,14 +241,14 @@
 			path = "cantor-app_iOS";
 			sourceTree = "<group>";
 		};
-		"TEMP_2086C024-E442-4184-B745-CD065B9226B6" /* x86_64 */ = {
+		"TEMP_0B6587EE-03F8-46D4-8CC1-2CE67CB8CA2C" /* x86_64 */ = {
 			isa = PBXGroup;
 			children = (
 			);
 			path = x86_64;
 			sourceTree = "<group>";
 		};
-		"TEMP_B7FFCEFD-97F8-4149-BC6C-44880A9F8BBA" /* arm64 */ = {
+		"TEMP_A1D6237E-643A-42BF-AF8E-8B607076281A" /* arm64 */ = {
 			isa = PBXGroup;
 			children = (
 			);
