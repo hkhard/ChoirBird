@@ -6,5 +6,7 @@
   "compatibility_date": "2025-09-01",
   "workers_dev": true,
   "durable_objects": { "bindings": [{ "name": "HUB", "class_name": "Hub" }] },
+  // The clearinghouse database: only registered ChoirBird devices may relay.
+  "d1_databases": [{ "binding": "DB", "database_name": "choirbird-clearinghouse", "database_id": "2a608421-06f6-4109-96ff-53476e824cdb" }],
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Hub"] }]
 }

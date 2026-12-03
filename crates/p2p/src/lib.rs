@@ -257,6 +257,20 @@ impl Node {
         tokio::time::timeout(max, ep.online()).await.is_ok()
     }
 
+    /// After this device was registered with a choir: the relay accepts
+    /// only registered devices, so an earlier refusal is retried now
+    /// instead of after the reconnect back-off.
+    pub async fn ensure_relay(&self) {
+        let ep = self.router.endpoint();
+        if self.home.is_some()
+            && tokio::time::timeout(Duration::from_millis(1), ep.online())
+                .await
+                .is_err()
+        {
+            ep.network_change().await;
+        }
+    }
+
     /// Adds `bytes` (a signed set bundle) to the local store and keeps it
     /// served. Returns its hash and size to announce.
     pub async fn share(&self, bytes: Vec<u8>) -> Result<Shared, String> {

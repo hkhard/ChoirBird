@@ -607,6 +607,8 @@ pub trait PeerSets {
     /// Devices were woken by push to serve `s`: give them time to come
     /// online before fetching again.
     fn after_wake(&self, _s: &client::SetInfo) {}
+    /// This device was registered with a choir (the relay may now let it in).
+    fn registered(&self) {}
 }
 
 /// No peer-to-peer (tests and the legacy upload path).
@@ -686,6 +688,9 @@ impl PeerSets for AppPeers {
     fn after_wake(&self, s: &client::SetInfo) {
         crate::p2p::after_wake(&self.0, s)
     }
+    fn registered(&self) {
+        crate::p2p::ensure_relay()
+    }
 }
 
 #[cfg(test)]
@@ -723,7 +728,9 @@ pub fn choir_sync_peers<T: Transport>(
         // So the choir's devices serve this one (COND-20), and so it can be
         // woken to serve sets while in the background.
         if let Some(me) = peers.me() {
-            let _ = cl.endpoint(&m.device_key, &m.choir_id, &me);
+            if cl.endpoint(&m.device_key, &m.choir_id, &me).is_ok() {
+                peers.registered();
+            }
             if let Some((platform, token)) = peers.push() {
                 let _ = cl.push_token(&m.device_key, &m.choir_id, &me, &platform, &token);
             }

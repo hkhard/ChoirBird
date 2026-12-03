@@ -74,6 +74,16 @@ pub fn me() -> Option<String> {
 }
 
 #[cfg_attr(not(any(target_os = "ios", target_os = "android")), allow(dead_code))]
+/// This device was just registered with a choir: make sure the relay
+/// (which only accepts registered devices) is connected.
+pub fn ensure_relay() {
+    tauri::async_runtime::spawn(async {
+        if let Ok(n) = node().await {
+            n.ensure_relay().await;
+        }
+    });
+}
+
 /// How long a woken device stays up to serve (iOS gives about 30 s).
 pub const SERVE_AFTER_WAKE: Duration = Duration::from_secs(25);
 

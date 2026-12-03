@@ -21,12 +21,28 @@
 // One Durable Object ("hub") holds all sockets (hibernation API); the
 // endpoint id lives in each socket's attachment, so forwarding is a local
 // lookup.
+//
+// Only ChoirBird devices may use it: an endpoint id must be registered with
+// a choir in the clearinghouse (D1 table choir_endpoints, owner still in
+// the choir). Answers are cached for a few minutes per id.
 
 import { blake3 } from "@noble/hashes/blake3.js";
 
 export interface Env {
   HUB: DurableObjectNamespace;
+  /** The clearinghouse database (read only here). */
+  DB: D1Database;
 }
+
+/** An endpoint id whose owner still belongs to a choir (see the
+ *  clearinghouse's VALID_ENDPOINT). */
+const REGISTERED = `SELECT 1 AS ok FROM choir_endpoints e WHERE e.endpoint = ? AND (
+  (e.kind = 'member' AND EXISTS (SELECT 1 FROM members m WHERE m.id = e.owner AND m.choir_id = e.choir_id AND m.revoked = 0))
+  OR (e.kind = 'device' AND EXISTS (SELECT 1 FROM devices d JOIN choirs ch ON ch.conductor_id = d.conductor_id
+      WHERE d.id = e.owner AND d.revoked = 0 AND ch.id = e.choir_id))) LIMIT 1`;
+/** How long a yes (or no) about an endpoint id is trusted. */
+const KNOWN_MS = 5 * 60 * 1000;
+const UNKNOWN_MS = 30 * 1000;
 
 const T = {
   ServerChallenge: 0,
@@ -92,7 +108,28 @@ function deny(reason: string): Uint8Array {
 type Attach = { state: "auth"; challenge: string } | { state: "ok"; id: string };
 
 export class Hub implements DurableObject {
-  constructor(private ctx: DurableObjectState) {}
+  constructor(
+    private ctx: DurableObjectState,
+    private env: Env,
+  ) {}
+
+  /** endpoint id -> (registered, until). */
+  private known = new Map<string, { ok: boolean; until: number }>();
+
+  private async registered(id: string): Promise<boolean> {
+    const now = Date.now();
+    const hit = this.known.get(id);
+    if (hit && hit.until > now) return hit.ok;
+    let ok = false;
+    try {
+      ok = !!(await this.env.DB.prepare(REGISTERED).bind(id).first<{ ok: number }>());
+    } catch {
+      // Database unreachable: keep a known device working, refuse strangers.
+      ok = hit?.ok ?? false;
+    }
+    this.known.set(id, { ok, until: now + (ok ? KNOWN_MS : UNKNOWN_MS) });
+    return ok;
+  }
 
   async fetch(req: Request): Promise<Response> {
     const offered = (req.headers.get("Sec-WebSocket-Protocol") ?? "").split(",").map((s) => s.trim());
@@ -122,6 +159,10 @@ export class Hub implements DurableObject {
         return ws.close(1008, "auth");
       }
       const id = hex(auth.key);
+      if (!(await this.registered(id))) {
+        ws.send(deny("not a ChoirBird device"));
+        return ws.close(1008, "unknown endpoint");
+      }
       // One socket per endpoint id: the newest wins, as in iroh-relay.
       const old = this.find(id);
       if (old && old !== ws) old.close(1000, "same endpoint connected");

@@ -284,3 +284,29 @@ background wake-up and member-to-member fetch through it. The owner noted
 the first attempts take a while (two 20 s connect timeouts before the
 want); acceptable for now. Not verified: Android being woken (FCM token
 registered, no wake sent to it yet), cold launch, an app swiped away.
+
+## Securing the comms (2026-12-03, owner: focus)
+
+The transport was already end-to-end encrypted (QUIC, TLS 1.3, keys per
+device). What was open was *who* may talk to a device and use the relay.
+
+- **Who may fetch** (`cantor-p2p` `Access`): a device serves a blob only to
+  an endpoint id the clearinghouse lists for one of its choirs, and only a
+  hash that choir has (`GET /v1/choirs/:c/peers`, cached 10 min in
+  `cantor-choir` `PeerCache`; 401/403/404 empties it, offline keeps the
+  last answer). Single-blob get only: get_many, push and observe are off.
+  Test `cond_20_only_allowed_devices_get_a_set_and_only_their_choirs_sets`.
+- **Registration** (migration 0011 `choir_endpoints`): `POST .../endpoint`,
+  and have/push/want/announce register too. Removing a member deletes their
+  endpoints, providers and push tokens.
+- **No outside lookups**: iroh `presets::Minimal`, no n0 DNS or pkarr. The
+  relay URL goes in with each provider. Checked: the GitHub runner fetched
+  5 MB from the Mac through our relay in 3.8 s with no n0 lookup.
+- **Relay only for registered devices** (`server/relay`, reads the
+  clearinghouse D1): an unregistered endpoint id gets ServerDeniesAuth.
+  Yes is cached 5 min, no 30 s. The app calls `ensure_relay` right after
+  registering so a first refusal is retried at once. **Not deployed yet**:
+  1.2.2 apps register only on their next sync, so this goes out with 1.2.3.
+
+Not verified: a stranger being refused by a real app, the relay gate live,
+members and ConductorBird still getting sets after 1.2.3.
