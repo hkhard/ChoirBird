@@ -1,0 +1,24 @@
+name: p2p spike (COND-20)
+# Builds the spikes/p2p test program for Windows and macOS on demand.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Build
+        working-directory: spikes/p2p
+        run: cargo build --release
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: p2p-spike-${{ matrix.os }}
+          path: |
+            spikes/p2p/target/release/p2p-spike
+            spikes/p2p/target/release/p2p-spike.exe
+          if-no-files-found: error
