@@ -2214,7 +2214,10 @@ mod cond_e2e {
         assert!(want.url.contains("/v1/choirs/ch1/sets/"), "{urls:?}");
         assert!(want.body.len() < 200, "ids only");
         // The member registered its device with the choir (who may be served).
-        let ep = sent.iter().find(|r| r.url.ends_with("/v1/choirs/ch1/endpoint")).unwrap();
+        let ep = sent
+            .iter()
+            .find(|r| r.url.ends_with("/v1/choirs/ch1/endpoint"))
+            .unwrap();
         let b: serde_json::Value = serde_json::from_slice(&ep.body).unwrap();
         assert_eq!(b["endpoint"], member.me.node.id().as_str());
     }
