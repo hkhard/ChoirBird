@@ -119,6 +119,26 @@ const H = Number(process.env.H || 1133)
     }
   })
 
+  await step('lib_04 a status-bar tap (iOS cb-scroll-top) scrolls the library to the top', async () => {
+    const lib = page.locator('main.library')
+    await page.addStyleTag({ content: 'main.library ul.scores { margin-top: 1600px !important }' })
+    await page.evaluate(() => (document.head.lastElementChild.id = 'tallLib2'))
+    try {
+      await page.waitForTimeout(300)
+      await lib.evaluate((el) => el.scrollTo({ top: 600 }))
+      await page.waitForTimeout(300)
+      if ((await lib.evaluate((el) => el.scrollTop)) < 300) throw new Error('library not scrolled down')
+      await page.evaluate(() => window.dispatchEvent(new Event('cb-scroll-top')))
+      await page.waitForTimeout(1200)
+      const top = await lib.evaluate((el) => el.scrollTop)
+      if (top !== 0) throw new Error('library at ' + top + ' after the status-bar tap')
+    } finally {
+      await page.evaluate(() => document.getElementById('tallLib2')?.remove())
+      await lib.evaluate((el) => el.scrollTo({ top: 0 })).catch(() => {})
+      await page.waitForTimeout(200)
+    }
+  })
+
   await step('lib_03 metadata editor saves', async () => {
     await page.locator('ul.scores > li', { hasText: 'Lacrymosa' }).locator('button.info').click()
     await page.waitForSelector('.metasheet')

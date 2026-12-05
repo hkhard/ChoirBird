@@ -32,6 +32,8 @@ mod remote;
 mod scan;
 #[cfg_attr(not(feature = "homr"), allow(dead_code))]
 mod scan_clean;
+#[cfg(target_os = "ios")]
+mod scrolltop_ios;
 mod share;
 
 use cantor_audio::{Engine, Preset, SoundFontSynth};
@@ -3359,6 +3361,13 @@ pub fn run() {
             // COND-20: a silent push wakes the app to serve sets.
             #[cfg(target_os = "ios")]
             push_ios::install();
+            // A tap on the status bar scrolls the visible pane to the top.
+            #[cfg(target_os = "ios")]
+            for w in tauri::Manager::webview_windows(app).into_values() {
+                let _ = w.with_webview(|pv| {
+                    scrolltop_ios::install(pv.inner() as *mut objc2::runtime::AnyObject)
+                });
+            }
             app.manage(paths);
             // Android: copy the bundled files out of the APK (the homr models
             // take seconds) only now that `Paths` is managed: the web view
