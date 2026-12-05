@@ -1,6 +1,10 @@
 # COND-21: a conductor's rename and delete reach the members
 
-Status: built (2026-12-05), not yet released or tried on devices. Follows
+Status: built (2026-12-05), released in 1.2.4 (TestFlight 321, Play internal
+321). Checked on devices (owner, 2026-12-05): a rename and a delete in
+ConductorBird (Mac) both reached the iPhone. Not yet tried: the S10,
+shared-folder choirs, the setting without asking, a member's own name
+surviving a new version. Follows
 COND-20 (`cond-20-p2p-sharing.md`). PRD row COND-21 added.
 
 Owner's decisions (2026-12-05):
