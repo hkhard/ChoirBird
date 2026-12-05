@@ -310,5 +310,9 @@ device). What was open was *who* may talk to a device and use the relay.
   Checked: p2pcli (unregistered id) was refused with "not a ChoirBird
   device"; iroh backs off (10 tries in 9 s, gaps growing to 4 s).
 
-Not verified: members and ConductorBird still getting sets on 1.2.3 (the
-app's own refusal of a stranger is covered only by the cantor-p2p test).
+Checked on devices (owner, 2026-12-05): after updating to 1.2.3, a set went
+from ConductorBird (Mac) to the iPhone on local Wi-Fi. The clearinghouse
+listed both endpoints (iPhone as `member`, Mac as `device`).
+
+Not verified: mobile data (relay) on 1.2.3, the S10, and a real app refusing
+a stranger (covered only by the cantor-p2p test).
