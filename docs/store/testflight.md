@@ -80,6 +80,20 @@ Mozart's Lacrymosa is included so you can try it straight away.
 
 ChoirBird is free software (GNU AGPL-3.0). The source is linked in About ChoirBird › Licence.
 
+## What to Test (build 1.2.5)
+
+Svenska:
+• Nytt: lägg till noter inifrån en lista. Öppna listan och tryck "＋ Lägg till noter". Sök, bocka för flera (de läggs till i den ordning du bockar) eller importera nya filer direkt därifrån.
+• Rättat: tryck längst upp på skärmen (statusraden) för att rulla listan till början. Fungerade inte i 1.2.4.
+• Prova: gör en ny lista och fyll den med "＋ Lägg till noter". Rullar listan upp när du trycker på klockan överst?
+• Berätta vad som var svårt, gick fel eller saknas (skärmbild i TestFlight).
+
+English:
+• New: add scores from inside a setlist. Open the setlist and tap "＋ Add scores". Search, tick several (they are added in the order you tick them) or import new files right there.
+• Fixed: tap the top of the screen (the status bar) to scroll the list back to the start. It did not work in 1.2.4.
+• Try: make a new setlist and fill it with "＋ Add scores". Does the list scroll up when you tap the clock at the top?
+• Tell us what was hard, went wrong or is missing (screenshot in TestFlight).
+
 ## What to Test (build 1.2.4)
 
 Svenska:
