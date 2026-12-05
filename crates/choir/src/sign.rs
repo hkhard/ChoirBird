@@ -124,6 +124,96 @@ fn pass_message(choir: &str, exp: u64) -> String {
     format!("choirbird-join-pass\n{choir}\n{exp}")
 }
 
+/// COND-21: a conductor's rename or delete of a published set, signed so
+/// that neither the server nor anyone else can forge one. Travels as JSON
+/// through the clearinghouse (`change` of a set) or as a `.cantorchange`
+/// file in a shared folder.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetChange {
+    /// Public key, base64url.
+    pub key: String,
+    pub choir: String,
+    pub set: String,
+    /// At least the time of the change (COND-19), so it orders against
+    /// publishes from any of the conductor's computers.
+    pub version: u64,
+    /// "rename" or "delete".
+    pub op: String,
+    /// The new name (rename); empty for delete.
+    #[serde(default)]
+    pub name: String,
+    /// Signature, base64url.
+    pub sig: String,
+}
+
+/// What a [`SetChange`] does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChangeOp {
+    Rename(String),
+    Delete,
+}
+
+fn change_message(choir: &str, set: &str, version: u64, op: &str, name: &str) -> Vec<u8> {
+    format!("choirbird-set-change-v1\n{choir}\n{set}\n{version}\n{op}\n{name}").into_bytes()
+}
+
+impl SetChange {
+    /// The change, if its op is known.
+    pub fn op(&self) -> Option<ChangeOp> {
+        match self.op.as_str() {
+            "rename" if !self.name.trim().is_empty() => Some(ChangeOp::Rename(self.name.clone())),
+            "delete" => Some(ChangeOp::Delete),
+            _ => None,
+        }
+    }
+    /// Checks the signature against the trusted keys (base64url).
+    pub fn verify(&self, trusted: &[&str]) -> Result<ChangeOp, VerifyError> {
+        if !trusted.contains(&self.key.as_str()) {
+            return Err(VerifyError::UnknownKey);
+        }
+        let op = self
+            .op()
+            .ok_or_else(|| VerifyError::Bad(format!("change {}", self.op)))?;
+        let k: [u8; 32] = B64
+            .decode(&self.key)
+            .ok()
+            .and_then(|v| v.try_into().ok())
+            .ok_or_else(|| VerifyError::Bad("key".into()))?;
+        let k = VerifyingKey::from_bytes(&k).map_err(|e| VerifyError::Bad(e.to_string()))?;
+        let s: [u8; 64] = B64
+            .decode(&self.sig)
+            .ok()
+            .and_then(|v| v.try_into().ok())
+            .ok_or_else(|| VerifyError::Bad("signature".into()))?;
+        k.verify_strict(
+            &change_message(&self.choir, &self.set, self.version, &self.op, &self.name),
+            &Signature::from_bytes(&s),
+        )
+        .map_err(|_| VerifyError::Bad("signature".into()))?;
+        Ok(op)
+    }
+}
+
+impl ConductorKey {
+    /// COND-21: sign a rename or delete of set `set` in `choir`.
+    pub fn sign_change(&self, choir: &str, set: &str, version: u64, op: &ChangeOp) -> SetChange {
+        let (op, name) = match op {
+            ChangeOp::Rename(n) => ("rename", n.trim().to_string()),
+            ChangeOp::Delete => ("delete", String::new()),
+        };
+        let sig = self.0.sign(&change_message(choir, set, version, op, &name));
+        SetChange {
+            key: self.public(),
+            choir: choir.into(),
+            set: set.into(),
+            version,
+            op: op.into(),
+            name,
+            sig: B64.encode(sig.to_bytes()),
+        }
+    }
+}
+
 /// COND-11: the choir and expiry of a pass signed by `public`, or `None`.
 pub fn verify_pass(public: &str, pass: &str) -> Option<(String, u64)> {
     let mut it = pass.splitn(4, '.');
@@ -207,6 +297,40 @@ pub fn verify_bundle(bundle: &[u8], trusted: &[&str]) -> Result<Verified, Verify
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cond_21_a_change_signed_by_another_key_or_altered_is_refused() {
+        let k = ConductorKey::generate().unwrap();
+        let other = ConductorKey::generate().unwrap();
+        let pk = k.public();
+        let c = k.sign_change("ch1", "s1", 200, &ChangeOp::Rename("Jul".into()));
+        assert_eq!(c.verify(&[&pk]), Ok(ChangeOp::Rename("Jul".into())));
+        let d = k.sign_change("ch1", "s1", 300, &ChangeOp::Delete);
+        assert_eq!(d.verify(&[&pk]), Ok(ChangeOp::Delete));
+        // Another conductor's key is not trusted here.
+        let o = other.sign_change("ch1", "s1", 200, &ChangeOp::Delete);
+        assert_eq!(o.verify(&[&pk]), Err(VerifyError::UnknownKey));
+        // Altered fields break the signature (the server cannot edit one).
+        let edits: [fn(&mut SetChange); 5] = [
+            |c| c.name = "Påsk".into(),
+            |c| c.version += 1,
+            |c| c.set = "s2".into(),
+            |c| c.choir = "ch2".into(),
+            |c| c.op = "delete".into(),
+        ];
+        for f in edits {
+            let mut x = c.clone();
+            f(&mut x);
+            assert!(
+                matches!(x.verify(&[&pk]), Err(VerifyError::Bad(_))),
+                "{x:?}"
+            );
+        }
+        // Round trip through JSON (server and folder file).
+        let j = serde_json::to_string(&c).unwrap();
+        let back: SetChange = serde_json::from_str(&j).unwrap();
+        assert!(back.verify(&[&pk]).is_ok());
+    }
 
     #[test]
     fn cond_11_join_pass_verifies_only_with_its_conductor_and_text() {

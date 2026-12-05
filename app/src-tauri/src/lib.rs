@@ -3680,6 +3680,9 @@ pub fn run() {
             choir::conductor_delete_invite,
             choir::conductor_set_folder,
             choir::conductor_publish,
+            choir::conductor_is_published,
+            choir::conductor_set_renamed,
+            choir::conductor_unpublish,
             choir::conductor_open_mail
         ]))
         .build(tauri::generate_context!())

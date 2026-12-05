@@ -1321,6 +1321,69 @@ describe("COND-17 grace and retention offer", () => {
   });
 });
 
+describe("COND-21 a conductor's rename and delete (signed changes)", () => {
+  const H = (c: string) => c.repeat(64);
+  const K = "k".repeat(43);
+  const S = "s".repeat(86);
+  const announce = (key: string, choirId: string, setId: string, body: Json) =>
+    call("POST", `/v1/choirs/${choirId}/sets/${setId}/announce`, { key, body });
+  const change = (key: string, choirId: string, setId: string, body: Json) =>
+    call("POST", `/v1/choirs/${choirId}/sets/${setId}/change`, {
+      key,
+      body: { key: K, sig: S, choir: choirId, set: setId, name: "", ...body },
+    });
+  const list = async (key: string, choirId: string, q = "?changes=1") =>
+    (await (await call("GET", `/v1/choirs/${choirId}/sets${q}`, { key })).json()) as Json[];
+
+  it("cond_21 a rename keeps the bundle version and lists the signed change", async () => {
+    const { c, ch, m } = await setup();
+    await announce(c.key, ch.choir_id, "s", { name: "Jul", version: 10, blake3: H("a"), size: 5, endpoint: H("1") });
+    expect((await change(c.key, ch.choir_id, "s", { op: "rename", name: "Julkonsert", version: 20 })).status).toBe(200);
+    const [s] = await list(m.device_key, ch.choir_id);
+    expect(s).toMatchObject({ set_id: "s", name: "Julkonsert", version: 10, blake3: H("a"), deleted: false, providers: [H("1")] });
+    expect(s.change).toEqual({ key: K, choir: ch.choir_id, set: "s", version: 20, op: "rename", name: "Julkonsert", sig: S });
+    // Older apps see the new name but no change fields.
+    const [old] = await list(m.device_key, ch.choir_id, "");
+    expect(old.name).toBe("Julkonsert");
+    expect(old).not.toHaveProperty("change");
+  });
+
+  it("cond_21 a delete leaves a tombstone, drops providers and the hash, and old apps no longer see it", async () => {
+    const { c, ch, m } = await setup();
+    await announce(c.key, ch.choir_id, "s", { name: "Jul", version: 10, blake3: H("a"), size: 5, endpoint: H("1") });
+    expect((await change(c.key, ch.choir_id, "s", { op: "delete", version: 30 })).status).toBe(200);
+    const [s] = await list(m.device_key, ch.choir_id);
+    expect(s).toMatchObject({ set_id: "s", deleted: true, blake3: "", providers: [] });
+    expect(s.change).toMatchObject({ op: "delete", version: 30 });
+    expect(await list(m.device_key, ch.choir_id, "")).toEqual([]);
+    const peers = (await (await call("GET", `/v1/choirs/${ch.choir_id}/peers`, { key: m.device_key })).json()) as Json;
+    expect(peers.hashes).toEqual([]);
+    expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM set_providers WHERE choir_id = ?").bind(ch.choir_id).first<Json>()).toMatchObject({ n: 0 });
+    await expectError(await call("POST", `/v1/choirs/${ch.choir_id}/sets/s/have`, { key: m.device_key, body: { blake3: H("a"), endpoint: H("2") } }), 409, "stale");
+    // Publishing the set again (newer) brings it back as a normal set.
+    await expectError(await announce(c.key, ch.choir_id, "s", { name: "Jul", version: 30, blake3: H("b"), size: 5, endpoint: H("1") }), 409, "version_conflict");
+    expect((await announce(c.key, ch.choir_id, "s", { name: "Jul", version: 31, blake3: H("b"), size: 5, endpoint: H("1") })).status).toBe(200);
+    const [back] = await list(m.device_key, ch.choir_id);
+    expect(back).toMatchObject({ deleted: false, change: null, version: 31, blake3: H("b") });
+  });
+
+  it("cond_21 only the conductor changes a set, only newer, only about this set", async () => {
+    const { c, ch, m } = await setup();
+    await announce(c.key, ch.choir_id, "s", { name: "Jul", version: 10, blake3: H("a"), size: 5, endpoint: H("1") });
+    await expectError(await change(m.device_key, ch.choir_id, "s", { op: "delete", version: 20 }), 403);
+    await expectError(await change(c.key, ch.choir_id, "s", { op: "delete", version: 10 }), 409, "version_conflict");
+    await expectError(await change(c.key, ch.choir_id, "s", { op: "burn", version: 20 }), 400, "bad_op");
+    await expectError(await change(c.key, ch.choir_id, "s", { op: "rename", name: " ", version: 20 }), 400, "bad_name");
+    await expectError(await change(c.key, ch.choir_id, "s", { op: "delete", version: 20, set: "other" }), 400, "bad_change");
+    await expectError(await change(c.key, ch.choir_id, "s", { op: "delete", version: 20, sig: "" }), 400, "bad_change");
+    await expectError(await change(c.key, ch.choir_id, "none", { op: "delete", version: 20 }), 404);
+    expect((await change(c.key, ch.choir_id, "s", { op: "rename", name: "A", version: 20 })).status).toBe(200);
+    // A change must also beat the last change, and a publish must beat both.
+    await expectError(await change(c.key, ch.choir_id, "s", { op: "rename", name: "B", version: 15 }), 409, "version_conflict");
+    await expectError(await announce(c.key, ch.choir_id, "s", { name: "Jul", version: 20, blake3: H("b"), size: 5, endpoint: H("1") }), 409, "version_conflict");
+  });
+});
+
 describe("COND-20 peer-to-peer sets (metadata only)", () => {
   const H = (c: string) => c.repeat(64);
   const announce = (key: string, choirId: string, setId: string, body: Json) =>

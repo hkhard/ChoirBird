@@ -159,7 +159,22 @@ exports.setup = async function setup(page, dir) {
             store.setlists = store.setlists.filter((x) => !(x.origin && x.origin.set_id === sl.origin.set_id))
             store.setlists.push(sl)
           }
-          return { imported: incoming.map((s) => s.name), errors: [], setlists: incoming.map((s) => s.id) }
+          // COND-21: the conductor's renames and deletes (setlist only).
+          const renamed = []
+          const removed = []
+          for (const ch of store.choirChanges ?? []) {
+            const sl = store.setlists.find((x) => x.origin && x.origin.set_id === ch.set_id)
+            if (!sl) continue
+            if (ch.op === 'rename') {
+              renamed.push(`${sl.name} → ${ch.name}`)
+              sl.name = ch.name
+            } else {
+              removed.push(sl.name)
+              store.setlists = store.setlists.filter((x) => x !== sl)
+            }
+          }
+          store.choirChanges = []
+          return { imported: incoming.map((s) => s.name), errors: [], setlists: incoming.map((s) => s.id), removed, renamed }
         },
         conductor_info: () =>
           store.conductor ?? { registered: false, server: '', name: '', email: '', account_email: '', role: 'owner', public_key: 'PK', fingerprint: 'K7QM-2XPA', choirs: [] },
@@ -303,7 +318,21 @@ exports.setup = async function setup(page, dir) {
           store.conductor.choirs = store.conductor.choirs.filter((c) => c.choir_id !== choir)
           return store.conductor
         },
-        conductor_settings: () => store.conductorSettings ?? { code_step: 30, qr_join: true },
+        conductor_settings: () => store.conductorSettings ?? { code_step: 30, qr_join: true, on_delete: 'ask' },
+        // COND-21: rename and delete of a published setlist reach the choir.
+        conductor_is_published: ({ setlist }) => !!(store.published ?? {})[setlist],
+        conductor_set_renamed: ({ setlist, oldName }) => {
+          if (!(store.published ?? {})[setlist]) return false
+          store.changesSent = [...(store.changesSent ?? []), { op: 'rename', setlist, oldName, name: store.setlists.find((s) => s.id === setlist).name }]
+          return true
+        },
+        conductor_unpublish: ({ setlist }) => {
+          if (!(store.published ?? {})[setlist]) return false
+          store.changesSent = [...(store.changesSent ?? []), { op: 'delete', setlist }]
+          const { [setlist]: _, ...rest } = store.published
+          store.published = rest
+          return true
+        },
         conductor_save_settings: ({ settings }) => {
           if (![30, 60, 180].includes(settings.code_step)) throw 'the code interval must be 30 s, 1 min or 3 min'
           store.conductorSettings = { ...settings }

@@ -303,6 +303,11 @@ pub fn import_received_bundle(
             return Err("an older version of a set you already have".into());
         }
     }
+    // COND-21: the member's own name for this set, if they renamed it.
+    let local_name = origin.as_ref().and_then(|o| {
+        received_setlist(st, &o.choir_id, &o.set_id)
+            .map(|id| st.setlist(&id).map(|sl| sl.name.clone()))
+    });
     let got = cantor_library::bundle::import_bundle_with(
         &paths.user,
         st,
@@ -311,10 +316,86 @@ pub fn import_received_bundle(
         origin.clone(),
     )?;
     if let Some(o) = origin {
+        let sent = st
+            .setlist(&got.setlist_id)
+            .map(|sl| sl.name.clone())
+            .unwrap_or_default();
+        // A new version under the same name keeps the member's own name;
+        // a new name from the conductor wins.
+        if let Some(Some(mine)) = local_name {
+            if ms.conductor_name_of(&o.choir_id, &o.set_id) == Some(sent.as_str()) && mine != sent {
+                st.rename_setlist(&got.setlist_id, &mine);
+            }
+        }
+        ms.record_name(&o.choir_id, &o.set_id, &sent);
         ms.record(&o.choir_id, &o.set_id, o.version);
         ms.save(&memberships_path(paths))?;
     }
     Ok(got)
+}
+
+/// The local setlist received as set `set` of `choir`.
+fn received_setlist(st: &cantor_library::store::Store, choir: &str, set: &str) -> Option<String> {
+    st.setlists()
+        .iter()
+        .find(|sl| {
+            sl.origin
+                .as_ref()
+                .is_some_and(|o| o.choir_id == choir && o.set_id == set)
+        })
+        .map(|sl| sl.id.clone())
+}
+
+/// COND-21: apply the conductor's verified renames and deletes, oldest
+/// first. A delete removes only the setlist: its scores, annotations and
+/// practice settings stay.
+fn apply_changes(
+    paths: &Paths,
+    st: &mut cantor_library::store::Store,
+    mut changes: Vec<(cantor_choir::SetChange, cantor_choir::ChangeOp)>,
+    rep: &mut ChoirSyncReport,
+) -> Result<bool, String> {
+    if changes.is_empty() {
+        return Ok(false);
+    }
+    changes.sort_by_key(|(c, _)| c.version);
+    let mut ms = Memberships::load(&memberships_path(paths));
+    let mut touched = false;
+    for (c, op) in changes {
+        // A version this device got meanwhile (just imported) is newer.
+        let seen = ms
+            .get(&c.choir)
+            .and_then(|m| m.versions.get(&c.set).copied())
+            .unwrap_or(0);
+        if c.version <= seen {
+            continue;
+        }
+        let id = received_setlist(st, &c.choir, &c.set);
+        match op {
+            cantor_choir::ChangeOp::Rename(name) => {
+                if let Some(id) = &id {
+                    let old = st.setlist(id).map(|sl| sl.name.clone()).unwrap_or_default();
+                    if old != name && st.rename_setlist(id, &name) {
+                        rep.renamed.push(format!("{old} → {name}"));
+                        touched = true;
+                    }
+                }
+                ms.record_name(&c.choir, &c.set, &name);
+            }
+            cantor_choir::ChangeOp::Delete => {
+                if let Some(id) = &id {
+                    let name = st.setlist(id).map(|sl| sl.name.clone()).unwrap_or_default();
+                    if st.delete_setlist(id) {
+                        rep.removed.push(name);
+                        touched = true;
+                    }
+                }
+            }
+        }
+        ms.record(&c.choir, &c.set, c.version);
+    }
+    ms.save(&memberships_path(paths))?;
+    Ok(touched)
 }
 
 // ---------------------------------------------------------------- member
@@ -575,6 +656,10 @@ pub struct ChoirSyncReport {
     errors: Vec<String>,
     /// Setlist ids of the sets imported.
     setlists: Vec<String>,
+    /// COND-21: setlists the conductor removed (their scores stay).
+    removed: Vec<String>,
+    /// COND-21: setlists the conductor renamed, as "old → new".
+    renamed: Vec<String>,
 }
 
 /// COND-06/07: fetch new versions from the clearinghouse and the shared
@@ -719,6 +804,7 @@ pub fn choir_sync_peers<T: Transport>(
     }
     let ms = ms;
     let mut incoming: Vec<(String, Vec<u8>)> = Vec::new();
+    let mut changes = Vec::new();
     for m in &ms.choirs {
         // COND-20: a peer-to-peer set comes from a device that has it; this
         // device then tells the server it has it too, and serves it.
@@ -762,8 +848,11 @@ pub fn choir_sync_peers<T: Transport>(
                 }
             }
         };
-        match cantor_choir::pull(t, &ms, &m.choir_id, &mut p2p) {
-            Ok(sets) => incoming.extend(sets.into_iter().map(|(s, b)| (s.name, b))),
+        match cantor_choir::pull_all(t, &ms, &m.choir_id, &mut p2p) {
+            Ok(got) => {
+                incoming.extend(got.sets.into_iter().map(|(s, b)| (s.name, b)));
+                changes.extend(got.changes);
+            }
             Err(e) if e.status == 401 => rep.errors.push(format!(
                 "{}: the conductor has removed you or deleted the choir. The sets you have stay; choose Leave to remove the choir from this list",
                 m.choir_name
@@ -779,6 +868,7 @@ pub fn choir_sync_peers<T: Transport>(
                 ));
                 continue;
             };
+            changes.extend(cantor_choir::scan_folder_changes(&dir, &ms));
             for (p, b, _) in cantor_choir::scan_folder(&dir, &ms) {
                 let name = p
                     .file_stem()
@@ -804,7 +894,16 @@ pub fn choir_sync_peers<T: Transport>(
             Err(e) => rep.errors.push(format!("{name}: {e}")),
         }
     }
-    if !rep.imported.is_empty() {
+    // COND-21: after the new versions, so a rename or delete newer than
+    // a set this device just got still applies to it.
+    let changed = match apply_changes(paths, &mut st, changes, &mut rep) {
+        Ok(c) => c,
+        Err(e) => {
+            rep.errors.push(e);
+            false
+        }
+    };
+    if !rep.imported.is_empty() || changed {
         if let Err(e) = save_store(&st) {
             rep.errors.push(e);
         }
@@ -1800,6 +1899,104 @@ pub fn publish_peers<T: Transport>(
     Ok(rep)
 }
 
+/// COND-21: was `setlist` published to a choir (so deleting or renaming it
+/// may reach the members)?
+#[tauri::command]
+pub fn conductor_is_published(setlist: String, paths: State<'_, Paths>) -> bool {
+    need_conductor().is_ok()
+        && load_conductor(&conductor_path(&paths))
+            .published
+            .contains_key(&setlist)
+}
+
+/// COND-21: send the conductor's signed rename or delete of published
+/// `setlist` to its choir: the clearinghouse for a server choir, a
+/// `.cantorchange` file for a shared folder. `old_name` is the name the set
+/// had (its folder file). A delete forgets the publication, so publishing
+/// the setlist again makes a new set. Returns false if it was not published.
+pub fn change_published<T: Transport>(
+    st: &mut ConductorState,
+    setlist: &str,
+    op: cantor_choir::ChangeOp,
+    old_name: &str,
+    t: &T,
+) -> Result<bool, String> {
+    let Some(p) = st.published.get(setlist).cloned() else {
+        return Ok(false);
+    };
+    let local = st.choir(&p.choir_id).is_some_and(|c| c.local);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    // COND-19: at least now, so it orders against any computer's publish.
+    let version = now.max(p.version + 1);
+    let change = st
+        .signing_key(&p.choir_id)?
+        .sign_change(&p.choir_id, &p.set_id, version, &op);
+    if !local && st.registered() {
+        Client::new(&st.server, t)
+            .change(&st.api_key, &change)
+            .map_err(err)?;
+    }
+    if let Some(f) = st.folders.get(&p.choir_id) {
+        cantor_choir::write_change_to_folder(
+            std::path::Path::new(&expand_home(f)),
+            old_name,
+            &change,
+        )?;
+    }
+    match op {
+        cantor_choir::ChangeOp::Rename(_) => {
+            st.mark_published(setlist, cantor_choir::PublishedSet { version, ..p });
+        }
+        cantor_choir::ChangeOp::Delete => {
+            st.published.remove(setlist);
+        }
+    }
+    Ok(true)
+}
+
+/// COND-21: the conductor renamed published `setlist` (from `old_name`):
+/// the members' copies follow.
+#[tauri::command]
+pub async fn conductor_set_renamed(
+    setlist: String,
+    old_name: String,
+    app: tauri::AppHandle,
+) -> Result<bool, String> {
+    join_conductor(with_conductor(&app, false, move |paths, st| {
+        let Some(name) = store(paths).setlist(&setlist).map(|sl| sl.name.clone()) else {
+            return Ok(false);
+        };
+        if name == old_name {
+            return Ok(false);
+        }
+        change_published(
+            st,
+            &setlist,
+            cantor_choir::ChangeOp::Rename(name),
+            &old_name,
+            &Http,
+        )
+    }))
+    .await
+}
+
+/// COND-21: remove published `setlist` from the choir's devices (call
+/// before deleting it here).
+#[tauri::command]
+pub async fn conductor_unpublish(setlist: String, app: tauri::AppHandle) -> Result<bool, String> {
+    join_conductor(with_conductor(&app, false, move |paths, st| {
+        let name = store(paths)
+            .setlist(&setlist)
+            .map(|sl| sl.name.clone())
+            .unwrap_or_default();
+        change_published(st, &setlist, cantor_choir::ChangeOp::Delete, &name, &Http)
+    }))
+    .await
+}
+
 /// COND-04..08 end to end: the real HTTP transport against a running
 /// clearinghouse (`tools/choir_e2e.sh` starts `wrangler dev`). Skipped
 /// unless `CHOIRBIRD_E2E_SERVER` and `CHOIRBIRD_E2E_CODE` are set.
@@ -1974,6 +2171,9 @@ mod cond_e2e {
                 serde_json::from_slice(&r.body).unwrap_or(serde_json::Value::Null);
             if r.url.ends_with("/announce") {
                 let set = r.url.rsplit('/').nth(1).unwrap().to_string();
+                self.sets
+                    .borrow_mut()
+                    .retain(|s| s["set_id"] != set.as_str());
                 self.sets.borrow_mut().push(serde_json::json!({
                     "set_id": set, "name": body["name"], "version": body["version"],
                     "blake3": body["blake3"], "size": body["size"],
@@ -1992,8 +2192,26 @@ mod cond_e2e {
                     .push(body["endpoint"].clone());
                 return ok(serde_json::json!({"ok": true}));
             }
-            if r.url.ends_with("/sets") {
+            if r.url.ends_with("/sets?changes=1") {
                 return ok(serde_json::Value::Array(self.sets.borrow().clone()));
+            }
+            // COND-21: a signed rename or delete, kept as the server does.
+            if r.url.ends_with("/change") {
+                let set = r.url.rsplit('/').nth(1).unwrap().to_string();
+                let mut sets = self.sets.borrow_mut();
+                let s = sets
+                    .iter_mut()
+                    .find(|s| s["set_id"] == set.as_str())
+                    .unwrap();
+                if body["op"] == "rename" {
+                    s["name"] = body["name"].clone();
+                } else {
+                    s["deleted"] = true.into();
+                    s["blake3"] = "".into();
+                    s["providers"] = serde_json::json!([]);
+                }
+                s["change"] = body.clone();
+                return ok(serde_json::json!({"ok": true}));
             }
             if r.url.ends_with("/keys") {
                 return Err("offline".into());
@@ -2125,6 +2343,105 @@ mod cond_e2e {
             r.errors[0].starts_with("Julkonsert: waiting for a device"),
             "{:?}",
             r.errors
+        );
+    }
+
+    #[test]
+    fn cond_21_a_conductors_rename_and_delete_reach_the_member() {
+        let cp = paths("c21conductor");
+        std::fs::write(cp.user.join("Ave.pdf"), b"%PDF-1.4 ave").unwrap();
+        let mut lib = store(&cp);
+        let sl = lib.create_setlist("Julkonsert");
+        lib.setlist_mut(&sl).unwrap().items.push(SetItem::Score {
+            score: "1:Ave".into(),
+            start_page: None,
+            note: String::new(),
+        });
+        save_store(&lib).unwrap();
+        let mut st = ConductorState {
+            name: "Hans".into(),
+            server: "https://h.example".into(),
+            api_key: "K".into(),
+            choirs: vec![client::Choir {
+                choir_id: "ch1".into(),
+                name: "Kammarkören".into(),
+                rehearsal_secret: None,
+                code_step: None,
+                local: false,
+            }],
+            ..Default::default()
+        };
+        let key = st.key().unwrap().public();
+        let server = MetaOnly::default();
+        let conductor = NodePeers::new(&cp.user.join("p2p"));
+        publish_peers(&cp, &mut st, &sl, "ch1", &server, Some(&conductor)).unwrap();
+        let mp = paths("c21member");
+        let mut ms = Memberships::default();
+        ms.add(
+            "https://h.example",
+            client::Joined {
+                choir_id: "ch1".into(),
+                choir_name: "Kammarkören".into(),
+                conductor_name: "Hans".into(),
+                conductor_key: key,
+                member_id: "m1".into(),
+                name: "Anna".into(),
+                part: "Alt".into(),
+                device_key: "D".into(),
+                conductor_keys: None,
+            },
+        );
+        ms.save(&memberships_path(&mp)).unwrap();
+        let member = NodePeers::new(&mp.user.join("p2p"));
+        member.node.add_peer_addr(conductor.loopback());
+        let r = choir_sync_peers(&mp, &server, &member);
+        assert_eq!(r.imported, vec!["Julkonsert"], "{:?}", r.errors);
+        let mine = r.setlists[0].clone();
+
+        // The conductor renames: only a signed change travels.
+        let mut lib = store(&cp);
+        lib.rename_setlist(&sl, "Julkonsert 2026");
+        save_store(&lib).unwrap();
+        let n = server.sent.borrow().len();
+        let ren = cantor_choir::ChangeOp::Rename("Julkonsert 2026".into());
+        assert!(change_published(&mut st, &sl, ren, "Julkonsert", &server).unwrap());
+        assert!(server.sent.borrow()[n].body.len() < 1000, "metadata only");
+        let r = choir_sync_peers(&mp, &server, &member);
+        assert!(r.imported.is_empty(), "no bundle again: {:?}", r.imported);
+        assert_eq!(r.renamed, vec!["Julkonsert → Julkonsert 2026"]);
+        assert_eq!(store(&mp).setlist(&mine).unwrap().name, "Julkonsert 2026");
+
+        // The member names it their own way; a new version under the same
+        // name keeps it.
+        let mut ml = store(&mp);
+        ml.rename_setlist(&mine, "Min jul");
+        save_store(&ml).unwrap();
+        publish_peers(&cp, &mut st, &sl, "ch1", &server, Some(&conductor)).unwrap();
+        let r = choir_sync_peers(&mp, &server, &member);
+        assert_eq!(r.imported.len(), 1, "{:?}", r.errors);
+        assert_eq!(store(&mp).setlist(&mine).unwrap().name, "Min jul");
+
+        // The conductor deletes it from the choir: the setlist goes, the
+        // score stays in the member's library.
+        assert!(change_published(
+            &mut st,
+            &sl,
+            cantor_choir::ChangeOp::Delete,
+            "Julkonsert 2026",
+            &server
+        )
+        .unwrap());
+        assert!(!st.published.contains_key(&sl));
+        let r = choir_sync_peers(&mp, &server, &member);
+        assert_eq!(r.removed, vec!["Min jul"], "{:?}", r.errors);
+        let ml = store(&mp);
+        assert!(ml.setlist(&mine).is_none());
+        assert!(mp.user.join("Ave.pdf").exists(), "the score stays");
+        // Nothing more the next time; an unpublished setlist has no change.
+        let r = choir_sync_peers(&mp, &server, &member);
+        assert!(r.removed.is_empty() && r.renamed.is_empty() && r.imported.is_empty());
+        assert!(
+            !change_published(&mut st, &sl, cantor_choir::ChangeOp::Delete, "x", &server).unwrap()
         );
     }
 

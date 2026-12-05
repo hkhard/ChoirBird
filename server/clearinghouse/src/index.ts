@@ -875,11 +875,15 @@ async function route(req: Request, env: Env): Promise<Response> {
 
     if (sub === "sets" && r.length === 3 && m === "GET") {
       await choirReader(req, env, choirId);
+      // COND-21: `?changes=1` (apps since 1.2.4) also lists deleted sets as
+      // tombstones, and each set's signed change; older apps see neither.
+      const changes = url.searchParams.get("changes") === "1";
       const rows = await env.DB.prepare(
-        "SELECT id AS set_id, name, version, sha256, size, updated, blake3 FROM sets WHERE choir_id = ? ORDER BY name",
+        `SELECT id AS set_id, name, version, sha256, size, updated, blake3, deleted, change FROM sets
+         WHERE choir_id = ? ${changes ? "" : "AND deleted = 0"} ORDER BY name`,
       )
         .bind(choirId)
-        .all<Record<string, unknown> & { set_id: string; blake3: string | null }>();
+        .all<Record<string, unknown> & { set_id: string; blake3: string | null; deleted: number; change: string | null }>();
       // COND-20: who has each set (newest first), for peer-to-peer fetch.
       const prov = await env.DB.prepare(
         "SELECT set_id, endpoint, blake3 FROM set_providers WHERE choir_id = ? ORDER BY updated DESC",
@@ -887,8 +891,9 @@ async function route(req: Request, env: Env): Promise<Response> {
         .bind(choirId)
         .all<{ set_id: string; endpoint: string; blake3: string }>();
       return json(
-        rows.results.map((s) => ({
+        rows.results.map(({ deleted, change, ...s }) => ({
           ...s,
+          ...(changes ? { deleted: deleted === 1, change: change ? (JSON.parse(change) as unknown) : null } : {}),
           blake3: s.blake3 ?? "",
           providers: prov.results
             .filter((p) => p.set_id === s.set_id && p.blake3 === s.blake3)
@@ -958,7 +963,7 @@ async function route(req: Request, env: Env): Promise<Response> {
       const endpoint = hex64(b.endpoint, "endpoint");
       const size = Number(b.size);
       if (!Number.isInteger(size) || size < 1) fail(400, "bad_size", "size must be a positive integer.");
-      const prev = await env.DB.prepare("SELECT version FROM sets WHERE choir_id = ? AND id = ?")
+      const prev = await env.DB.prepare("SELECT max(version, change_version) AS version FROM sets WHERE choir_id = ? AND id = ?")
         .bind(choirId, setId)
         .first<{ version: number }>();
       if (prev && version <= prev.version)
@@ -967,7 +972,8 @@ async function route(req: Request, env: Env): Promise<Response> {
         env.DB.prepare(
           `INSERT INTO sets (choir_id, id, name, version, sha256, size, updated, blake3) VALUES (?, ?, ?, ?, '', ?, ?, ?)
            ON CONFLICT (choir_id, id) DO UPDATE SET name = excluded.name, version = excluded.version,
-           sha256 = '', size = excluded.size, updated = excluded.updated, blake3 = excluded.blake3`,
+           sha256 = '', size = excluded.size, updated = excluded.updated, blake3 = excluded.blake3,
+           deleted = 0, change = NULL`,
         ).bind(choirId, setId, name, version, size, now(), blake3),
         env.DB.prepare("DELETE FROM set_providers WHERE choir_id = ? AND set_id = ? AND blake3 != ?").bind(
           choirId,
@@ -980,6 +986,46 @@ async function route(req: Request, env: Env): Promise<Response> {
       // An older uploaded copy of this set must not linger (copyright).
       await store(env).delete(r2Key(choirId, setId));
       return json({ set_id: setId, version, blake3, size });
+    }
+
+    // COND-21: POST .../sets/:set/change (conductor): a rename or delete,
+    // signed by the conductor. The members verify the signature; the
+    // server checks only that it is about this set and newer than anything
+    // before it, and keeps it (a deleted set stays as a tombstone).
+    if (sub === "sets" && r.length === 5 && p(5) === "change" && m === "POST") {
+      const setId = checkId(p(4), "set");
+      const c = await conductorOnly(req, env);
+      await ownChoir(env, c, choirId);
+      const b = await readJson(req);
+      const op = b.op;
+      if (op !== "rename" && op !== "delete") fail(400, "bad_op", "op must be rename or delete.");
+      if (b.choir !== choirId || b.set !== setId) fail(400, "bad_change", "The change is about another set.");
+      const version = Number(b.version);
+      if (!Number.isInteger(version) || version < 1) fail(400, "bad_version", "version must be a positive integer.");
+      const name = typeof b.name === "string" ? b.name.trim() : "";
+      if (op === "rename" && (!name || name.length > 200)) fail(400, "bad_name", "name is required (max 200 characters).");
+      for (const f of ["key", "sig"] as const)
+        if (typeof b[f] !== "string" || !/^[A-Za-z0-9_-]{20,100}$/.test(b[f] as string)) fail(400, "bad_change", `${f} is missing.`);
+      const prev = await env.DB.prepare("SELECT max(version, change_version) AS version FROM sets WHERE choir_id = ? AND id = ?")
+        .bind(choirId, setId)
+        .first<{ version: number }>();
+      if (!prev) fail(404, "not_found", "No such set.");
+      if (version <= prev!.version) fail(409, "version_conflict", `Version must be higher than ${prev!.version}.`);
+      const change = JSON.stringify({ key: b.key, choir: choirId, set: setId, version, op, name: op === "rename" ? name : "", sig: b.sig });
+      if (op === "rename") {
+        await env.DB.prepare("UPDATE sets SET name = ?, change = ?, change_version = ?, updated = ? WHERE choir_id = ? AND id = ?")
+          .bind(name, change, version, now(), choirId, setId)
+          .run();
+      } else {
+        await env.DB.batch([
+          env.DB.prepare(
+            "UPDATE sets SET deleted = 1, blake3 = NULL, sha256 = '', size = 0, change = ?, change_version = ?, updated = ? WHERE choir_id = ? AND id = ?",
+          ).bind(change, version, now(), choirId, setId),
+          env.DB.prepare("DELETE FROM set_providers WHERE choir_id = ? AND set_id = ?").bind(choirId, setId),
+        ]);
+        await store(env).delete(r2Key(choirId, setId));
+      }
+      return json({ ok: true });
     }
 
     // COND-20: POST .../sets/:set/want (member or conductor): this device
@@ -1068,7 +1114,7 @@ async function route(req: Request, env: Env): Promise<Response> {
         const bytes = await req.arrayBuffer();
         if (bytes.byteLength > limit) fail(413, "too_large", "Bundle is too large.");
         if (bytes.byteLength === 0) fail(400, "empty_body", "Bundle is empty.");
-        const prev = await env.DB.prepare("SELECT version FROM sets WHERE choir_id = ? AND id = ?")
+        const prev = await env.DB.prepare("SELECT max(version, change_version) AS version FROM sets WHERE choir_id = ? AND id = ?")
           .bind(choirId, setId)
           .first<{ version: number }>();
         if (prev && version <= prev.version)
@@ -1078,7 +1124,7 @@ async function route(req: Request, env: Env): Promise<Response> {
         await env.DB.prepare(
           `INSERT INTO sets (choir_id, id, name, version, sha256, size, updated) VALUES (?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT (choir_id, id) DO UPDATE SET name = excluded.name, version = excluded.version,
-           sha256 = excluded.sha256, size = excluded.size, updated = excluded.updated`,
+           sha256 = excluded.sha256, size = excluded.size, updated = excluded.updated, deleted = 0, change = NULL`,
         )
           .bind(choirId, setId, name, version, sha, bytes.byteLength, now())
           .run();

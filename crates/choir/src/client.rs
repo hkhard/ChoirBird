@@ -181,6 +181,12 @@ pub struct SetInfo {
     /// COND-20: endpoint ids of devices that have this version.
     #[serde(default)]
     pub providers: Vec<String>,
+    /// COND-21: the conductor deleted the set (a tombstone: no bundle).
+    #[serde(default)]
+    pub deleted: bool,
+    /// COND-21: the conductor's latest signed rename or delete.
+    #[serde(default)]
+    pub change: Option<crate::sign::SetChange>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -666,7 +672,30 @@ impl<'a, T: Transport> Client<'a, T> {
 
     pub fn sets(&self, key: &str, choir: &str) -> Result<Vec<SetInfo>, ApiError> {
         need_id(choir)?;
-        self.json("GET", &format!("/v1/choirs/{choir}/sets"), Some(key), None)
+        // COND-21: with deleted sets (tombstones) and signed changes.
+        self.json(
+            "GET",
+            &format!("/v1/choirs/{choir}/sets?changes=1"),
+            Some(key),
+            None,
+        )
+    }
+
+    /// COND-21: send the conductor's signed rename or delete of a set.
+    pub fn change(&self, key: &str, c: &crate::sign::SetChange) -> Result<(), ApiError> {
+        need_id(&c.choir)?;
+        need_id(&c.set)?;
+        let _: serde_json::Value = self.json(
+            "POST",
+            &format!("/v1/choirs/{}/sets/{}/change", c.choir, c.set),
+            Some(key),
+            Some(serde_json::to_value(c).map_err(|e| ApiError {
+                status: 0,
+                code: "json".into(),
+                message: e.to_string(),
+            })?),
+        )?;
+        Ok(())
     }
 
     /// COND-20: announce `version` of set `set`, shared peer to peer from

@@ -614,7 +614,12 @@
       if (r?.folder && r.changed) notice = t('sync.done', { sent: r.sent, received: r.received })
       // COND-06/07: new versions from the conductor (no network unless joined).
       const c = await api.choirSync().catch(() => null)
-      if (c?.imported.length) notice = t('choir.synced', { sets: c.imported.join(', ') })
+      const said = [
+        c?.imported.length ? t('choir.synced', { sets: c.imported.join(', ') }) : '',
+        c?.renamed.length ? t('choir.renamed', { sets: c.renamed.join(', ') }) : '',
+        c?.removed.length ? t('choir.removed', { sets: c.removed.join(', ') }) : '',
+      ].filter(Boolean)
+      if (said.length) notice = said.join(' ')
       await onrefresh()
       await reload()
     }
@@ -779,6 +784,20 @@
   }
 
   async function deleteList(sl: Setlist) {
+    // COND-21: a setlist sent to a choir may go from the singers' devices
+    // too (Settings > General: ask, remove or keep).
+    let unpublish = false
+    // Answering the choir question already confirms the delete.
+    let asked = false
+    if (isConductor() && (await api.conductorIsPublished(sl.id).catch(() => false))) {
+      const how = (await api.conductorSettings().catch(() => null))?.on_delete ?? 'ask'
+      if (how === 'ask') {
+        const c = await choose(t('set.unpublishAsk', { name: sl.name }), [{ label: t('set.unpublishRemove'), danger: true }, { label: t('set.unpublishKeep') }])
+        if (c === null) return
+        unpublish = c === 0
+        asked = true
+      } else unpublish = how === 'remove'
+    }
     // SET-01: also offer to delete the scores no other list has.
     const own = await api.setlistOwnScores(sl.id)
     let withScores = false
@@ -790,7 +809,15 @@
       )
       if (c === null) return
       withScores = c === 1
-    } else if (!(await confirmBox(t('set.deleteConfirm', { name: sl.name })))) return
+    } else if (!asked && !(await confirmBox(t('set.deleteConfirm', { name: sl.name })))) return
+    if (unpublish) {
+      try {
+        await api.conductorUnpublish(sl.id)
+      } catch (e) {
+        notice = t('set.unpublishFailed', { e: String(e) })
+        return
+      }
+    }
     await api.deleteSetlist(sl.id, withScores)
     tab = ''
     if (drill === sl.id) drill = null
@@ -801,7 +828,10 @@
   async function renameList(sl: Setlist) {
     const name = (await ask(t('set.rename'), sl.name))?.trim()
     if (!name || name === sl.name) return
+    const old = sl.name
     await api.renameSetlist(sl.id, name)
+    // COND-21: a setlist sent to a choir is renamed on the singers' devices.
+    if (isConductor()) await api.conductorSetRenamed(sl.id, old).catch((e) => (notice = t('set.renameFailed', { e: String(e) })))
     await reload()
   }
 

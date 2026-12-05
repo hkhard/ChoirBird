@@ -1824,6 +1824,70 @@ const H = Number(process.env.H || 1133)
     await setEdition('choir')
   })
 
+  await step('cond_21 a published setlist: its rename reaches the choir, and deleting it asks whether to remove it from the singers', async () => {
+    await setEdition('conductor')
+    await page.evaluate(() => {
+      const it = (score) => ({ kind: 'score', score, start_page: null, note: '' })
+      window.__store.setlists.push({ id: 'pub', name: 'Adventskonsert', items: [it('1:Lacrymosa')] })
+      window.__store.setlists.push({ id: 'pub2', name: 'Luciakonsert', items: [it('1:Lacrymosa')] })
+      window.__store.published = { ...(window.__store.published ?? {}), pub: 1, pub2: 1 }
+      window.__store.changesSent = []
+    })
+    await page.reload()
+    await page.click('[role=tab] >> text=Adventskonsert')
+    await page.click('.libbar button:has-text("Rename")')
+    await page.fill('.dlg input', 'Advent 2026')
+    await page.click('.dlg button.primary')
+    await page.waitForSelector('h2.setname >> text=Advent 2026')
+    await page.waitForFunction(() => window.__store.changesSent.some((c) => c.op === 'rename' && c.oldName === 'Adventskonsert' && c.name === 'Advent 2026'))
+    // Delete asks first (setting "Ask"); "Only here" keeps it with the choir.
+    await page.click('.libbar button:has-text("Delete")')
+    await page.waitForSelector('.dlg >> text=was sent to the choir')
+    await shot('92-cond21-delete-ask')
+    await page.click('.dlg button:has-text("Only here")')
+    await page.waitForFunction(() => !window.__store.setlists.some((s) => s.id === 'pub'))
+    if (await page.evaluate(() => window.__store.changesSent.some((c) => c.op === 'delete'))) throw new Error('kept setlist was removed from the choir')
+    // "Remove from the choir too" sends the signed delete first.
+    await page.click('[role=tab] >> text=Luciakonsert')
+    await page.click('.libbar button:has-text("Delete")')
+    await page.click('.dlg button:has-text("Remove from the choir too")')
+    await page.waitForFunction(() => !window.__store.setlists.some((s) => s.id === 'pub2'))
+    if (!(await page.evaluate(() => window.__store.changesSent.some((c) => c.op === 'delete' && c.setlist === 'pub2')))) throw new Error('delete not sent to the choir')
+    // The setting decides without asking.
+    await page.evaluate(() => {
+      window.__store.setlists.push({ id: 'pub3', name: 'Vårsoaré', items: [] })
+      window.__store.published = { ...window.__store.published, pub3: 1 }
+    })
+    await page.evaluate(() => window.__emit('open-settings', null))
+    await page.waitForSelector('.settings h3 >> text=General')
+    await page.click('.settings [role=radiogroup][aria-labelledby=ondel-l] button:has-text("Remove from the choir")')
+    await page.waitForSelector('.settings [role=status] >> text=Saved')
+    await page.click('.settings button.close')
+    await page.reload()
+    await page.click('[role=tab] >> text=Vårsoaré')
+    await page.click('.libbar button:has-text("Delete")')
+    // No choir question, only the usual confirmation.
+    await page.waitForSelector('.dlg >> text=Delete the setlist "Vårsoaré"? The scores stay.')
+    await page.click('.dlg button.primary')
+    await page.waitForFunction(() => !window.__store.setlists.some((s) => s.id === 'pub3'))
+    if (!(await page.evaluate(() => window.__store.changesSent.some((c) => c.op === 'delete' && c.setlist === 'pub3')))) throw new Error('setting did not remove from the choir')
+    await page.evaluate(() => (window.__store.conductorSettings = null))
+    await setEdition('choir')
+  })
+
+  await step('cond_21 a member hears of the conductor\'s rename and delete at the next fetch', async () => {
+    await page.evaluate(() => {
+      const o = (id) => ({ choir_id: 'ch1', choir_name: 'Kammarkören', conductor_name: 'Hans', set_id: id, version: 1 })
+      window.__store.setlists.push({ id: 'm1', name: 'Julkonsert', items: [], origin: o('s1') })
+      window.__store.setlists.push({ id: 'm2', name: 'Påskkonsert', items: [], origin: o('s2') })
+      window.__store.choirChanges = [{ op: 'rename', set_id: 's1', name: 'Julkonsert 2026' }, { op: 'delete', set_id: 's2' }]
+    })
+    await page.reload()
+    await page.waitForSelector('.notice >> text=Renamed: Julkonsert → Julkonsert 2026. Removed by the conductor: Påskkonsert.')
+    await page.waitForSelector('[role=tab] >> text=Julkonsert 2026')
+    if (await page.locator('[role=tab] >> text=Påskkonsert').count()) throw new Error('removed setlist still shown')
+  })
+
   await step('cond_01 set_03 a ConductorBird note for one score shows at the member in that set when the score is opened', async () => {
     await setEdition('conductor')
     await page.click('[role=tab] >> text=Vårkonsert')

@@ -345,6 +345,13 @@
   // ------------------------------------------------------ rehearsal code
   const STEPS = [30, 60, 180] as const
   const stepName = (s: number) => (s === 30 ? t('cfg.step30') : s === 60 ? t('cfg.step60') : t('cfg.step180'))
+  // COND-21: what deleting a published setlist does.
+  const ON_DELETE = [
+    ['ask', 'cfg.onDeleteAsk'],
+    ['remove', 'cfg.onDeleteRemove'],
+    ['keep', 'cfg.onDeleteKeep'],
+  ] as const
+
   const saveSettings = (patch: Partial<ConductorSettings>) =>
     run(async () => {
       if (!settings) return
@@ -400,6 +407,21 @@
         <div class="item"><span>{t('cond.checkCode')}</span><b class="mono">{info.fingerprint}</b></div>
       </div>
       <p class="foot">{t('cfg.checkCodeHint')}</p>
+      {#if settings}
+        <div class="group">
+          <div class="item">
+            <span id="ondel-l">{t('cfg.onDelete')}</span>
+            <div class="segmented" role="radiogroup" aria-labelledby="ondel-l">
+              {#each ON_DELETE as [v, label] (v)}
+                <button role="radio" aria-checked={settings.on_delete === v} class:on={settings.on_delete === v} disabled={busy} onclick={() => saveSettings({ on_delete: v })}
+                  >{t(label)}</button
+                >
+              {/each}
+            </div>
+          </div>
+        </div>
+        <p class="foot">{t('cfg.onDeleteHint')}</p>
+      {/if}
       <h4>{t('sync.title')}</h4>
       <div class="group">
         <div class="item">

@@ -142,6 +142,10 @@ export interface ChoirSyncReport {
   imported: string[]
   errors: string[]
   setlists: string[]
+  /** COND-21: setlists the conductor removed (scores stay). */
+  removed: string[]
+  /** COND-21: "old → new" for setlists the conductor renamed. */
+  renamed: string[]
 }
 
 export interface ConductorChoir {
@@ -158,6 +162,8 @@ export interface ConductorSettings {
   code_step: number
   /** COND-11: show the room QR code that lets singers join. */
   qr_join: boolean
+  /** COND-21: deleting a published setlist: ask, also remove from the choir's devices, or keep there. */
+  on_delete: 'ask' | 'remove' | 'keep'
 }
 
 /** COND-05/10/11: what the rehearsal screen shows. */
@@ -335,6 +341,12 @@ export const api = {
   conductorRevoke: (choir: string, member: string) => invoke<void>('conductor_revoke', { choir, member }),
   conductorDeleteInvite: (choir: string, invite: string) => invoke<void>('conductor_delete_invite', { choir, invite }),
   conductorSetFolder: (choir: string, folder: string | null) => invoke<void>('conductor_set_folder', { choir, folder }),
+  /** COND-21: was this setlist published to a choir? */
+  conductorIsPublished: (setlist: string) => invoke<boolean>('conductor_is_published', { setlist }),
+  /** COND-21: the members' copies follow a rename. */
+  conductorSetRenamed: (setlist: string, oldName: string) => invoke<boolean>('conductor_set_renamed', { setlist, oldName }),
+  /** COND-21: remove a published setlist from the choir's devices. */
+  conductorUnpublish: (setlist: string) => invoke<boolean>('conductor_unpublish', { setlist }),
   conductorPublish: (setlist: string, choir: string) =>
     invoke<{ set_id: string; version: number; uploaded: boolean; folder_file: string | null }>('conductor_publish', { setlist, choir }),
   listScores: () => invoke<ScoreEntry[]>('list_scores'),

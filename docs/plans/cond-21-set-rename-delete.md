@@ -1,6 +1,14 @@
 # COND-21: a conductor's rename and delete reach the members
 
-Status: plan (2026-12-05). Follows COND-20 (`cond-20-p2p-sharing.md`).
+Status: built (2026-12-05), not yet released or tried on devices. Follows
+COND-20 (`cond-20-p2p-sharing.md`). PRD row COND-21 added.
+
+Owner's decisions (2026-12-05):
+
+1. Deleting a published setlist asks, and a setting (Settings > General:
+   Ask, Remove from the choir, Only here) decides instead when chosen.
+2. Members lose only the setlist. Scores and annotations stay.
+3. A member's own name stays until the conductor renames the set.
 
 ## Today
 
@@ -87,31 +95,57 @@ an Ed25519 signature by a conductor key the member already trusts
   "Renamed: X → Y" (sv/en, `i18n.svelte.ts`).
 - The p2p node removes blobs for sets it no longer has from its store.
 
-## Decisions for the owner
+## What was built
 
-1. **When the conductor deletes, are members' copies removed?** Proposed:
-   ask the conductor each time, with "remove from devices" as the default
-   for a published set.
-2. **What does a member lose?** Proposed: the setlist goes, and its scores
-   stay in the library, together with the member's annotations and
-   practice settings. Alternative: also delete the received scores that no
-   other setlist uses and that have no annotations.
-3. **A member renamed a received set themselves.** Proposed: their name
-   stays until the conductor renames again.
+- `cantor-choir`:
+  - `SetChange` and `ChangeOp` with `sign_change` and `verify`.
+  - `pull_all`, which returns the new, verified changes and skips
+    tombstones.
+  - `write_change_to_folder` and `scan_folder_changes` for folder choirs.
+  - `Membership::names`, the conductor's last name for each set.
+  - `ConductorSettings::on_delete`.
+- Clearinghouse:
+  - Migration 0012, applied and deployed 2026-12-05.
+  - `POST .../sets/:s/change`.
+  - `GET .../sets?changes=1` lists tombstones and changes. Without the
+    parameter (apps up to 1.2.3) it lists neither.
+  - A publish must beat the last change and clears it.
+- App:
+  - `choir_sync_peers` applies the changes after importing new versions.
+  - `import_received_bundle` keeps the member's own name.
+  - The commands `conductor_is_published`, `conductor_set_renamed` and
+    `conductor_unpublish`.
+  - `ChoirSyncReport` gains `removed` and `renamed`.
+- UI:
+  - Library: the delete question, and the rename is sent.
+  - The setting in ConductorSettings > General.
+  - Sync notices (sv/en).
+- Not done: the p2p node does not yet remove a deleted set's blob from its
+  own store. Other devices refuse to fetch it (no longer in `peers`), but
+  the bytes stay on disk until the app's data is cleared.
 
 ## Tests (named by requirement)
 
-- `cond_21_a_signed_rename_renames_the_members_setlist`
-- `cond_21_a_signed_delete_removes_the_members_setlist_and_keeps_the_scores`
-- `cond_21_a_change_signed_by_another_key_is_ignored`
-- `cond_21_an_older_change_never_undoes_a_newer_publish` (and the reverse)
-- `cond_21_an_offline_member_gets_the_delete_from_the_tombstone`
-- `cond_21_a_deleted_set_is_no_longer_served_peer_to_peer`
+Written and passing:
+
+- `cond_21_a_change_signed_by_another_key_or_altered_is_refused` (sign.rs).
+- `cond_21_pull_returns_new_signed_changes_and_skips_tombstones`. This
+  covers a forged change, an old change and an offline member's tombstone.
+- `cond_21_a_conductors_rename_and_delete_reach_the_member` (app, end to
+  end over real p2p nodes). It covers:
+  - the rename;
+  - the member's own name surviving a new version;
+  - the delete, which keeps the score;
+  - nothing happening twice.
 - `cond_21_folder_choir_rename_and_delete_travel_as_signed_change_files`
-- vitest: the change route checks the version, is conductor only, keeps
-  tombstones, and `peers` drops the hash.
-- UI harness: `step('COND-21 deleting a published setlist asks about the
-  choir')`, and an a11y check with 0 findings.
+- vitest (3): `cond_21 a rename keeps the bundle version and lists the
+  signed change`, `cond_21 a delete leaves a tombstone, drops providers and
+  the hash, and old apps no longer see it`, `cond_21 only the conductor
+  changes a set, only newer, only about this set`.
+- UI harness (2): `cond_21 a published setlist: its rename reaches the
+  choir, and deleting it asks whether to remove it from the singers`, and
+  `cond_21 a member hears of the conductor's rename and delete at the next
+  fetch`.
 
 ## Not covered
 

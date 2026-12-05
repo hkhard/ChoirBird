@@ -89,7 +89,9 @@
     const r = await api.choirSync()
     const parts = []
     if (r.imported.length) parts.push(t('choir.synced', { sets: r.imported.join(', ') }))
-    else parts.push(t('choir.nothingNew'))
+    if (r.renamed.length) parts.push(t('choir.renamed', { sets: r.renamed.join(', ') }))
+    if (r.removed.length) parts.push(t('choir.removed', { sets: r.removed.join(', ') }))
+    if (!r.imported.length && !r.renamed.length && !r.removed.length) parts.push(t('choir.nothingNew'))
     if (r.errors.length) parts.push(r.errors.join('; '))
     msg = parts.join(' ')
     if (r.setlists.length) onsynced?.(r.setlists)

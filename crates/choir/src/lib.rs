@@ -20,6 +20,7 @@ use cantor_library::store::SetOrigin;
 use client::{ApiError, Client, Joined, SetInfo, Transport};
 use serde::{Deserialize, Serialize};
 use sign::{verify_bundle, ConductorKey, VerifyError};
+pub use sign::{ChangeOp, SetChange};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -151,8 +152,13 @@ pub struct Membership {
     pub part: String,
     /// Bearer key for the clearinghouse. Secret.
     pub device_key: String,
-    /// Highest version imported per set id.
+    /// Highest version imported per set id (a bundle, or COND-21 a
+    /// rename or delete).
     pub versions: BTreeMap<String, u64>,
+    /// COND-21: the name the conductor last gave each set. A member's own
+    /// name for a set stays until the conductor renames it.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub names: BTreeMap<String, String>,
     /// COND-07: shared folder (Dropbox, Google Drive) to read sets from.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub folder: Option<String>,
@@ -224,6 +230,7 @@ impl Memberships {
             part: j.part,
             device_key: j.device_key,
             versions: old.versions,
+            names: old.names,
             folder: old.folder,
         });
     }
@@ -241,6 +248,7 @@ impl Memberships {
             name: name.trim().to_string(),
             part: part.trim().to_string(),
             versions: old.versions,
+            names: old.names,
             folder: Some(folder.to_string()),
             ..Default::default()
         });
@@ -265,6 +273,18 @@ impl Memberships {
         if let Some(m) = self.get_mut(choir) {
             let v = m.versions.entry(set.to_string()).or_default();
             *v = (*v).max(version);
+        }
+    }
+    /// COND-21: the name the conductor last gave `set`, if known.
+    pub fn conductor_name_of(&self, choir: &str, set: &str) -> Option<&str> {
+        self.get(choir)
+            .and_then(|m| m.names.get(set))
+            .map(String::as_str)
+    }
+    /// COND-21: remember the name the conductor gave `set`.
+    pub fn record_name(&mut self, choir: &str, set: &str, name: &str) {
+        if let Some(m) = self.get_mut(choir) {
+            m.names.insert(set.to_string(), name.to_string());
         }
     }
     fn seen(&self, choir: &str, set: &str) -> u64 {
@@ -304,18 +324,57 @@ pub fn pull<T: Transport>(
     choir: &str,
     p2p: &mut dyn FnMut(&SetInfo) -> Result<Vec<u8>, String>,
 ) -> Result<Vec<(SetInfo, Vec<u8>)>, ApiError> {
+    pull_all(transport, ms, choir, p2p).map(|p| p.sets)
+}
+
+/// What one sync of a server choir brought.
+#[derive(Debug, Default)]
+pub struct Pulled {
+    /// New bundles (the caller accepts, imports and records each).
+    pub sets: Vec<(SetInfo, Vec<u8>)>,
+    /// COND-21: the conductor's renames and deletes that are new to this
+    /// device, already verified against the conductor's keys. Apply them
+    /// after importing `sets`, then record their versions.
+    pub changes: Vec<(SetChange, ChangeOp)>,
+}
+
+/// COND-21: a change for `choir` that is new to this device and signed by
+/// its conductor.
+fn new_change(ms: &Memberships, choir: &str, c: &SetChange) -> Option<ChangeOp> {
+    let m = ms.get(choir)?;
+    if c.choir != choir || c.version <= ms.seen(choir, &c.set) {
+        return None;
+    }
+    c.verify(&m.trusted()).ok()
+}
+
+/// [`pull`] plus the conductor's renames and deletes (COND-21).
+pub fn pull_all<T: Transport>(
+    transport: &T,
+    ms: &Memberships,
+    choir: &str,
+    p2p: &mut dyn FnMut(&SetInfo) -> Result<Vec<u8>, String>,
+) -> Result<Pulled, ApiError> {
     let m = ms.get(choir).ok_or_else(|| ApiError {
         status: 404,
         code: "not_member".into(),
         message: "not a member of this choir".into(),
     })?;
-    let mut out = Vec::new();
+    let mut out = Pulled::default();
     // COND-07: a choir joined through a folder has no server.
     if m.server.is_empty() || m.device_key.is_empty() {
         return Ok(out);
     }
     let c = Client::new(&m.server, transport);
     for s in c.sets(&m.device_key, choir)? {
+        if let Some(ch) = s.change.as_ref().filter(|ch| ch.set == s.set_id) {
+            if let Some(op) = new_change(ms, choir, ch) {
+                out.changes.push((ch.clone(), op));
+            }
+        }
+        if s.deleted {
+            continue;
+        }
         if s.version > ms.seen(choir, &s.set_id) {
             let b = if s.blake3.is_empty() {
                 c.download(&m.device_key, choir, &s.set_id)?
@@ -327,7 +386,7 @@ pub fn pull<T: Transport>(
                     Err(_) => continue,
                 }
             };
-            out.push((s, b));
+            out.sets.push((s, b));
         }
     }
     Ok(out)
@@ -367,6 +426,70 @@ pub fn scan_folder(dir: &Path, ms: &Memberships) -> Vec<(PathBuf, Vec<u8>, SetOr
 /// COND-07: write a signed bundle into the shared folder as
 /// `<set name>.cantorset` (replacing the previous version). Returns the path.
 pub fn write_to_folder(dir: &Path, set_name: &str, bundle: &[u8]) -> Result<PathBuf, String> {
+    let p = folder_file(dir, set_name);
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    cantor_library::import::write_atomic(&p, bundle).map_err(|e| e.to_string())?;
+    Ok(p)
+}
+
+/// COND-21: file extension of a signed rename or delete in a shared folder.
+pub const CHANGE_EXT: &str = "cantorchange";
+
+/// COND-21: write the conductor's signed change into a shared folder
+/// (`<set>.cantorchange`, replacing an older one), and move or remove the
+/// set's bundle file (`old_name`) to match.
+pub fn write_change_to_folder(
+    dir: &Path,
+    old_name: &str,
+    c: &SetChange,
+) -> Result<PathBuf, String> {
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let p = dir.join(format!("{}.{CHANGE_EXT}", folder_stem(&c.set)));
+    let json = serde_json::to_vec_pretty(c).map_err(|e| e.to_string())?;
+    cantor_library::import::write_atomic(&p, &json).map_err(|e| e.to_string())?;
+    let old = folder_file(dir, old_name);
+    if old.exists() {
+        match c.op() {
+            Some(ChangeOp::Rename(n)) => {
+                let new = folder_file(dir, &n);
+                if new != old {
+                    std::fs::rename(&old, &new).map_err(|e| e.to_string())?;
+                }
+            }
+            Some(ChangeOp::Delete) => std::fs::remove_file(&old).map_err(|e| e.to_string())?,
+            None => {}
+        }
+    }
+    Ok(p)
+}
+
+/// COND-21: the signed renames and deletes in a shared folder that are new
+/// to this device (verified against the conductor's keys).
+pub fn scan_folder_changes(dir: &Path, ms: &Memberships) -> Vec<(SetChange, ChangeOp)> {
+    let mut out: Vec<(SetChange, ChangeOp)> = std::fs::read_dir(dir)
+        .map(|rd| {
+            rd.flatten()
+                .map(|e| e.path())
+                .filter(|p| p.extension().and_then(|e| e.to_str()) == Some(CHANGE_EXT))
+                .filter_map(|p| serde_json::from_slice::<SetChange>(&std::fs::read(p).ok()?).ok())
+                .filter_map(|c| new_change(ms, &c.choir.clone(), &c).map(|op| (c, op)))
+                .collect()
+        })
+        .unwrap_or_default();
+    out.sort_by_key(|(c, _)| c.version);
+    out
+}
+
+/// The bundle file of set `set_name` in a shared folder.
+pub fn folder_file(dir: &Path, set_name: &str) -> PathBuf {
+    dir.join(format!(
+        "{}.{}",
+        folder_stem(set_name),
+        cantor_library::bundle::BUNDLE_EXT
+    ))
+}
+
+fn folder_stem(set_name: &str) -> String {
     let stem: String = set_name
         .chars()
         .map(|c| {
@@ -380,15 +503,11 @@ pub fn write_to_folder(dir: &Path, set_name: &str, bundle: &[u8]) -> Result<Path
         .trim()
         .trim_matches('.')
         .to_string();
-    let stem = if stem.is_empty() {
+    if stem.is_empty() {
         "Set".to_string()
     } else {
         stem
-    };
-    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    let p = dir.join(format!("{stem}.{}", cantor_library::bundle::BUNDLE_EXT));
-    cantor_library::import::write_atomic(&p, bundle).map_err(|e| e.to_string())?;
-    Ok(p)
+    }
 }
 
 /// Where one setlist was published.
@@ -445,6 +564,9 @@ pub struct ConductorSettings {
     /// COND-11: show a QR code beside the rehearsal code that lets anyone
     /// in the room join (they type their name).
     pub qr_join: bool,
+    /// COND-21: deleting a published setlist: "ask", "remove" (also from
+    /// the choir's devices) or "keep" (only on this computer).
+    pub on_delete: String,
 }
 
 impl Default for ConductorSettings {
@@ -452,6 +574,7 @@ impl Default for ConductorSettings {
         ConductorSettings {
             code_step: 30,
             qr_join: true,
+            on_delete: "ask".into(),
         }
     }
 }
@@ -819,7 +942,8 @@ mod tests {
             st.settings,
             ConductorSettings {
                 code_step: 30,
-                qr_join: true
+                qr_join: true,
+                on_delete: "ask".into(),
             }
         );
         st.settings.code_step = 180;
@@ -1079,6 +1203,100 @@ mod tests {
         assert_eq!(asked[0].1, vec!["e1"]);
         // Only the list went to the server; no bundle download.
         assert_eq!(f.sent.borrow().len(), 1);
+    }
+
+    #[test]
+    fn cond_21_pull_returns_new_signed_changes_and_skips_tombstones() {
+        let k = ConductorKey::generate().unwrap();
+        let stranger = ConductorKey::generate().unwrap();
+        let mut ms = Memberships::default();
+        ms.add("https://h", joined(&k.public()));
+        ms.record("ch1", "s1", 10);
+        ms.record("ch1", "s2", 10);
+        ms.record("ch1", "s4", 50);
+        let j = |c: &SetChange| serde_json::to_string(c).unwrap();
+        let ren = k.sign_change("ch1", "s1", 20, &ChangeOp::Rename("Jul".into()));
+        let del = k.sign_change("ch1", "s2", 30, &ChangeOp::Delete);
+        let forged = stranger.sign_change("ch1", "s3", 40, &ChangeOp::Delete);
+        let old = k.sign_change("ch1", "s4", 40, &ChangeOp::Delete);
+        let body = format!(
+            r#"[{{"set_id":"s1","name":"Jul","version":10,"change":{}}},
+                {{"set_id":"s2","name":"B","version":10,"deleted":true,"change":{}}},
+                {{"set_id":"s3","name":"C","version":5,"deleted":true,"change":{}}},
+                {{"set_id":"s4","name":"D","version":50,"deleted":true,"change":{}}}]"#,
+            j(&ren),
+            j(&del),
+            j(&forged),
+            j(&old)
+        );
+        let f = Fake::new(vec![ok(&body)]);
+        let got = pull_all(&f, &ms, "ch1", &mut |_| unreachable!()).unwrap();
+        // No bundle is fetched: s1 is known, the others are tombstones.
+        assert!(got.sets.is_empty());
+        assert_eq!(
+            f.sent.borrow()[0].url,
+            "https://h/v1/choirs/ch1/sets?changes=1"
+        );
+        // The rename and the delete; not the forged one, not the old one
+        // (this device already has a newer version of s4).
+        let ops: Vec<_> = got
+            .changes
+            .iter()
+            .map(|(c, op)| (c.set.as_str(), op.clone()))
+            .collect();
+        assert_eq!(
+            ops,
+            vec![
+                ("s1", ChangeOp::Rename("Jul".into())),
+                ("s2", ChangeOp::Delete)
+            ]
+        );
+    }
+
+    #[test]
+    fn cond_21_folder_choir_rename_and_delete_travel_as_signed_change_files() {
+        let k = ConductorKey::generate().unwrap();
+        let stranger = ConductorKey::generate().unwrap();
+        let mut ms = Memberships::default();
+        ms.add("https://h", joined(&k.public()));
+        let dir = tmp("changes");
+        let b = set_bundle("x");
+        write_to_folder(&dir, "Jul", &k.sign_bundle(&b, "ch1", "s1", 10).unwrap()).unwrap();
+        write_to_folder(&dir, "Påsk", &k.sign_bundle(&b, "ch1", "s2", 10).unwrap()).unwrap();
+        ms.record("ch1", "s1", 10);
+        ms.record("ch1", "s2", 10);
+        let ren = k.sign_change("ch1", "s1", 20, &ChangeOp::Rename("Julkonsert".into()));
+        write_change_to_folder(&dir, "Jul", &ren).unwrap();
+        assert!(!dir.join("Jul.cantorset").exists());
+        assert!(dir.join("Julkonsert.cantorset").exists());
+        let del = k.sign_change("ch1", "s2", 30, &ChangeOp::Delete);
+        write_change_to_folder(&dir, "Påsk", &del).unwrap();
+        assert!(!dir.join("Påsk.cantorset").exists());
+        // A stranger's change file is ignored.
+        let forged = stranger.sign_change("ch1", "s1", 40, &ChangeOp::Delete);
+        std::fs::write(
+            dir.join("x.cantorchange"),
+            serde_json::to_vec(&forged).unwrap(),
+        )
+        .unwrap();
+        std::fs::write(dir.join("y.cantorchange"), b"junk").unwrap();
+        let found = scan_folder_changes(&dir, &ms);
+        let ops: Vec<_> = found
+            .iter()
+            .map(|(c, op)| (c.set.as_str(), op.clone()))
+            .collect();
+        assert_eq!(
+            ops,
+            vec![
+                ("s1", ChangeOp::Rename("Julkonsert".into())),
+                ("s2", ChangeOp::Delete)
+            ]
+        );
+        // The moved bundle is not imported again (its version is old).
+        assert!(scan_folder(&dir, &ms).is_empty());
+        ms.record("ch1", "s1", 20);
+        ms.record("ch1", "s2", 30);
+        assert!(scan_folder_changes(&dir, &ms).is_empty());
     }
 
     #[test]
