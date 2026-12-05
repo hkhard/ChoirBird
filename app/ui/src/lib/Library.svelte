@@ -19,6 +19,7 @@
   import { api, type HomeGroup, type Metadata, type ScoreEntry, type Setlist } from './api'
   import Appearance from './Appearance.svelte'
   import MetaEditor from './MetaEditor.svelte'
+  import AddScores from './AddScores.svelte'
   import About from './About.svelte'
   import { t, pickerAccept, android as androidApp } from './i18n.svelte'
   import { choirError } from './choirError'
@@ -161,6 +162,8 @@
   let hits: Set<string> | null = $state(null)
   let editing: ScoreEntry | null = $state(null)
   let addTo: ScoreEntry | null = $state(null)
+  // SET-01: the setlist whose "Add scores" picker is open.
+  let addingTo: Setlist | null = $state(null)
   let aboutOpen = $state(false)
   // COND-04..08: the choir dialog (join in ChoirBird, members in ConductorBird).
   // DATA-01 (Android): remind to keep a backup outside the app.
@@ -770,6 +773,29 @@
     await reload()
   }
 
+  // SET-01: add the scores picked inside a setlist, in the order tapped.
+  async function addPicked(sl: Setlist, ids: string[]) {
+    addingTo = null
+    sl.items.push(...ids.map((score) => ({ kind: 'score' as const, score, start_page: null })))
+    await saveList(sl)
+    notice = t('set.addedN', { n: ids.length, name: sl.name })
+  }
+
+  // Import from inside a setlist's picker: the new ids, and what failed.
+  async function importFor(files: File[]): Promise<{ added: string[]; failed: string[] }> {
+    const added: string[] = []
+    const failed: string[] = []
+    for (const f of files) {
+      try {
+        added.push(...(await api.importFile(f)))
+      } catch (err) {
+        failed.push(t('lib.importFailed', { name: f.name, e: String(err) }))
+      }
+    }
+    await onrefresh()
+    return { added, failed }
+  }
+
   async function addToList(sl: Setlist, s: ScoreEntry) {
     sl.items.push({ kind: 'score', score: s.file, start_page: null })
     addTo = null
@@ -971,6 +997,7 @@
     {#if cur.items.length}
       <button class="chip on" onclick={() => openItem(cur, cur.items.findIndex((i) => i.kind === 'score'))}>{t('set.playlist')}</button>
     {/if}
+    <button class="chip addscores" onclick={() => (addingTo = cur)}>{t('set.addScores')}</button>
     {#if isConductor()}<button class="chip on" onclick={() => publishList(cur)}>{t('set.publish')}</button>{/if}
     <button class="chip" onclick={() => share('setlist', cur.id)}>{t('share.title')}: ChoirBird</button>
     <button class="chip" onclick={() => share('4ss', cur.id)}>forScore</button>
@@ -1051,7 +1078,7 @@
         >
       </li>
     {:else}
-      <li class="empty">{t('set.empty')}</li>
+      <li class="empty withadd"><span>{t('set.empty')}</span> <button class="chip on addscores" onclick={() => (addingTo = cur)}>{t('set.addScores')}</button></li>
     {/each}
     {#if pane && hoverContent && insertAt === cur.items.length}<li class="insert-end" aria-hidden="true"><span class="insert-line"></span></li>{/if}
   </ol>
@@ -1295,6 +1322,19 @@
     </div>
   {/if}
 </main>
+
+{#if addingTo}
+  {@const sl = addingTo}
+  <AddScores
+    name={sl.name}
+    scores={own}
+    inList={new Set(sl.items.flatMap((i) => (i.kind === 'score' ? [i.score] : [])))}
+    subOf={sub}
+    onadd={(ids) => addPicked(sl, ids)}
+    onclose={() => (addingTo = null)}
+    onimport={importFor}
+  />
+{/if}
 
 {#if editing}
   <MetaEditor
@@ -1857,6 +1897,13 @@
   .empty {
     opacity: 0.65;
     padding: 12px;
+  }
+  /* Faded text, full-contrast button (WCAG contrast). */
+  .empty.withadd {
+    opacity: 1;
+  }
+  .empty.withadd > span {
+    opacity: 0.65;
   }
   .origin {
     margin: 0.25rem 0 0;

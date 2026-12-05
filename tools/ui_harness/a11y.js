@@ -54,6 +54,17 @@ const SCREENS = [
     await p.locator('.libbar button.chip').last().click({ timeout: 5000 })
     await p.waitForSelector('.dlg .details', { timeout: 5000 })
   }],
+  ['add-scores', async (p) => {
+    // SET-01: the picker that adds scores from inside a setlist.
+    await p.evaluate(() => {
+      window.__store.setlists.push({ id: 'a11y', name: 'A11y', items: [{ kind: 'score', score: '1:Christmas', start_page: null, note: '' }] })
+    })
+    await p.reload()
+    await p.click('[role=tab] >> text=A11y')
+    await p.click('.libbar button.addscores', { timeout: 5000 })
+    await p.waitForSelector('.addsheet', { timeout: 5000 })
+    await p.locator('.addsheet .pick input').first().check()
+  }],
   ['reader-pdf', async (p) => {
     await p.locator('ul.scores > li').first().locator('button.open').click()
     await p.waitForSelector('.pdfhost canvas')

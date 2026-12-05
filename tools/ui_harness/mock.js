@@ -377,6 +377,13 @@ exports.setup = async function setup(page, dir) {
           sl.origin = { choir_id: choir, choir_name: store.conductor.choirs.find((c) => c.choir_id === choir).name, conductor_name: store.conductor.name, set_id: setlist, version: prev + 1 }
           return { set_id: setlist, version: prev + 1, uploaded: true, folder_file: null }
         },
+        // Import: the file name (without extension) becomes a library score.
+        import_bytes: (_body, opts) => {
+          const name = decodeURIComponent(opts?.headers?.['x-name'] ?? 'Imported').replace(/\.[^.]+$/, '')
+          const file = '1:' + name
+          window.__addScore({ file, title: name, playable: false, pdf: true, user: true })
+          return [file]
+        },
         list_scores: () => {
           const pos = (id) => {
             const i = store.scoreOrder.indexOf(id)
@@ -733,10 +740,10 @@ exports.setup = async function setup(page, dir) {
         },
       }
       window.__TAURI_INTERNALS__ = {
-        invoke: async (cmd, args) => {
+        invoke: async (cmd, args, opts) => {
           calls.push([cmd, args])
           const h = handlers[cmd]
-          return h ? JSON.parse(JSON.stringify(h(args ?? {}) ?? null)) : null
+          return h ? JSON.parse(JSON.stringify(h(args ?? {}, opts) ?? null)) : null
         },
         transformCallback: (cb) => {
           const id = Math.random()

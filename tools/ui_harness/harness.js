@@ -1380,6 +1380,46 @@ const H = Number(process.env.H || 1133)
     await page.click('.top button[aria-label="Library"]')
   })
 
+  await step('set_01 add scores from inside a setlist: search, pick several in order, import new', async () => {
+    await page.evaluate(() => {
+      window.__store.setlists.push({ id: 'inne', name: 'Inifrån', items: [] })
+    })
+    await page.reload()
+    await page.click('[role=tab] >> text=Inifrån')
+    // An empty list offers the picker right in the empty message.
+    await page.click('.setlist .empty button.addscores')
+    await page.waitForSelector('.addsheet')
+    const offered = await page.locator('.addsheet .pick .title').allInnerTexts()
+    if (!offered.includes('Lacrymosa') || !offered.includes('Christmas Day')) throw new Error('offered ' + offered)
+    // Search narrows the list; picks are kept in the order tapped.
+    await page.fill('.addsheet input[type=search]', 'lacry')
+    if ((await page.locator('.addsheet .pick li').count()) !== 1) throw new Error('search did not narrow')
+    await page.locator('.addsheet .pick label', { hasText: 'Lacrymosa' }).click()
+    await page.fill('.addsheet input[type=search]', '')
+    await page.locator('.addsheet .pick label', { hasText: 'Christmas Day' }).click()
+    // Importing from here adds the new score to the picks.
+    await page.setInputFiles('.addsheet input[type=file]', { name: 'Ny psalm.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 ny') })
+    await page.locator('.addsheet .note', { hasText: '1 imported and picked.' }).waitFor()
+    await page.click('.addsheet button:has-text("Add (3)")')
+    await page.waitForSelector('.addsheet', { state: 'detached' })
+    const items = await page.evaluate(() => window.__store.setlists.find((s) => s.id === 'inne').items.map((i) => i.score))
+    if (JSON.stringify(items) !== '["1:Lacrymosa","1:Christmas","1:Ny psalm"]') throw new Error('items ' + JSON.stringify(items))
+    if ((await page.locator('ol.setlist > li').count()) !== 3) throw new Error('not shown')
+    // The bar button marks what is already in the list; Escape closes without adding.
+    await page.click('.libbar button.addscores')
+    await page.waitForSelector('.addsheet')
+    const marked = await page.locator('.addsheet .pick label', { hasText: 'Already in the setlist' }).count()
+    if (marked !== 3) throw new Error('marked ' + marked)
+    await shot('set-01-add-scores')
+    await page.keyboard.press('Escape')
+    await page.waitForSelector('.addsheet', { state: 'detached' })
+    await page.evaluate(() => {
+      window.__store.setlists = window.__store.setlists.filter((s) => s.id !== 'inne')
+      window.__store.added = (window.__store.added ?? []).filter((s) => s.file !== '1:Ny psalm')
+    })
+    await page.reload()
+  })
+
   await step('set_01 rename a setlist; delete it and only the scores no other setlist has', async () => {
     await page.click('[role=tab] >> text=All scores')
     // Two throwaway lists: "Gamla" has a score only it uses (Tillfällig)
