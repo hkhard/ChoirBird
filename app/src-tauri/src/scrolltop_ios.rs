@@ -3,7 +3,7 @@
 //!
 //! The web view's own scroll view never scrolls: the page is fixed and
 //! scrolls inside its panes. So the web view stops answering the tap and a
-//! one-point, invisible sentinel scroll view takes it. UIKit then asks the
+//! screen-sized sentinel scroll view behind the page takes it. UIKit then asks the
 //! sentinel's delegate (`scrollViewShouldScrollToTop:`), which tells the
 //! page (`cb-scroll-top` event, handled in `lib/scrollTop.ts`) and keeps
 //! the sentinel itself where it is.
@@ -24,6 +24,7 @@ extern "C-unwind" fn should_scroll_to_top(
     _sel: Sel,
     _sv: *mut AnyObject,
 ) -> Bool {
+    log::info!("status-bar tap");
     let wv = WEBVIEW.load(Ordering::Acquire);
     if !wv.is_null() {
         unsafe {
@@ -52,13 +53,22 @@ fn delegate_class() -> Option<&'static AnyClass> {
     Some(cls)
 }
 
-/// Installs the sentinel on `webview` (a WKWebView). Main thread only.
+/// Installs the sentinel behind `webview` (a WKWebView). Main thread only.
+///
+/// As cordova-plugin-statusbar does: a screen-sized scroll view, scrolled
+/// down, at the back of the web view's superview, so touches still reach
+/// the page while UIKit finds it for the status-bar tap.
 pub fn install(webview: *mut AnyObject) {
     if webview.is_null() || !WEBVIEW.load(Ordering::Acquire).is_null() {
         return;
     }
     let Some(cls) = delegate_class() else { return };
     unsafe {
+        let parent: *mut AnyObject = msg_send![webview, superview];
+        if parent.is_null() {
+            log::warn!("status-bar tap: the web view has no superview yet");
+            return;
+        }
         let _: *mut AnyObject = msg_send![webview, retain];
         WEBVIEW.store(webview, Ordering::Release);
         // Only one scroll view on screen may answer, or none does.
@@ -67,21 +77,20 @@ pub fn install(webview: *mut AnyObject) {
             let _: () = msg_send![own, setScrollsToTop: false];
         }
         let delegate: *mut AnyObject = msg_send![cls, new]; // kept for the app's life
-        let width: CGRect = msg_send![webview, bounds];
+        let bounds: CGRect = msg_send![parent, bounds];
+        let h = bounds.size.height.max(1.0);
         let sv: *mut AnyObject = msg_send![objc2::class!(UIScrollView), alloc];
-        let frame = CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(width.size.width, 1.0));
-        let sv: *mut AnyObject = msg_send![sv, initWithFrame: frame];
+        let sv: *mut AnyObject = msg_send![sv, initWithFrame: bounds];
         if sv.is_null() {
             return;
         }
-        let _: () = msg_send![sv, setAutoresizingMask: 2usize]; // flexible width
-        let _: () = msg_send![sv, setUserInteractionEnabled: false];
+        let _: () = msg_send![sv, setAutoresizingMask: 18usize]; // flexible width + height
         let _: () = msg_send![sv, setShowsVerticalScrollIndicator: false];
         let _: () = msg_send![sv, setScrollsToTop: true];
-        let _: () = msg_send![sv, setContentSize: CGSize::new(1.0, 3.0)];
-        let _: () = msg_send![sv, setContentOffset: CGPoint::new(0.0, 1.0)];
+        let _: () = msg_send![sv, setContentSize: CGSize::new(bounds.size.width, h * 2.0)];
+        let _: () = msg_send![sv, setContentOffset: CGPoint::new(0.0, h)];
         let _: () = msg_send![sv, setDelegate: delegate];
-        let _: () = msg_send![webview, addSubview: sv];
+        let _: () = msg_send![parent, insertSubview: sv, atIndex: 0isize];
         log::info!("status-bar tap: sentinel installed");
     }
 }

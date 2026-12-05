@@ -3,6 +3,8 @@
 // the page itself never scrolls, so the pane under the middle of the screen
 // (a list, a dialog, a score) and its scrolled ancestors are scrolled here.
 
+import { invoke } from '@tauri-apps/api/core'
+
 function scrollable(el: Element): boolean {
   if (el.scrollTop <= 0) return false
   const y = getComputedStyle(el).overflowY
@@ -27,4 +29,6 @@ export function scrollToTop(): void {
 
 export function initScrollTop(): void {
   window.addEventListener('cb-scroll-top', scrollToTop)
+  // iOS: the native side installs its listener once the page runs.
+  void invoke('scroll_top_ready').catch(() => undefined)
 }

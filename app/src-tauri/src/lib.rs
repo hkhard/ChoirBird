@@ -530,6 +530,20 @@ fn setlist_own_scores_in(paths: &Paths, id: &str) -> Vec<OwnScore> {
         .collect()
 }
 
+/// iOS: the page is running, so its web view exists: let a tap on the status
+/// bar scroll the visible pane to the top (`scrolltop_ios`). Elsewhere a no-op.
+#[tauri::command]
+fn scroll_top_ready(window: tauri::WebviewWindow) {
+    #[cfg(target_os = "ios")]
+    {
+        let _ = window.with_webview(|pv| {
+            scrolltop_ios::install(pv.inner() as *mut objc2::runtime::AnyObject)
+        });
+    }
+    #[cfg(not(target_os = "ios"))]
+    let _ = window;
+}
+
 /// SET-01: rename a setlist.
 #[tauri::command]
 fn rename_setlist(id: String, name: String, paths: State<'_, Paths>) -> Result<(), String> {
@@ -3589,6 +3603,7 @@ pub fn run() {
             save_setlist,
             delete_setlist,
             rename_setlist,
+            scroll_top_ready,
             setlist_own_scores,
             score_settings,
             save_score_settings,
