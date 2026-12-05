@@ -80,6 +80,20 @@ Mozart's Lacrymosa is included so you can try it straight away.
 
 ChoirBird is free software (GNU AGPL-3.0). The source is linked in About ChoirBird › Licence.
 
+## What to Test (build 1.2.4)
+
+Svenska:
+• Nytt: när dirigenten byter namn på eller tar bort en skickad lista händer samma sak hos sångarna vid nästa hämtning. Noterna och dina anteckningar finns kvar. Har du själv gett listan ett eget namn behålls det tills dirigenten byter namn.
+• Nytt: tryck längst upp på skärmen för att rulla listan till början.
+• Prova: tryck "Hämta nytt nu" efter att dirigenten bytt namn på eller tagit bort en lista. Står det "Nytt namn" eller "Dirigenten tog bort"?
+• Berätta vad som var svårt, gick fel eller saknas (skärmbild i TestFlight).
+
+English:
+• New: when the conductor renames or deletes a setlist they sent, the same happens on the singers' devices at the next fetch. The scores and your annotations stay. A name you gave the setlist yourself stays until the conductor renames it.
+• New: tap the top of the screen to scroll the list back to the start.
+• Try: tap "Fetch new now" after the conductor renamed or deleted a setlist. Does it say "Renamed" or "Removed by the conductor"?
+• Tell us what was hard, went wrong or is missing (screenshot in TestFlight).
+
 ## What to Test (build 1.2.3)
 
 Svenska:
