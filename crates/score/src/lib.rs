@@ -6,6 +6,7 @@
 
 mod dom;
 mod edit;
+mod edit2;
 mod layout;
 mod model;
 mod parse;
@@ -14,10 +15,11 @@ mod transpose;
 mod write;
 
 pub use edit::{edit_note, NoteEdit};
+pub use edit2::{bar_check, BarIssue};
 pub use layout::{layout_measure_boxes, LayoutBox};
 pub use model::{
     Articulation, Degree, DegreeKind, Event, EventKind, Harmony, Header, Lyric, Measure,
-    Navigation, Part, Pitch, Score, Step, Swing, Syllabic, Tick, PPQ,
+    Navigation, NoteType, Part, Pitch, Score, Step, Swing, Syllabic, Tick, PPQ,
 };
 pub use parse::{
     musicxml_bytes, parse_musicxml, parse_mxl, parse_score_file, read_header, ParseError,

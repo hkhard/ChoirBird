@@ -468,3 +468,50 @@ impl Pitch {
         (self.octave + 1) * 12 + self.step.semitone() + self.alter
     }
 }
+
+/// Written note value (`<type>` in MusicXML), whole down to 64th.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum NoteType {
+    Whole,
+    Half,
+    Quarter,
+    Eighth,
+    N16th,
+    N32nd,
+    N64th,
+}
+
+impl NoteType {
+    /// The MusicXML `<type>` text.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            NoteType::Whole => "whole",
+            NoteType::Half => "half",
+            NoteType::Quarter => "quarter",
+            NoteType::Eighth => "eighth",
+            NoteType::N16th => "16th",
+            NoteType::N32nd => "32nd",
+            NoteType::N64th => "64th",
+        }
+    }
+
+    /// Parse a MusicXML `<type>` text.
+    pub fn from_name(s: &str) -> Option<NoteType> {
+        [
+            NoteType::Whole,
+            NoteType::Half,
+            NoteType::Quarter,
+            NoteType::Eighth,
+            NoteType::N16th,
+            NoteType::N32nd,
+            NoteType::N64th,
+        ]
+        .into_iter()
+        .find(|t| t.as_str() == s.trim())
+    }
+
+    /// Halvings from a whole note (whole = 0, half = 1, ..., 64th = 6).
+    pub fn log2_div(self) -> u32 {
+        self as u32
+    }
+}

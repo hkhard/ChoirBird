@@ -1,7 +1,7 @@
 //! LIB-06: correct single notes in a MusicXML document (OMR mistakes) and
 //! re-save. Text-level edit: only the addressed `<note>` changes.
 
-use crate::model::{Pitch, Step};
+use crate::model::{NoteType, Pitch, Step};
 use crate::parse::{parse_musicxml, ParseError};
 use quick_xml::events::Event as XmlEvent;
 use quick_xml::Reader;
@@ -16,9 +16,19 @@ pub enum NoteEdit {
     Set(Pitch),
     /// Make it a rest (keeps duration, type, voice, staff).
     Rest,
+    /// COND-22: set the chromatic alteration (-2..=2) and write a visible
+    /// `<accidental>` (natural for 0). Error on a rest.
+    Accidental(i32),
+    /// COND-22: set the written value and dots (0..=2) of the note and its
+    /// whole chord; `<duration>` follows from the part's `<divisions>` and any
+    /// tuplet `<time-modification>`.
+    Duration { kind: NoteType, dots: u8 },
+    /// COND-22: tie to (true) or untie from (false) the next note of the same
+    /// pitch in the same voice and staff.
+    Tie(bool),
 }
 
-const STEPS: [&str; 7] = ["C", "D", "E", "F", "G", "A", "B"];
+pub(crate) const STEPS: [&str; 7] = ["C", "D", "E", "F", "G", "A", "B"];
 
 /// Accidental the key signature `fifths` gives a step.
 fn key_alter(step: usize, fifths: i32) -> i32 {
@@ -39,7 +49,7 @@ fn key_alter(step: usize, fifths: i32) -> i32 {
     }
 }
 
-fn pitch_xml(step: usize, alter: i32, octave: i32) -> String {
+pub(crate) fn pitch_xml(step: usize, alter: i32, octave: i32) -> String {
     let mut s = format!("<pitch><step>{}</step>", STEPS[step]);
     if alter != 0 {
         s.push_str(&format!("<alter>{alter}</alter>"));
@@ -59,6 +69,12 @@ pub fn edit_note(
     edit: NoteEdit,
 ) -> Result<String, ParseError> {
     parse_musicxml(xml.as_bytes())?;
+    if matches!(
+        edit,
+        NoteEdit::Accidental(_) | NoteEdit::Duration { .. } | NoteEdit::Tie(_)
+    ) {
+        return crate::edit2::edit_note2(xml, part, measure, note, edit);
+    }
     let err = |m: &str| ParseError::Xml(m.to_string());
     let mut reader = Reader::from_str(xml);
     reader.config_mut().trim_text(false);
@@ -159,6 +175,7 @@ pub fn edit_note(
                                 let (oct, st) = (abs.div_euclid(7), abs.rem_euclid(7) as usize);
                                 pitch_xml(st, key_alter(st, fifths), oct)
                             }
+                            _ => unreachable!("handled by edit_note2"),
                         };
                         let mut out = String::with_capacity(xml.len() + 16);
                         out.push_str(&xml[..start]);
