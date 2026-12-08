@@ -43,6 +43,9 @@ const FILE_EXT: &[&str] = &[
     "arrangement.json",
 ];
 
+/// Notes files: one of them is the score's MusicXML.
+const SCORE_EXT: &[&str] = &["mxl", "musicxml", "xml"];
+
 /// One score to put in a bundle. `files` are `(file name, bytes)`, e.g.
 /// `("Que.mxl", ..)`; only the extension of the name is used.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -111,6 +114,10 @@ struct ScoreEntry {
     instructions: Option<ScoreInstructions>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     practice: Vec<PracticeEntry>,
+    /// COND-22: the sender's score id. A member's device replaces the copy
+    /// it got earlier under the same key (from the same choir) in place.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    key: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -223,6 +230,7 @@ pub fn export_bundle(setlist: &Setlist, files: &[BundleScore]) -> Result<Vec<u8>
                     .cloned()
                     .filter(|i| !i.is_empty()),
                 practice,
+                key: Some(s.id.clone()),
             },
         ));
     }
@@ -440,18 +448,86 @@ pub fn import_bundle_with(
     let mut ids = Vec::new();
     let mut practice = Vec::new();
     let mut score_instructions = std::collections::BTreeMap::new();
+    // COND-22: the previous version of this set, for scores received before
+    // keys were sent.
+    let before: Vec<String> = origin
+        .as_ref()
+        .and_then(|o| {
+            store.setlists().iter().find(|sl| {
+                sl.origin
+                    .as_ref()
+                    .is_some_and(|x| x.choir_id == o.choir_id && x.set_id == o.set_id)
+            })
+        })
+        .map(|sl| {
+            sl.items
+                .iter()
+                .filter_map(|it| match it {
+                    SetItem::Score { score, .. } => Some(score.clone()),
+                    _ => None,
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let has_files = |stem: &str| {
+        FILE_EXT
+            .iter()
+            .any(|ext| dir.join(format!("{stem}.{ext}")).exists())
+    };
     for (s, fs, ann, pr) in loaded {
         let base = safe_stem(&format!("{}.x", s.name));
+        // COND-22: a score this choir sent before (same key) is replaced in
+        // place: same id, so the member's annotations and settings stay.
+        let known = match (&origin, &s.key) {
+            (Some(o), Some(k)) => store
+                .received_score(&o.choir_id, k)
+                .map(str::to_string)
+                .or_else(|| {
+                    before
+                        .iter()
+                        .find(|id| **id == format!("1:{base}"))
+                        .cloned()
+                })
+                .and_then(|id| id.strip_prefix("1:").map(str::to_string))
+                .filter(|stem| has_files(stem)),
+            _ => None,
+        };
         let same = origin.is_some()
             && !fs.is_empty()
             && fs.iter().all(|(ext, data)| {
                 std::fs::read(dir.join(format!("{base}.{ext}"))).is_ok_and(|b| b == *data)
             });
-        let stem = if same { base } else { free_stem(dir, &base) };
+        let existing = known.is_some() || same;
+        let stem = match known {
+            Some(k) => k,
+            None if same => base,
+            None => free_stem(dir, &base),
+        };
+        if existing {
+            // A notes file of another kind from the old version would win
+            // over the new one: remove it.
+            for ext in SCORE_EXT {
+                if !fs.iter().any(|(e, _)| *e == *ext)
+                    && fs.iter().any(|(e, _)| SCORE_EXT.contains(e))
+                {
+                    let _ = std::fs::remove_file(dir.join(format!("{stem}.{ext}")));
+                }
+            }
+        }
         for (ext, data) in &fs {
             std::fs::write(dir.join(format!("{stem}.{ext}")), data).map_err(|e| e.to_string())?;
         }
         let id = format!("1:{stem}");
+        if let (Some(o), Some(k)) = (&origin, &s.key) {
+            store.set_received_score(&o.choir_id, k, &id);
+        }
+        // The member's own annotations on a score they already have stay.
+        let ann = ann.filter(|_| {
+            !existing
+                || !annotations_dir
+                    .join(format!("{}.json", safe_id(&id)))
+                    .exists()
+        });
         if let Some(a) = ann {
             std::fs::create_dir_all(annotations_dir).map_err(|e| e.to_string())?;
             std::fs::write(annotations_dir.join(format!("{}.json", safe_id(&id))), a)
@@ -461,7 +537,10 @@ pub fn import_bundle_with(
             store.set_metadata(&id, md.clone());
         }
         if let Some(st) = &s.settings {
-            store.set_settings(&id, st.clone());
+            // ... and so do their mixer settings.
+            if !existing || store.settings(&id).is_none() {
+                store.set_settings(&id, st.clone());
+            }
         }
         // SET-03: instructions belong to the imported set, not the library.
         if let Some(ins) = &s.instructions {
@@ -1180,6 +1259,93 @@ mod tests {
         let set = store.setlist(&b.setlist_id).unwrap();
         assert_eq!(set.origin.as_ref().unwrap().version, 2);
         assert_eq!(set.rehearsal.len(), 1);
+    }
+
+    /// v1 imported, the member annotates and changes the mixer, then v2
+    /// arrives with corrected notes for "Que".
+    fn corrected_v2() -> (
+        std::path::PathBuf,
+        std::path::PathBuf,
+        Store,
+        ImportedBundle,
+        ImportedBundle,
+    ) {
+        let (sl, mut sc) = sample();
+        let (dir, ann) = (tmp("lib"), tmp("ann"));
+        let mut store = Store::open(&dir);
+        let v1 = export_bundle(&sl, &sc).unwrap();
+        let a = import_bundle_with(&dir, &mut store, &ann, &v1, Some(origin(1))).unwrap();
+        let que = a.score_ids[0].clone();
+        std::fs::write(ann.join(format!("{}.json", safe_id(&que))), "mine").unwrap();
+        store.set_settings(
+            &que,
+            ScoreSettings {
+                tempo_percent: 80.0,
+                ..Default::default()
+            },
+        );
+        sc[0].files[0] = ("Que.musicxml".into(), b"<corrected/>".to_vec());
+        let v2 = export_bundle(&sl, &sc).unwrap();
+        let b = import_bundle_with(&dir, &mut store, &ann, &v2, Some(origin(2))).unwrap();
+        (dir, ann, store, a, b)
+    }
+
+    #[test]
+    fn cond_22_corrected_score_replaces_the_received_copy_in_place() {
+        let (dir, _ann, store, a, b) = corrected_v2();
+        assert_eq!(a.score_ids, b.score_ids, "same ids, no \"Que (2)\"");
+        let stem = a.score_ids[0].trim_start_matches("1:");
+        assert_eq!(
+            std::fs::read(dir.join(format!("{stem}.musicxml"))).unwrap(),
+            b"<corrected/>"
+        );
+        assert!(
+            !dir.join(format!("{stem}.mxl")).exists(),
+            "the old notes file is gone"
+        );
+        assert!(dir.join(format!("{stem}.pdf")).exists());
+        let names: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .filter(|n| n.starts_with("Que"))
+            .collect();
+        assert!(names.iter().all(|n| !n.contains("(2)")), "{names:?}");
+        assert_eq!(store.setlists().len(), 1);
+    }
+
+    #[test]
+    fn cond_22_member_annotations_and_settings_survive_a_corrected_version() {
+        let (_dir, ann, store, a, _b) = corrected_v2();
+        let que = &a.score_ids[0];
+        assert_eq!(
+            std::fs::read_to_string(ann.join(format!("{}.json", safe_id(que)))).unwrap(),
+            "mine"
+        );
+        assert_eq!(store.settings(que).unwrap().tempo_percent, 80.0);
+    }
+
+    #[test]
+    fn cond_22_scores_carry_the_conductors_key_and_others_are_not_touched() {
+        // The key maps by the conductor's score id, not by title: a member's
+        // own score with the same title is never overwritten.
+        let (sl, mut sc) = sample();
+        let (dir, ann) = (tmp("lib"), tmp("ann"));
+        std::fs::write(dir.join("Que.musicxml"), b"members own").unwrap();
+        let mut store = Store::open(&dir);
+        let v1 = export_bundle(&sl, &sc).unwrap();
+        let a = import_bundle_with(&dir, &mut store, &ann, &v1, Some(origin(1))).unwrap();
+        assert_ne!(a.score_ids[0], "1:Que");
+        sc[0].files[0] = ("Que.mxl".into(), b"PK corrected".to_vec());
+        let v2 = export_bundle(&sl, &sc).unwrap();
+        let b = import_bundle_with(&dir, &mut store, &ann, &v2, Some(origin(2))).unwrap();
+        assert_eq!(a.score_ids, b.score_ids);
+        assert_eq!(
+            std::fs::read(dir.join("Que.musicxml")).unwrap(),
+            b"members own"
+        );
+        // Without a verified origin nothing is replaced.
+        let c = import_bundle(&dir, &mut store, &ann, &v2).unwrap();
+        assert_ne!(c.score_ids[0], a.score_ids[0]);
     }
 
     #[test]

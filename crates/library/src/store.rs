@@ -523,6 +523,11 @@ struct Data {
     instructions: BTreeMap<String, ScoreInstructions>,
     /// SET-03: the member using this library (matches [`PartHint::who`]).
     member: String,
+    /// COND-22: scores received from a conductor, `"<choir id>/<the
+    /// conductor's score id>"` to this library's score id, so a corrected
+    /// version replaces the copy in place.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    received: BTreeMap<String, String>,
 }
 
 /// The persisted library store.
@@ -680,6 +685,20 @@ impl Store {
     }
     pub fn set_settings(&mut self, id: &str, s: ScoreSettings) {
         self.data.settings.insert(id.to_string(), s);
+    }
+
+    // --- scores received from a conductor (COND-22) ---
+    /// This library's id of the score `key` received from choir `choir`.
+    pub fn received_score(&self, choir: &str, key: &str) -> Option<&str> {
+        self.data
+            .received
+            .get(&format!("{choir}/{key}"))
+            .map(String::as_str)
+    }
+    pub fn set_received_score(&mut self, choir: &str, key: &str, id: &str) {
+        self.data
+            .received
+            .insert(format!("{choir}/{key}"), id.to_string());
     }
 
     // --- instructions (SET-03) ---
