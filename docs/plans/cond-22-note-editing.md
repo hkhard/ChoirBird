@@ -1,0 +1,177 @@
+# COND-22: note editing in ConductorBird
+
+Status: plan (2026-12-08). Nothing built. The owner has to answer the
+decisions at the end before work starts.
+
+## Why
+
+Most choir scores come into the library as PDFs, and the notes are read
+from them on the device (homr, LIB-10). The reader makes mistakes: a
+wrong pitch, a wrong rhythm, a missed meter change (I bröllopsgården reads
+at 36 % because of 7/8, 5/4 and 15/16). Each mistake is a wrong note in
+every singer's practice playback and practice track.
+
+The conductor is the one person who knows the piece and sits at a computer
+with a mouse and keyboard. If the conductor fixes the notes once, the whole
+choir should hear the right notes after the next fetch.
+
+## Today
+
+- **"Correct notes"** (LIB-06, `read.correct`, both editions): in the
+  notation view of your own scores, tap a note and then press Up, Down or
+  Make a rest.
+  - Core: `cantor_score::edit::edit_note` with `NoteEdit::{Step, Set,
+    Rest}`. It is a text-level edit, so only the addressed `<note>`
+    changes and everything else in the file stays as it was.
+  - The first version is kept in `Documents/.originals`.
+  - Rhythms, accidentals, ties, adding or deleting notes, lyrics and time
+    signatures cannot be edited. There is no undo apart from the original
+    copy.
+- **Sets with corrected scores:** when the conductor publishes again, a
+  member's device gets the corrected file **as a new score "Title (2)"**,
+  because `import_bundle_with` reuses a score only when its bytes are
+  identical. The set points at the new copy. The member's annotations, mixer
+  settings and practice tracks stay on the old copy, and the library fills up
+  with duplicates. This must be fixed before corrections can reach members.
+- **PDF bar map:** the cursor on the PDF comes from the measure map
+  (`measures.json`, LIB-15). It matches bars by number, so editing notes
+  inside a bar keeps the map valid. Adding or deleting bars would break it.
+
+## Requirement (proposed COND-22, P1)
+
+In ConductorBird the conductor can correct the notes of a score with mouse
+and keyboard: pitch, accidental, duration, dots, rests, ties, and (phase 3)
+inserting and deleting notes, lyrics and time signatures. Bars whose notes
+do not add up to the time signature are flagged. Every change can be undone.
+A corrected score, published in a set, replaces the old copy on the members'
+devices at their next fetch. Their annotations and settings are kept.
+
+## Design
+
+### Core (`crates/score`, platform-free)
+
+- Extend `edit.rs` with new kinds of `NoteEdit`, all still text-level edits
+  that change only the addressed elements:
+  - `Accidental(alter)` (sharp, flat, natural, double), written as
+    `<alter>` plus `<accidental>`.
+  - `Duration { kind, dots }`: recomputes `<duration>` from the part's
+    `<divisions>` and rewrites `<type>` and `<dot/>`. Each chord note gets
+    the same duration.
+  - `Tie(bool)`: writes `<tie>` and `<tied>` on this note and the next one
+    of the same pitch.
+  - Phase 3: `InsertAfter(Pitch | Rest, duration)`, `Delete`,
+    `Lyric(verse, text, syllabic)`, `Time(beats, beat_type)` from a given bar.
+- `bar_check(xml) -> Vec<BarIssue>`: for each part and bar, the
+  sum of the notes against the time signature (too short, too long), per
+  voice, skipping pickup bars (implicit) and cadenza bars.
+- All note times still come from `cantor_timeline::Timemap`. After an edit
+  the app reopens the score, which builds a new Timemap. Nothing computes
+  times on its own.
+- An edit never adds or removes a bar in phases 1 and 2, so the PDF bar map
+  stays valid.
+
+### Undo
+
+- An undo stack in the app per opened score: the document before each
+  edit (scores are small, about 100 KB to 1 MB of XML; keep the last 100).
+  Cmd+Z and Shift+Cmd+Z, plus buttons.
+- "Back to the original" restores the copy in `.originals` (already kept).
+
+### Editor UI (ConductorBird, desktop)
+
+- **Edit notes** in the reader opens a side-by-side view: the original
+  PDF on the left, the engraved notation on the right, both following the
+  selected bar. Mistakes are found by comparing with the original. (The
+  PDF is the truth.)
+- **Selection:** click a note, or move with the keyboard: ←/→ moves to
+  the previous or next note, Alt+↑/↓ moves to the part above or below, and
+  Cmd+←/→ moves by bar. The selected note is played (it can be turned
+  off). A status line reads "Bar 12 · Alto · D5 quarter note", and an
+  `aria-live` region speaks it.
+- **Keys** (similar to MuseScore, which many conductors know):
+  - Pitch: ↑/↓ moves a step in the key. Shift+↑/↓ moves a semitone and
+    sets the accidental. Cmd+↑/↓ moves an octave. A to G sets the nearest
+    pitch with that name.
+  - Duration: 1 to 7 (64th to whole note) and `.` for a dot.
+  - Rests and ties: 0 or R makes a rest, T ties to the next note, and
+    Delete makes a rest (in phase 3, Delete removes the note).
+- **Palette** for the mouse: durations, dot, accidentals, rest, tie,
+  undo, redo. Every button has a name and its shortcut in the tooltip.
+- **Bar check:** bars that do not add up get a coral outline. A "3 bars
+  do not add up" chip jumps to the next one.
+- **Saving:** each edit is saved at once (as now). A changed duration can
+  leave the bar too short or too long; the bar check shows it until it is
+  fixed. A published setlist whose scores changed since it was sent shows
+  "Notes corrected, send again" on its page. Publishing stays a deliberate action, so the
+  conductor can fix ten notes before sending.
+
+### Reaching the members
+
+- **Manifest:** each score in a `.cantorset` gets a stable `key` (the
+  conductor's score id, signed with the set) and a `rev` (the sha256 of
+  its MusicXML). Old bundles have neither and import as today.
+- **Import (`import_bundle_with`):** a score with an origin whose `key`
+  matches a score already received from the same choir is **replaced in
+  place**. The file is overwritten, and the id, annotations, metadata,
+  mixer settings and set membership are kept. Practice tracks built from
+  the old notes are marked stale.
+- **Member's own corrections:** see decision 3.
+- The PDF is never changed, so annotations on the PDF keep their place.
+  Annotations on the notation are anchored to bars, which keep their
+  numbers.
+- **P2P and server (COND-20):** nothing new. The set's bundle is a new
+  version with a new blake3 hash, as with any publish.
+
+### ChoirBird
+
+- It keeps today's simple "Correct notes" for the member's own scores.
+- Decision 3 decides whether members may correct a score the conductor
+  sent.
+
+## Phases
+
+1. **Editor (ConductorBird):** the core edits (accidental, duration, dot,
+   tie, rest), `bar_check`, undo, the side-by-side view, keyboard,
+   palette and status line.
+   - Tests: `cond_22_*` core tests per edit (only the addressed elements
+     change, other bytes are kept, the Timemap stays valid), a bar check on
+     fixtures including the I bröllopsgården pattern, a harness scenario
+     with a11y 0 findings.
+2. **Corrections reach members:** the manifest's `key`/`rev`,
+   replace-in-place import, "Notes corrected, send again".
+   - Tests: an app test where a corrected score replaces the old one with
+     annotations and settings kept and no "(2)"; an old bundle without a key
+     still imports; a harness scenario.
+3. **More edits:** insert and delete notes, lyrics, and time signature
+   changes (the I bröllopsgården case). Time changes need a check that the
+   PDF bar map still lines up.
+
+Rough size: phase 1 is the bulk (core edits plus the editor UI), phase 2 is
+small to medium, and phase 3 is medium.
+
+## Not in scope
+
+- Adding or removing bars, layout, dynamics, articulations, slurs, chord
+  symbols, transposing the whole score (playback already transposes).
+- Editing on iPad or iPhone. ConductorBird is desktop only. The touch editor
+  in ChoirBird stays as it is.
+- Re-reading only one page or bar with homr.
+
+## Decisions for the owner
+
+1. **First version scope:** phase 1 as above (pitch, accidentals,
+   durations, rests, ties, bar check, undo, side by side with the PDF)? Or
+   must lyrics or time signatures come in the first version too?
+2. **Corrections reach members** by replacing the old copy in place
+   (annotations and settings kept), at the next fetch after the conductor
+   sends again. OK?
+3. **A member who corrected a conductor's score themselves:** (a) the
+   conductor's new version wins and the member's edits are gone,
+   (b) the member's copy is kept and they are told a newer version exists,
+   or (c) members cannot correct conductor-sent scores at all (like
+   instructions, COND-02). Proposal: (c), with (a) as what happens to edits
+   already made.
+4. **Keys:** MuseScore-like shortcuts as above, or something else you are
+   used to (Sibelius, Dorico, Finale)?
+5. **Sending:** a corrected score waits for "Send to the choir" (proposal),
+   or should it go out automatically at the next background sync?
