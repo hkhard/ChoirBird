@@ -2187,6 +2187,16 @@ const H = Number(process.env.H || 1133)
     await page.keyboard.press(`${mod}+ArrowRight`)
     await page.waitForSelector('.editbar .status >> text=Bar 3')
     await page.keyboard.press('ArrowRight')
+    // An edit must not redraw the screen: the PDF beside and the notation
+    // pane stay the same elements, and no "Opening" overlay shows.
+    await page.evaluate(() => {
+      for (const s of ['.score.pdf.side', '.score.pdf.side canvas', '.score.editing']) document.querySelector(s).__keep = 1
+      window.__flash = 0
+      window.__flashObs = new MutationObserver(() => {
+        if (document.querySelector('.loading')) window.__flash++
+      })
+      window.__flashObs.observe(document.body, { childList: true, subtree: true })
+    })
     await page.keyboard.press('4')
     await page.waitForFunction(() => (window.__store.corrections ?? []).length === 1)
     const c1 = await last()
@@ -2195,6 +2205,11 @@ const H = Number(process.env.H || 1133)
     await page.waitForSelector('.score.editing g.picked', { timeout: 10000 }).catch(async () => {
       throw new Error('selection lost after the edit')
     })
+    const kept = await page.evaluate(() => {
+      window.__flashObs.disconnect()
+      return { pdf: document.querySelector('.score.pdf.side')?.__keep, page: document.querySelector('.score.pdf.side canvas')?.__keep, notes: document.querySelector('.score.editing')?.__keep, flash: window.__flash }
+    })
+    if (!kept.pdf || !kept.page || !kept.notes || kept.flash) throw new Error('the edit redrew the screen ' + JSON.stringify(kept))
     // The edit reopened the piece; its instructions must not cover the editor.
     if (await page.locator('.inspanel').count()) throw new Error('instructions panel opened over the editor')
     await page.keyboard.press('ArrowUp')

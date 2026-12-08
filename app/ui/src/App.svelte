@@ -310,10 +310,10 @@
     persistTimer = setTimeout(() => api.saveScoreSettings(id, snap).catch(() => {}), 300) as unknown as number
   }
 
-  function notationXml(): string {
+  function notationXml(xml: string | undefined = opened?.musicxml): string {
     // The conductor edits every part, also those hidden for reading.
     const hidden = isConductor() && correcting ? [] : (settings?.hidden_parts ?? [])
-    return opened ? withoutParts(withNoteIds(opened.musicxml), hidden) : ''
+    return xml ? withoutParts(withNoteIds(xml), hidden) : ''
   }
 
   // LIB-06: correct OMR mistakes on the notation (user's own scores).
@@ -352,18 +352,33 @@
       say(String(e), true)
     }
   }
-  /** Reopen the score after its notes changed, on the same page, with `keep` selected. */
+  /** The notes changed (an edit, undo, "As it was"): take the new notes in
+   * place, with `keep` selected. No reopen: the view, page, PDF beside,
+   * panels, annotations and mixer stay as they are, so nothing flashes;
+   * only the engraving is swapped for the new one once it is ready. */
   async function reloadNotes(keep: typeof picked) {
-    if (!currentEntry) return
-    const pageNow = page
-    await open(currentEntry, opened?.choir === 'auto' ? undefined : opened?.choir, setCtx ?? undefined)
-    view = 'notation'
-    if (engraved && pageNow <= engraved.pages) {
-      page = pageNow
-      svg = engraved.render(page)
-    }
-    await tick()
+    if (!currentEntry || !opened) return
+    const seq = ++openSeq
+    const o = await api.openScore(currentEntry.file, opened.choir === 'auto' ? undefined : opened.choir, settings?.transpose ?? 0, settings?.concert_pitch ?? false)
+    if (seq !== openSeq || !opened) return
+    const w = scoreEl?.clientWidth ?? Math.max(600, window.innerWidth - (mixerOpen ? 320 : 0))
+    const h = scoreEl?.clientHeight ?? Math.max(600, window.innerHeight - 140)
+    const eng = await engrave(notationXml(o.musicxml), w, h)
+    if (seq !== openSeq) return
+    // The audio was rebuilt: put the mixer and tempo back on it.
+    strips.forEach((st, c) => {
+      if (st.volume_db !== 0 || st.mute || st.solo) api.setChannel(c, { volumeDb: st.volume_db <= -40 ? -1000 : st.volume_db, mute: st.mute, solo: st.solo }).catch(() => {})
+    })
+    if (tempo !== 100 && o.channels.length) api.setTempo(tempo / 100).catch(() => {})
+    playing = false
+    // Same PDF and bar boxes: the page beside must not reload.
+    opened = { ...o, pdf_url: opened.pdf_url, measure_boxes: opened.measure_boxes }
+    engraved = eng
+    lastSize = `${w}x${h}`
+    page = Math.min(page, eng.pages)
     picked = keep
+    svg = eng.render(page)
+    await tick()
     markPicked()
     if (fullEditor) await checkBars()
   }
