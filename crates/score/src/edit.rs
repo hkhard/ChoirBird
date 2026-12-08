@@ -26,12 +26,31 @@ pub enum NoteEdit {
     /// COND-22: tie to (true) or untie from (false) the next note of the same
     /// pitch in the same voice and staff.
     Tie(bool),
+    /// COND-22 phase 3: insert a note (`pitch: None` = rest) after the
+    /// addressed note's whole chord, in its voice and staff. The key
+    /// signature in force supplies `<alter>`. The bar gets longer.
+    Insert {
+        pitch: Option<Pitch>,
+        kind: NoteType,
+        dots: u8,
+    },
+    /// COND-22 phase 3: add a pitch to the addressed note's chord (same
+    /// duration, type, dots, voice, staff and tuplet). Error on a rest.
+    ChordAdd(Pitch),
+    /// COND-22 phase 3: remove the note. A chord head hands over to the next
+    /// member; a single note leaves the bar shorter. Ties into or out of the
+    /// note are removed from its neighbours.
+    Delete,
+    /// COND-22 phase 3: time signature from the addressed measure on, written
+    /// into that measure of EVERY part. The part and note indices are ignored.
+    /// `beats` >= 1, `beat_type` a power of two up to 64.
+    Time { beats: u8, beat_type: u8 },
 }
 
 pub(crate) const STEPS: [&str; 7] = ["C", "D", "E", "F", "G", "A", "B"];
 
 /// Accidental the key signature `fifths` gives a step.
-fn key_alter(step: usize, fifths: i32) -> i32 {
+pub(crate) fn key_alter(step: usize, fifths: i32) -> i32 {
     // Order of sharps F C G D A E B; flats reversed.
     const SHARPS: [usize; 7] = [3, 0, 4, 1, 5, 2, 6];
     if fifths > 0 && SHARPS[..fifths.min(7) as usize].contains(&step) {
@@ -74,6 +93,12 @@ pub fn edit_note(
         NoteEdit::Accidental(_) | NoteEdit::Duration { .. } | NoteEdit::Tie(_)
     ) {
         return crate::edit2::edit_note2(xml, part, measure, note, edit);
+    }
+    if matches!(
+        edit,
+        NoteEdit::Insert { .. } | NoteEdit::ChordAdd(_) | NoteEdit::Delete | NoteEdit::Time { .. }
+    ) {
+        return crate::edit3::edit_note3(xml, part, measure, note, edit);
     }
     let err = |m: &str| ParseError::Xml(m.to_string());
     let mut reader = Reader::from_str(xml);
@@ -197,7 +222,7 @@ pub fn edit_note(
     )))
 }
 
-fn step_str(s: Step) -> &'static str {
+pub(crate) fn step_str(s: Step) -> &'static str {
     STEPS[[
         Step::C,
         Step::D,

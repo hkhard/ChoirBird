@@ -8,47 +8,50 @@ use quick_xml::events::Event as XmlEvent;
 use quick_xml::Reader;
 use std::collections::BTreeMap;
 
-fn err(m: &str) -> ParseError {
+pub(crate) fn err(m: &str) -> ParseError {
     ParseError::Xml(m.to_string())
 }
 
 /// One `<note>` as found in the text.
 #[derive(Debug, Clone, Default)]
-struct NoteScan {
-    start: usize,
-    end: usize,
-    chord: bool,
-    grace: bool,
-    rest: bool,
-    step: Option<String>,
-    alter: i32,
-    octave: i32,
-    voice: String,
-    staff: u32,
-    duration: u32,
-    divisions: u32,
-    actual: u32,
-    normal: u32,
+pub(crate) struct NoteScan {
+    pub(crate) fifths: i32,
+    pub(crate) start: usize,
+    pub(crate) end: usize,
+    pub(crate) chord: bool,
+    pub(crate) grace: bool,
+    pub(crate) rest: bool,
+    pub(crate) step: Option<String>,
+    pub(crate) alter: i32,
+    pub(crate) octave: i32,
+    pub(crate) voice: String,
+    pub(crate) staff: u32,
+    pub(crate) duration: u32,
+    pub(crate) divisions: u32,
+    pub(crate) actual: u32,
+    pub(crate) normal: u32,
 }
 
 impl NoteScan {
-    fn pitch_key(&self) -> Option<(String, i32, i32)> {
+    pub(crate) fn pitch_key(&self) -> Option<(String, i32, i32)> {
         self.step.clone().map(|s| (s, self.alter, self.octave))
     }
 }
 
 #[derive(Debug, Clone, Default)]
-struct MeasureScan {
-    number: String,
-    implicit: bool,
+pub(crate) struct MeasureScan {
+    pub(crate) start: usize,
+    pub(crate) end: usize,
+    pub(crate) number: String,
+    pub(crate) implicit: bool,
     /// Bar length in divisions, `None` without a time signature in force.
-    want: Option<u32>,
-    notes: Vec<NoteScan>,
+    pub(crate) want: Option<u32>,
+    pub(crate) notes: Vec<NoteScan>,
     /// `<forward>` with a voice: (voice, staff, duration).
-    forwards: Vec<(String, u32, u32)>,
+    pub(crate) forwards: Vec<(String, u32, u32)>,
 }
 
-fn scan(xml: &str) -> Result<Vec<Vec<MeasureScan>>, ParseError> {
+pub(crate) fn scan(xml: &str) -> Result<Vec<Vec<MeasureScan>>, ParseError> {
     parse_musicxml(xml.as_bytes())?;
     let mut reader = Reader::from_str(xml);
     reader.config_mut().trim_text(false);
@@ -56,6 +59,7 @@ fn scan(xml: &str) -> Result<Vec<Vec<MeasureScan>>, ParseError> {
     let mut stack: Vec<String> = Vec::new();
     let mut text = String::new();
     let mut divisions = 1u32;
+    let mut fifths = 0i32;
     // Time signature as (beats, beat_type) in force.
     let mut time: Option<(u32, u32)> = None;
     let (mut beats, mut beat_type) = (None::<u32>, None::<u32>);
@@ -83,6 +87,7 @@ fn scan(xml: &str) -> Result<Vec<Vec<MeasureScan>>, ParseError> {
                 let parent = stack.last().map(String::as_str);
                 let t = text.trim();
                 match (name.as_str(), parent) {
+                    ("fifths", Some("key")) => fifths = t.parse().unwrap_or(fifths),
                     ("divisions", _) => divisions = t.parse().unwrap_or(divisions).max(1),
                     ("beats", Some("time")) => {
                         beats = t.split('+').map(|b| b.trim().parse::<u32>().ok()).sum()
@@ -168,6 +173,7 @@ fn scan(xml: &str) -> Result<Vec<Vec<MeasureScan>>, ParseError> {
                     }
                     ("measure", _) => {
                         if let Some(m) = parts.last_mut().and_then(|p| p.last_mut()) {
+                            m.end = after;
                             m.want = time.map(|(b, bt)| b * 4 * divisions / bt);
                         }
                     }
@@ -191,12 +197,14 @@ fn scan(xml: &str) -> Result<Vec<Vec<MeasureScan>>, ParseError> {
             "part" => {
                 parts.push(Vec::new());
                 divisions = 1;
+                fifths = 0;
                 time = None;
             }
             "measure" => {
                 let m = MeasureScan {
                     number: attr(b"number").unwrap_or_default(),
                     implicit: attr(b"implicit").as_deref() == Some("yes"),
+                    start: before,
                     ..Default::default()
                 };
                 if let Some(p) = parts.last_mut() {
@@ -214,6 +222,7 @@ fn scan(xml: &str) -> Result<Vec<Vec<MeasureScan>>, ParseError> {
                     staff: 1,
                     octave: 4,
                     divisions,
+                    fifths,
                     actual: 1,
                     normal: 1,
                     ..Default::default()
@@ -240,7 +249,7 @@ fn scan(xml: &str) -> Result<Vec<Vec<MeasureScan>>, ParseError> {
 }
 
 /// A note's direct child elements: (name, start, end) relative to the note.
-fn children(note: &str) -> Vec<(String, usize, usize)> {
+pub(crate) fn children(note: &str) -> Vec<(String, usize, usize)> {
     let mut r = Reader::from_str(note);
     r.config_mut().trim_text(false);
     let mut out = Vec::new();
@@ -314,7 +323,7 @@ fn rank(name: &str) -> usize {
 }
 
 /// Insert `frag` into `note` where an element called `name` belongs.
-fn insert(note: &str, name: &str, frag: &str) -> String {
+pub(crate) fn insert(note: &str, name: &str, frag: &str) -> String {
     let at = children(note)
         .into_iter()
         .find(|(n, _, _)| rank(n) > rank(name))
@@ -324,7 +333,7 @@ fn insert(note: &str, name: &str, frag: &str) -> String {
 }
 
 /// Remove every direct child for which `pick` holds.
-fn remove(note: &str, pick: impl Fn(&str, &str) -> bool) -> String {
+pub(crate) fn remove(note: &str, pick: impl Fn(&str, &str) -> bool) -> String {
     let mut out = note.to_string();
     for (n, s, e) in children(note).into_iter().rev() {
         if pick(&n, &note[s..e]) {
@@ -363,7 +372,11 @@ fn set_accidental(note: &str, n: &NoteScan, alter: i32) -> Result<String, ParseE
     Ok(out)
 }
 
-fn duration_of(n: &NoteScan, kind: crate::NoteType, dots: u8) -> Result<u32, ParseError> {
+pub(crate) fn duration_of(
+    n: &NoteScan,
+    kind: crate::NoteType,
+    dots: u8,
+) -> Result<u32, ParseError> {
     // whole = 4 quarters; value = div*4*(2^(d+1)-1) / (2^k * 2^d) * normal/actual
     let d = dots as u32;
     let num = n.divisions as u64 * 4 * ((1u64 << (d + 1)) - 1) * n.normal.max(1) as u64;
@@ -401,7 +414,7 @@ fn set_duration(
     Ok(out)
 }
 
-fn has_type(el: &str, ty: &str) -> bool {
+pub(crate) fn has_type(el: &str, ty: &str) -> bool {
     el.contains(&format!("type=\"{ty}\"")) || el.contains(&format!("type='{ty}'"))
 }
 
@@ -427,7 +440,7 @@ fn tie_on(note: &str, ty: &str) -> String {
     out
 }
 
-fn tie_off(note: &str, ty: &str) -> String {
+pub(crate) fn tie_off(note: &str, ty: &str) -> String {
     let mut out = remove(note, |n, el| n == "tie" && has_type(el, ty));
     if let Some((_, s, e)) = children(&out).into_iter().find(|c| c.0 == "notations") {
         let nt = out[s..e].to_string();

@@ -7,6 +7,7 @@
 mod dom;
 mod edit;
 mod edit2;
+mod edit3;
 mod layout;
 mod model;
 mod parse;
@@ -16,6 +17,7 @@ mod write;
 
 pub use edit::{edit_note, NoteEdit};
 pub use edit2::{bar_check, BarIssue};
+pub use edit3::edit_lyric;
 pub use layout::{layout_measure_boxes, LayoutBox};
 pub use model::{
     Articulation, Degree, DegreeKind, Event, EventKind, Harmony, Header, Lyric, Measure,
