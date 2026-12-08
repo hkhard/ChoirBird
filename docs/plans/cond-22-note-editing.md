@@ -1,7 +1,22 @@
 # COND-22: note editing in ConductorBird
 
-Status: plan (2026-12-08). Nothing built. The owner has to answer the
-decisions at the end before work starts.
+Status: phases 1 and 2 built (2026-12-08), with the Conductor menu and
+row. Phase 3 (insert and delete notes, lyrics, time signatures) is not
+started. See "What was built" at the end. Owner's decisions (2026-12-08):
+
+1. Phase 1 is enough for the first version.
+2. A corrected score replaces the members' copy; their annotations stay.
+3. A member's own corrections are overwritten by the conductor's next
+   version (members may still correct; option (a)).
+4. Keys: choose a keymap in Settings (MuseScore, Sibelius, Dorico, Finale
+   style presets), MuseScore by default.
+5. Corrections wait until the conductor presses "Send to the choir".
+
+Also asked (2026-12-08): the conductor's special tools are oblique and
+hidden. ConductorBird needs a clear **Conductor** menu (menu bar) and a
+**conductor button row** that appears where it applies (the setlist page,
+and the reader while reading and playing) instead of tools tucked into
+chips and menus. See "Conductor tools made visible" below.
 
 ## Why
 
@@ -128,6 +143,21 @@ devices at their next fetch. Their annotations and settings are kept.
 - Decision 3 decides whether members may correct a score the conductor
   sent.
 
+## Conductor tools made visible
+
+- **Menu bar "Conductor"** (Mac and Windows, ConductorBird only):
+  Edit notes (Cmd+E), Staves and arrangement, Instructions, Rehearsal
+  note, Send to the choir (Cmd+Shift+S), Choir and members, Settings.
+  Items are greyed out where they do not apply (no score open, no
+  setlist). The menu sends an event; the page does the action.
+- **Conductor row:** a coral-edged row under the reader's top bar and on
+  the setlist page, with the same actions as named buttons. In the reader
+  it stays while playing (the conductor corrects what they hear). It slides
+  in with a transform, and not at all with reduced motion.
+- **Keymap setting:** Settings > Notes: MuseScore, Sibelius, Dorico or
+  Finale. Each is a table from key chord to editor action, shown as a
+  cheat sheet in the editor (?).
+
 ## Phases
 
 1. **Editor (ConductorBird):** the core edits (accidental, duration, dot,
@@ -175,3 +205,39 @@ small to medium, and phase 3 is medium.
    used to (Sibelius, Dorico, Finale)?
 5. **Sending:** a corrected score waits for "Send to the choir" (proposal),
    or should it go out automatically at the next background sync?
+
+## What was built (2026-12-08)
+
+- **Core** (`crates/score`, worker commit 285557f): `NoteEdit::Accidental`,
+  `NoteEdit::Duration { kind, dots }` (whole chord; divisions and tuplets),
+  `NoteEdit::Tie(bool)` (across bars), `bar_check`. 12 `cond_22_*` tests.
+- **Members** (`crates/library`, a194c30): bundles carry each score's
+  sender id (`key`); the store maps choir/key to the local id; a new version
+  overwrites that score's files, keeps the member's annotations and mixer
+  settings, never touches a member's own score of the same title. Tests:
+  `cond_22_corrected_score_replaces_the_received_copy_in_place`,
+  `cond_22_member_annotations_and_settings_survive_a_corrected_version`,
+  `cond_22_scores_carry_the_conductors_key_and_others_are_not_touched`.
+- **App backend:** `correct_note` takes the new edit strings
+  (`note_edit_of`), an undo/redo stack per score (`note_undo`, last 100),
+  `note_original`, `bar_check`, `conductor_notes_changed` (scores changed
+  after the set's version time), and the keymap in `ConductorSettings`.
+  The **Conductor** menu (Mac and Windows) with `conductor_menu` greying out
+  what does not apply. Tests: `cond_22_editor_edit_strings_map_to_note_edits`,
+  `cond_22_saving_keeps_the_first_original_and_replaces_an_mxl`,
+  `cond_22_a_corrected_score_marks_its_published_setlist`.
+- **UI:** `ConductorRow.svelte` on the setlist page (Send, Instructions,
+  New rehearsal note, Choir and members; "Notes were corrected since the
+  setlist was sent") and in the reader (Edit notes, Staves, Instructions,
+  Send this set). The editor: PDF beside the notes, palette, status line
+  (`aria-live`), keys from `lib/keymaps.ts`, cheat sheet, bar-check chip,
+  "As it was". Settings › General: "Keys for editing notes". Parts hidden
+  for reading show while editing (a hidden Soprano made the selection
+  vanish), and the selected note's page stays in view after an edit.
+  Harness `cond_22 …`; a11y screens `conductor-edit`, `conductor-setlist`.
+
+Not verified: on the Mac app itself (menu bar, real files, real Verovio
+selection after a real edit), Windows, VoiceOver, the four keymaps against
+the real programs (they follow those programs' main keys, from memory),
+a member receiving a corrected score on a device. The undo stack lives
+only while the app runs.

@@ -21,7 +21,12 @@
   import { swipe } from './lib/swipe'
   import Splash from './lib/Splash.svelte'
   import InstructionsPanel from './lib/InstructionsPanel.svelte'
-  import { conductorContentVisible } from './lib/edition.svelte'
+  import { conductorContentVisible, isConductor } from './lib/edition.svelte'
+  import ConductorRow from './lib/ConductorRow.svelte'
+  import { onConductor, conductorMenu, runConductor, listenConductorMenu, publishSet, type ConductorAction } from './lib/conductor.svelte'
+  import { actionOf, keysOf, type EditAction, type KeymapId } from './lib/keymaps'
+  import { noteInfo, editFor, move, firstOf, describeNote, type Addr } from './lib/noteEditor'
+  import type { BarProblem } from './lib/api'
   import type { InstructionsData } from './lib/api'
 
   let scores: ScoreEntry[] = $state([])
@@ -306,7 +311,9 @@
   }
 
   function notationXml(): string {
-    return opened ? withoutParts(withNoteIds(opened.musicxml), settings?.hidden_parts ?? []) : ''
+    // The conductor edits every part, also those hidden for reading.
+    const hidden = isConductor() && correcting ? [] : (settings?.hidden_parts ?? [])
+    return opened ? withoutParts(withNoteIds(opened.musicxml), hidden) : ''
   }
 
   // LIB-06: correct OMR mistakes on the notation (user's own scores).
@@ -316,26 +323,193 @@
     scoreEl?.querySelectorAll('.picked').forEach((el) => el.classList.remove('picked'))
     if (picked) scoreEl?.querySelector(`[data-id="${CSS.escape(picked.id)}"]`)?.classList.add('picked')
   }
-  async function correct(edit: 'up' | 'down' | 'rest') {
+  // Every new SVG (an edit reloads and re-engraves, sometimes twice) loses
+  // the mark: put it back on whatever is rendered last.
+  $effect(() => {
+    void svg
+    void picked
+    if (!correcting) return
+    tick().then(() => {
+      markPicked()
+      // A late re-engraving (a resize, the playing position) may show
+      // another page: turn back to the selected note's page.
+      if (!picked || !engraved || scoreEl?.querySelector('.picked')) return
+      const loc = engraved.measurePage.get(picked.measure)
+      if (loc && loc.page !== page) {
+        page = loc.page
+        svg = engraved.render(page)
+      }
+    })
+  })
+  async function correct(edit: string) {
     if (!picked || !currentEntry) return
     const keep = picked
     try {
       await api.correctNote(currentEntry.file, keep.part, keep.measure, keep.note, edit)
-      const pageNow = page
-      await open(currentEntry, opened?.choir === 'auto' ? undefined : opened?.choir, setCtx ?? undefined)
-      view = 'notation'
-      if (engraved && pageNow <= engraved.pages) {
-        page = pageNow
-        svg = engraved.render(page)
-      }
-      await tick()
-      picked = edit === 'rest' ? null : keep
-      markPicked()
+      await reloadNotes(edit === 'rest' && !fullEditor ? null : keep)
+      if (fullEditor) say(t('edit.done'))
     } catch (e) {
-      exporting = String(e)
+      say(String(e), true)
+    }
+  }
+  /** Reopen the score after its notes changed, on the same page, with `keep` selected. */
+  async function reloadNotes(keep: typeof picked) {
+    if (!currentEntry) return
+    const pageNow = page
+    await open(currentEntry, opened?.choir === 'auto' ? undefined : opened?.choir, setCtx ?? undefined)
+    view = 'notation'
+    if (engraved && pageNow <= engraved.pages) {
+      page = pageNow
+      svg = engraved.render(page)
+    }
+    await tick()
+    picked = keep
+    markPicked()
+    if (fullEditor) await checkBars()
+  }
+
+  // COND-22: the conductor's note editor (ConductorBird): keys from a
+  // chosen keymap, a palette, undo, the bar check and the PDF beside the
+  // notes. ChoirBird keeps the simple Up / Down / Rest above.
+  let keymap: KeymapId = $state('musescore')
+  let barIssues: BarProblem[] = $state([])
+  let keysHelp = $state(false)
+  let editMsg = $state('')
+  let editErr = $state(false)
+  const fullEditor = $derived(isConductor() && correcting)
+  const splitEdit = $derived(fullEditor && !!(opened as Opened | null)?.pdf_url && !phone)
+  const pickedInfo = $derived(picked && opened ? noteInfo((opened as Opened).musicxml, picked) : null)
+  const transposedView = $derived(((settings as ScoreSettings | null)?.transpose ?? 0) !== 0)
+  function say(m: string, err = false) {
+    editMsg = m
+    editErr = err
+    if (!fullEditor) {
+      exporting = m
       setTimeout(() => (exporting = ''), 6000)
     }
   }
+  async function startEditing(on: boolean) {
+    if (on && !(opened?.musicxml && currentEntry?.user)) {
+      say(t('edit.notEditable'), true)
+      return
+    }
+    correcting = on
+    picked = null
+    annotating = false
+    if (on && isConductor()) insOpen = false
+    editMsg = ''
+    barIssues = []
+    // Hidden parts come back while editing and hide again after.
+    if (isConductor() && view === 'notation' && settings?.hidden_parts.length) {
+      lastSize = ''
+      await relayout()
+    }
+    if (on) {
+      if (view !== 'notation') switchView('notation')
+      if (isConductor()) {
+        keymap = ((await api.conductorSettings().catch(() => null))?.keymap ?? 'musescore') as KeymapId
+        await checkBars()
+        const first = opened ? firstOf(opened.musicxml, 0, 0) : null
+        if (first) await pick(first)
+      }
+    }
+    await tick()
+    markPicked()
+    markBars()
+  }
+  async function checkBars() {
+    if (!currentEntry) return
+    barIssues = await api.barCheck(currentEntry.file).catch(() => [])
+    await tick()
+    markBars()
+  }
+  /** Coral outline on the bars that do not add up. */
+  function markBars() {
+    scoreEl?.querySelectorAll('.barbad').forEach((el) => el.classList.remove('barbad'))
+    if (!fullEditor || !engraved) return
+    for (const b of barIssues) {
+      const loc = engraved.measurePage.get(b.measure)
+      if (loc) scoreEl?.querySelector(`[data-id="${CSS.escape(loc.id)}"], #${CSS.escape(loc.id)}`)?.classList.add('barbad')
+    }
+  }
+  /** Select a note, turning to its page. */
+  async function pick(a: Addr) {
+    if (!engraved || !opened) return
+    const loc = engraved.measurePage.get(a.measure)
+    if (loc && loc.page !== page) {
+      page = loc.page
+      svg = engraved.render(page)
+      await tick()
+      markBars()
+    }
+    picked = { ...a, id: `cn-${a.part}-${a.measure}-${a.note}` }
+    markPicked()
+    scoreEl?.querySelector('.picked')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+  }
+  async function nextBadBar() {
+    if (!opened || !barIssues.length) return
+    const after = barIssues.find((b) => !picked || b.measure > picked.measure || (b.measure === picked.measure && b.part > picked.part)) ?? barIssues[0]
+    const a = firstOf(opened.musicxml, after.part, after.measure)
+    if (a) await pick(a)
+    say(t('edit.badBar', { bar: after.number, have: after.have, want: after.want }))
+  }
+  async function editAction(a: EditAction) {
+    if (!opened || !currentEntry) return
+    if (a === 'done') return startEditing(false)
+    if (a === 'help') return void (keysHelp = !keysHelp)
+    if (a === 'undo' || a === 'redo') {
+      const ok = await api.noteUndo(currentEntry.file, a === 'redo').catch((e) => (say(String(e), true), false))
+      if (ok) await reloadNotes(picked)
+      say(ok ? t(a === 'undo' ? 'edit.undone' : 'edit.redone') : t(a === 'undo' ? 'edit.nothingUndo' : 'edit.nothingRedo'))
+      return
+    }
+    if (a === 'play') {
+      if (picked) await seekMeasure(picked.measure)
+      if (!playing) await toggle()
+      return
+    }
+    if (!picked) {
+      const first = firstOf(opened.musicxml, 0, 0)
+      if (first) await pick(first)
+      return
+    }
+    const to = move(opened.musicxml, picked, a)
+    if (to) return pick(to)
+    if (['next', 'prev', 'bar-next', 'bar-prev', 'part-up', 'part-down'].includes(a)) return
+    const info = noteInfo(opened.musicxml, picked)
+    if (!info) return
+    if (transposedView) return say(t('edit.transposed'), true)
+    const edit = editFor(a, info)
+    if (!edit) return say(t('edit.cannot'), true)
+    await correct(edit)
+  }
+  async function restoreOriginal() {
+    if (!currentEntry) return
+    const ok = await api.noteOriginal(currentEntry.file).catch(() => false)
+    if (ok) await reloadNotes(picked)
+    say(ok ? t('edit.restored') : t('edit.noOriginal'))
+  }
+  // The reader's conductor row and Conductor menu.
+  $effect(() => {
+    const can: ConductorAction[] = ['instructions', 'choir', 'settings']
+    if (opened?.musicxml && currentEntry?.user) can.push('edit-notes')
+    if (opened?.musicxml) can.push('staves')
+    if (setCtx) can.push('publish', 'rehearsal')
+    conductorMenu(can)
+  })
+  onConductor(async (a) => {
+    if (!opened || !currentEntry) return
+    if (a === 'edit-notes') await startEditing(!correcting)
+    else if (a === 'staves') await openStaves(currentEntry.file)
+    else if (a === 'instructions') insOpen = true
+    else if (a === 'publish' && setCtx) say(await publishSet(setCtx.list))
+    else {
+      // Choir, settings and rehearsal notes live on the library pages.
+      close()
+      await tick()
+      runConductor(a)
+    }
+  })
 
   async function setTranspose(n: number) {
     if (!settings || !currentEntry) return
@@ -489,6 +663,7 @@
   let poll: number | undefined
 
   onMount(async () => {
+    listenConductorMenu()
     try {
       scores = await api.listScores().finally(() => (started = true))
       listen<ConvEvent>('convert', (ev) => onConvert(ev.payload))
@@ -557,8 +732,11 @@
       // set item or the set (the first piece of a set).
       const it = set?.list.items[set.index]
       // Not on a phone: it would cover the music (the ℹ︎ dot shows there is text).
+      // Not while the conductor edits notes: an edit reopens the piece and
+      // the panel would cover the editor's bar.
       insOpen =
         !phone &&
+        !fullEditor &&
         !!ins &&
         (!!ins.text.trim() || !!ins.notes?.some((n) => n.score) || (it?.kind === 'score' && !!it.note?.trim()) || (conductorContentVisible(set?.list) && !!set?.list.instructions?.trim() && set!.index === set.list.items.findIndex((x) => x.kind === 'score')))
       strips = opened.channels.map(() => ({ volume_db: 0, mute: false, solo: false }))
@@ -754,6 +932,7 @@
       const a = noteAddress(id)
       picked = a && id ? { ...a, id } : null
       markPicked()
+      if (fullEditor && a) scoreEl?.focus({ preventScroll: true })
       return
     }
     const g = (e.target as Element).closest('g.measure')
@@ -928,6 +1107,12 @@
     svg = engraved.render(page)
     await tick()
     if (loc && currentMeasure >= 0) highlight(loc.id)
+    if (correcting) {
+      // Keep the selected note in view and marked (COND-22).
+      if (picked && fullEditor) await pick(picked)
+      markPicked()
+      markBars()
+    }
   }
 
   $effect(() => {
@@ -1031,6 +1216,15 @@
     if (!opened) return
     const target = e.target as HTMLElement | null
     if (target && ['INPUT', 'SELECT', 'TEXTAREA'].includes(target.tagName)) return
+    // COND-22: the note editor takes its keys first.
+    if (fullEditor) {
+      const a = actionOf(keymap, e)
+      if (a) {
+        e.preventDefault()
+        editAction(a)
+        return
+      }
+    }
     const action = pedals[e.code]
     if (!action || action === 'none') {
       if (e.code === 'Escape' && performance) setPerformance(false)
@@ -1113,8 +1307,8 @@
         </div>
       {/if}
       {#if view === 'notation' && engraved && currentEntry?.user && !performance}
-        <button class="icon" class:active={correcting} aria-pressed={correcting} onclick={() => { correcting = !correcting; picked = null; annotating = false; markPicked() }}
-          >{correcting ? t('common.done') : t('read.correct')}</button
+        <button class="icon" class:active={correcting} aria-pressed={correcting} onclick={() => startEditing(!correcting)}
+          >{correcting ? t('common.done') : isConductor() ? t('edit.button') : t('read.correct')}</button
         >
       {/if}
       {#if ann && (view === 'pdf' ? !!opened.pdf_url : !!engraved) && (!phone || annotating)}
@@ -1256,7 +1450,68 @@
       {/if}
     </nav>
 
-    {#if correcting && view === 'notation'}
+    {#if isConductor() && !performance}
+      <!-- COND-22: the conductor's tools for this piece, in plain sight
+           (also while playing). -->
+      <div class="condwrap">
+        <ConductorRow
+          items={[
+            { action: 'edit-notes', label: correcting ? t('edit.stop') : t('edit.button'), pressed: correcting, disabled: !(opened.musicxml && currentEntry?.user), keys: '⌘E' },
+            { action: 'staves', label: t('staves.button'), disabled: !opened.musicxml },
+            { action: 'instructions', label: t('cond.instructions'), keys: '⌘I' },
+            ...(setCtx ? [{ action: 'publish' as const, label: t('cond.sendSet', { name: setCtx.list.name }), keys: '⇧⌘S' }] : []),
+          ]}
+        />
+      </div>
+    {/if}
+
+    {#if fullEditor && view === 'notation'}
+      {@const dur = (k: string) => ({ action: `dur:${k}` as EditAction })}
+      <div class="annbar glass editbar" role="toolbar" aria-label={t('edit.palette')}>
+        <span class="group" role="group" aria-label={t('edit.value')}>
+          {#each [['whole', '1/1'], ['half', '1/2'], ['quarter', '1/4'], ['eighth', '1/8'], ['16th', '1/16'], ['32nd', '1/32']] as [k, g] (k)}
+            <button class="icon glyph" class:on={pickedInfo?.type === k} aria-pressed={pickedInfo?.type === k} disabled={!picked} onclick={() => editAction(dur(k).action)} aria-label="{g} {t(`edit.dur.${k}` as Key)}" title={t(`edit.dur.${k}` as Key)}>{g}</button>
+          {/each}
+          <button class="icon" class:on={(pickedInfo?.dots ?? 0) > 0} aria-pressed={(pickedInfo?.dots ?? 0) > 0} disabled={!picked} onclick={() => editAction('dot')} aria-label="• {t('edit.dot')}" title={t('edit.dot')}>•</button>
+        </span>
+        <span class="group" role="group" aria-label={t('edit.pitch')}>
+          <button class="icon" disabled={!picked} onclick={() => editAction('step-up')} aria-label="↑ {t('edit.stepUp')}" title={t('edit.stepUp')}>↑</button>
+          <button class="icon" disabled={!picked} onclick={() => editAction('step-down')} aria-label="↓ {t('edit.stepDown')}" title={t('edit.stepDown')}>↓</button>
+          <button class="icon" disabled={!picked} onclick={() => editAction('sharp')} aria-label="♯ {t('edit.sharp')}" title={t('edit.sharp')}>♯</button>
+          <button class="icon" disabled={!picked} onclick={() => editAction('flat')} aria-label="♭ {t('edit.flat')}" title={t('edit.flat')}>♭</button>
+          <button class="icon" disabled={!picked} onclick={() => editAction('natural')} aria-label="♮ {t('edit.natural')}" title={t('edit.natural')}>♮</button>
+        </span>
+        <span class="group" role="group" aria-label={t('edit.more')}>
+          <button class="icon" disabled={!picked} onclick={() => editAction('rest')}>{t('fix.rest')}</button>
+          <button class="icon" class:on={!!pickedInfo?.tied} aria-pressed={!!pickedInfo?.tied} disabled={!picked} onclick={() => editAction('tie')}>{t('edit.tie')}</button>
+          <button class="icon" onclick={() => editAction('undo')} aria-label={t('ann.undo')} title={t('ann.undo')}>↶</button>
+          <button class="icon" onclick={() => editAction('redo')} aria-label={t('ann.redo')} title={t('ann.redo')}>↷</button>
+          <button class="icon" aria-pressed={keysHelp} class:active={keysHelp} onclick={() => (keysHelp = !keysHelp)}>{t('edit.keys')}</button>
+          <button class="icon" onclick={restoreOriginal}>{t('edit.original')}</button>
+        </span>
+        {#if barIssues.length}
+          <button class="chip barchip" onclick={nextBadBar}>{barIssues.length === 1 ? t('edit.badBar1') : t('edit.badBars', { n: barIssues.length })}</button>
+        {:else}
+          <span class="hint okbars">{t('edit.barsOk')}</span>
+        {/if}
+        <span class="hint status" aria-live="polite"
+          >{#if pickedInfo && picked}{t('edit.at', { bar: pickedInfo.number, part: pickedInfo.partName, note: describeNote(pickedInfo, i18n.lang === 'sv' ? 'sv' : 'en') })}{:else}{t('edit.hint')}{/if}{#if editMsg}<span class:err={editErr}> · {editMsg}</span>{/if}</span
+        >
+      </div>
+      {#if keysHelp}
+        <!-- svelte-ignore a11y_no_noninteractive_tabindex (it scrolls: keyboard users need to reach it) -->
+        <div class="keyshelp glass" role="region" aria-label={t('edit.keys')} tabindex="0">
+          <h3>{t('edit.keysTitle', { map: t(`cfg.keymap.${keymap}` as Key) })}</h3>
+          <dl>
+            {#each keysOf(keymap).filter(([a]) => !a.startsWith('letter:')) as [a, ks] (a)}
+              <div><dt>{ks.join(', ')}</dt><dd>{t(`edit.act.${a.replace(':', '.')}` as Key)}</dd></div>
+            {/each}
+            <div><dt>A–G</dt><dd>{t('edit.act.letter')}</dd></div>
+          </dl>
+          <p class="hint">{t('edit.keysChange')}</p>
+        </div>
+      {/if}
+    {:else if correcting && view === 'notation'}
       <div class="annbar glass" role="toolbar" aria-label={t('read.correct')}>
         <span class="hint">{picked ? t('fix.picked', { bar: picked.measure + 1 }) : t('fix.hint')}</span>
         <button class="icon" disabled={!picked} onclick={() => correct('up')} aria-label={t('fix.up')}>↑ {t('fix.up')}</button>
@@ -1335,14 +1590,14 @@
     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
     <div class="body" onclickcapture={phoneTap}>
       <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-      {#if view === 'pdf' && opened.pdf_url}
-        <div class="score pdf" use:swipe={{ enabled: swipeTurns && !(annotating && !performance), onswipe: swipePage, canturn: canSwipe, peek: (d) => pdfView?.peek(d) ?? null }}>
+      {#if (view === 'pdf' || splitEdit) && opened.pdf_url}
+        <div class="score pdf" class:side={splitEdit} use:swipe={{ enabled: swipeTurns && !(annotating && !performance), onswipe: swipePage, canturn: canSwipe, peek: (d) => pdfView?.peek(d) ?? null }}>
           <PdfView
             bind:this={pdfView}
             url={scoreFileUrl(opened.pdf_url)}
             boxes={opened.measure_boxes}
-            measure={playingMeasure}
-            {follow}
+            measure={splitEdit && picked ? picked.measure : playingMeasure}
+            follow={splitEdit ? true : follow}
             onseek={seekMeasure}
             loop={loopA !== null ? [loopA, loopB ?? loopA] : null}
             mode={performance && pageMode === 'scroll' ? 'single' : pageMode}
@@ -1356,8 +1611,10 @@
             onpage={(p, n) => (pdfPage = { page: p, pages: n })}
           />
         </div>
-      {:else}
-      <div class="score" bind:this={scoreEl} onclick={tapScore} use:swipe={{ enabled: swipeTurns && !(annotating && !performance), onswipe: swipePage, canturn: canSwipe }} role="region" aria-label={t('a11y.notation', { n: page, of: engraved?.pages ?? 1 })}>
+      {/if}
+      {#if view !== 'pdf' || splitEdit}
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions, a11y_click_events_have_key_events (COND-22: the notes take the editor's keys while editing) -->
+      <div class="score" class:editing={fullEditor} bind:this={scoreEl} onclick={tapScore} tabindex={fullEditor ? 0 : undefined} use:swipe={{ enabled: swipeTurns && !(annotating && !performance), onswipe: swipePage, canturn: canSwipe }} role={fullEditor ? 'application' : 'region'} aria-label={t('a11y.notation', { n: page, of: engraved?.pages ?? 1 })}>
         {#if loading}<p class="loading">{loading}</p>{/if}
         {#if error}<p class="error">{error}</p>{/if}
         {@html svg}

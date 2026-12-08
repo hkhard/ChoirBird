@@ -60,6 +60,7 @@ const H = Number(process.env.H || 1133)
     } catch (e) {
       failed++
       console.log('FAIL', name, '-', e.message.split('\n')[0])
+      if (process.env.STACK) console.log(e.stack)
       await shot('fail-' + name.replace(/\W+/g, '_'))
     }
   }
@@ -1622,7 +1623,7 @@ const H = Number(process.env.H || 1133)
     await page.click('.choir button.close')
     // Send works without a server.
     await page.click('[role=tab] >> text=Vårkonsert')
-    await page.click('.libbar button:has-text("Send to the choir")')
+    await page.click('.condrow button:has-text("Send to the choir")')
     await page.waitForSelector('text=Sent to Kammarkören (version 1)')
     // The member side.
     await setEdition('choir')
@@ -1788,10 +1789,10 @@ const H = Number(process.env.H || 1133)
     if (saved.length !== 1 || saved[0].date !== '2026-12-01' || JSON.stringify(saved[0].parts) !== '["Alt 1","Tenor 1"]') throw new Error('note ' + JSON.stringify(saved))
     // COND-14: an ended plan refuses publishing with a clear message.
     await page.evaluate(() => (window.__store.planEndedServer = true))
-    await page.click('.libbar button:has-text("Send to the choir")')
+    await page.click('.condrow button:has-text("Send to the choir")')
     await page.waitForSelector('text=Your conductor plan has ended, so you cannot send setlists')
     await page.evaluate(() => (window.__store.planEndedServer = false))
-    await page.click('.libbar button:has-text("Send to the choir")')
+    await page.click('.condrow button:has-text("Send to the choir")')
     await page.waitForSelector('text=Sent to Kammarkören (version 1)')
     await page.waitForSelector('.origin >> text=From Hans, Kammarkören')
     await shot('84-conductor-published')
@@ -2084,6 +2085,7 @@ const H = Number(process.env.H || 1133)
   })
 
   await step('view_06 dark and sepia themes keep text contrast >= 4.5:1', async () => {
+    try {
     for (const skin of ['dark', 'sepia']) {
       await page.evaluate((s) => {
         localStorage.setItem('cantor.skin', s)
@@ -2091,12 +2093,15 @@ const H = Number(process.env.H || 1133)
       await page.reload()
       await page.waitForSelector('ul.scores > li')
       await page.addScriptTag({ path: require.resolve('axe-core/axe.min.js') })
-      const v = await page.evaluate(async () => (await window.axe.run(document, { runOnly: ['color-contrast'] })).violations.length)
-      if (v) throw new Error(`${skin}: ${v} contrast violations`)
+      const v = await page.evaluate(async () => (await window.axe.run(document, { runOnly: ['color-contrast'] })).violations.flatMap((x) => x.nodes.map((n) => n.target.join(' ') + ' ' + n.any.map((a) => a.message).join('|'))))
+      if (v.length) throw new Error(`${skin}: ${v.length} contrast violations: ${v.join('; ')}`)
     }
-    await page.evaluate(() => localStorage.setItem('cantor.skin', 'system'))
-    await page.reload()
-    await page.waitForSelector('ul.scores > li')
+    } finally {
+      // Later steps expect the system skin, also after a failure here.
+      await page.evaluate(() => localStorage.setItem('cantor.skin', 'system'))
+      await page.reload()
+      await page.waitForSelector('ul.scores > li')
+    }
   })
 
   await step('play_12 lock screen shows title and position (now playing updated from status)', async () => {
@@ -2140,6 +2145,119 @@ const H = Number(process.env.H || 1133)
     await page.waitForSelector('.score svg g.note', { timeout: 20000 })
     if (await page.locator('.top button:has-text("Correct notes")').count()) throw new Error('offered on a bundled score')
     await page.click('.top button[aria-label="Library"]')
+  })
+
+  await step('cond_22 ConductorBird: conductor row and menu, edit notes beside the PDF with keys, undo, bar check, keymap setting', async () => {
+    if (await page.locator('.top button[aria-label="Library"]').count()) await page.click('.top button[aria-label="Library"]')
+    await setEdition('conductor')
+    const tab0 = await page.evaluate(() => localStorage.getItem('cantor.tab'))
+    // Editing turns the piece to its notation; later steps expect the PDF.
+    const set0 = await page.evaluate(() => JSON.stringify(window.__store.settings['1:Lacrymosa'] ?? null))
+    try {
+    await page.evaluate(() => {
+      window.__store.corrections = []
+      const s = (window.__store.settings['1:Lacrymosa'] ??= { my_part: null, strips: [], tempo_percent: 100, view: 'pdf', choir: 'auto', presets: [], transpose: 0, hidden_parts: [] })
+      // Earlier steps transposed this score; notes are edited untransposed.
+      s.transpose = 0
+      // A part hidden for reading still shows while the conductor edits.
+      s.hidden_parts = [0]
+      window.__store.barIssues = [{ part: 0, measure: 1, number: '2', voice: '1', staff: 1, have: 3, want: 4 }]
+      window.__store.conductorSettings = { code_step: 30, qr_join: true, on_delete: 'ask', keymap: 'musescore' }
+    })
+    await page.reload()
+    await page.click('[role=tab] >> text=All scores')
+    await page.locator('ul.scores > li', { hasText: 'Lacrymosa' }).first().locator('button.open').click()
+    await page.waitForSelector('.top h2')
+    // The conductor's tools are a visible row in the reader, and in the menu bar.
+    await page.waitForSelector('.condrow button[data-action="edit-notes"]')
+    for (const a of ['staves', 'instructions']) if (!(await page.locator(`.condrow button[data-action="${a}"]`).count())) throw new Error('row lacks ' + a)
+    await page.waitForFunction(() => (window.__store.menu ?? []).includes('edit-notes'))
+    await page.click('.condrow button[data-action="edit-notes"]')
+    // The original PDF beside the notes being edited; the first note selected.
+    await page.waitForSelector('.editbar')
+    await page.waitForSelector('.score.pdf.side')
+    await page.waitForSelector('.score.editing svg g.note', { timeout: 20000 })
+    await page.waitForSelector('.editbar .status >> text=Bar 1')
+    const mac = await page.evaluate(() => /Mac/.test(navigator.platform))
+    const mod = mac ? 'Meta' : 'Control'
+    const last = () => page.evaluate(() => (window.__store.corrections ?? []).at(-1) ?? null)
+    // MuseScore keys: Mod+→ next bar (bar 3 has the soprano's first notes),
+    // → next note, 4 = eighth, ↑ a semitone (a "set" pitch).
+    await page.keyboard.press(`${mod}+ArrowRight`)
+    await page.keyboard.press(`${mod}+ArrowRight`)
+    await page.waitForSelector('.editbar .status >> text=Bar 3')
+    await page.keyboard.press('ArrowRight')
+    await page.keyboard.press('4')
+    await page.waitForFunction(() => (window.__store.corrections ?? []).length === 1)
+    const c1 = await last()
+    if (c1.edit !== 'dur:eighth:0' || c1.file !== '1:Lacrymosa') throw new Error('duration edit ' + JSON.stringify(c1))
+    // The score reloads after an edit; the same note stays selected.
+    await page.waitForSelector('.score.editing g.picked', { timeout: 10000 }).catch(async () => {
+      throw new Error('selection lost after the edit')
+    })
+    // The edit reopened the piece; its instructions must not cover the editor.
+    if (await page.locator('.inspanel').count()) throw new Error('instructions panel opened over the editor')
+    await page.keyboard.press('ArrowUp')
+    await page.waitForFunction(() => (window.__store.corrections ?? []).length === 2)
+    if (!/^set:[A-G]:-?\d:\d$/.test((await last()).edit)) throw new Error('semitone edit ' + JSON.stringify(await last()))
+    if (c1.measure !== (await last()).measure || c1.note !== (await last()).note) throw new Error('second edit hit another note')
+    // Undo takes the last one back.
+    await page.keyboard.press(`${mod}+z`)
+    await page.waitForFunction(() => (window.__store.corrections ?? []).length === 1)
+    await page.waitForSelector('.editbar .status >> text=Undone')
+    // The bar check: one bar does not add up; the chip goes there.
+    await page.click('.editbar .barchip')
+    await page.waitForSelector('.editbar .status >> text=Bar 2')
+    // The keys, as a cheat sheet.
+    await page.click('.editbar button:has-text("Keys")')
+    await page.waitForSelector('.keyshelp >> text=Next note')
+    await shot('cond-22-edit-notes')
+    // Another keymap (Finale): ↑ is a step in the key.
+    await page.keyboard.press('Escape')
+    await page.waitForSelector('.editbar', { state: 'detached' })
+    await page.evaluate(() => (window.__store.conductorSettings.keymap = 'finale'))
+    await page.click('.condrow button[data-action="edit-notes"]')
+    await page.waitForSelector('.editbar .status >> text=Bar 1')
+    // The first note is a rest: a letter gives it a pitch first.
+    await page.keyboard.press('c')
+    await page.waitForFunction(() => /^set:C:0:4$/.test((window.__store.corrections ?? []).at(-1)?.edit ?? ''))
+    // Two bars on (bar 3 has the soprano's first notes), then ↑ = a step.
+    await page.keyboard.press(`${mod}+ArrowRight`)
+    await page.keyboard.press(`${mod}+ArrowRight`)
+    await page.waitForSelector('.editbar .status >> text=Bar 3')
+    await page.keyboard.press('ArrowUp')
+    await page.waitForFunction(() => (window.__store.corrections ?? []).at(-1)?.edit === 'step:1')
+    await page.keyboard.press('Escape')
+    // The setlist page: the row sends, writes instructions and notes, and says when notes changed.
+    await page.click('.top button[aria-label="Library"]')
+    await page.evaluate(() => {
+      const it = (score) => ({ kind: 'score', score, start_page: null, note: '' })
+      window.__store.setlists.push({ id: 'c22', name: 'Rättad', items: [it('1:Lacrymosa')], origin: { choir_id: 'ch1', choir_name: 'Kören', conductor_name: 'Hans', set_id: 'c22', version: 3 } })
+      window.__store.notesChanged = { c22: ['1:Lacrymosa'] }
+    })
+    await page.reload()
+    await page.click('[role=tab] >> text=Rättad')
+    await page.waitForSelector('.condrow >> text=Notes were corrected since the setlist was sent')
+    await page.click('.condrow button[data-action="instructions"]')
+    await page.waitForSelector('.setins textarea')
+    await page.click('.setins button:has-text("Cancel")')
+    await page.click('.condrow button[data-action="rehearsal"]')
+    await page.waitForSelector('.rehearsal input, .rehearsal textarea')
+    if (!(await page.evaluate(() => window.__store.menu.includes('publish')))) throw new Error('menu: publish not enabled on a setlist')
+    } finally {
+      await page.evaluate(() => {
+        window.__store.setlists = window.__store.setlists.filter((s) => s.id !== 'c22')
+        window.__store.barIssues = []
+      })
+      // The library remembers its tab; the "Rättad" setlist is gone again.
+      await page.evaluate((t) => (t == null ? localStorage.removeItem('cantor.tab') : localStorage.setItem('cantor.tab', t)), tab0)
+      await page.evaluate((s) => {
+        const v = JSON.parse(s)
+        if (v) window.__store.settings['1:Lacrymosa'] = v
+        else delete window.__store.settings['1:Lacrymosa']
+      }, set0)
+      await setEdition('choir')
+    }
   })
 
   await step('perf_04 backing track turns the pages of a PDF-only score', async () => {

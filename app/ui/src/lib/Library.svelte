@@ -20,6 +20,8 @@
   import Appearance from './Appearance.svelte'
   import MetaEditor from './MetaEditor.svelte'
   import AddScores from './AddScores.svelte'
+  import ConductorRow from './ConductorRow.svelte'
+  import { onConductor, conductorMenu } from './conductor.svelte'
   import About from './About.svelte'
   import { t, pickerAccept, android as androidApp } from './i18n.svelte'
   import { choirError } from './choirError'
@@ -164,6 +166,18 @@
   let addTo: ScoreEntry | null = $state(null)
   // SET-01: the setlist whose "Add scores" picker is open.
   let addingTo: Setlist | null = $state(null)
+  // COND-22: scores of the open setlist corrected since it was sent.
+  let notesChanged: string[] = $state([])
+  $effect(() => {
+    const id = current?.id
+    const v = current?.origin?.version
+    notesChanged = []
+    if (isConductor() && id && v !== undefined) {
+      api.conductorNotesChanged(id).then((c) => (notesChanged = c ?? []), () => {})
+    }
+  })
+  // COND-22: the rehearsal notes of the open setlist (to start a new one).
+  let rehearsalRef: { add: () => void } | undefined = $state()
   let aboutOpen = $state(false)
   // COND-04..08: the choir dialog (join in ChoirBird, members in ConductorBird).
   // DATA-01 (Android): remind to keep a backup outside the app.
@@ -200,6 +214,23 @@
   }
   // COND-05: an invite opened from the join page (choirbird://join?…).
   let choirLink = $state('')
+
+  // COND-22: the Conductor menu and row, on the library and setlist pages.
+  $effect(() => {
+    conductorMenu(current ? ['publish', 'instructions', 'rehearsal', 'choir', 'settings'] : ['choir', 'settings'])
+  })
+  onConductor((a) => {
+    const sl = current
+    if (a === 'choir') choirOpen = true
+    else if (a === 'settings') settingsPane = settingsPane ?? 'general'
+    else if (!sl) notice = t('cond.openSetFirst')
+    else if (a === 'publish') publishList(sl)
+    else if (a === 'instructions') {
+      setInsEdit = sl.instructions ?? ''
+      queueMicrotask(() => document.querySelector<HTMLElement>('.setins textarea')?.focus())
+    } else if (a === 'rehearsal') rehearsalRef?.add()
+    else notice = t('cond.openScoreFirst')
+  })
   // COND-16: conductorbird://signin?… opens Settings > Account and signs in.
   let signinLink = $state('')
   const openChoirLink = (l: string | null | undefined) => {
@@ -998,12 +1029,23 @@
       <button class="chip on" onclick={() => openItem(cur, cur.items.findIndex((i) => i.kind === 'score'))}>{t('set.playlist')}</button>
     {/if}
     <button class="chip addscores" onclick={() => (addingTo = cur)}>{t('set.addScores')}</button>
-    {#if isConductor()}<button class="chip on" onclick={() => publishList(cur)}>{t('set.publish')}</button>{/if}
     <button class="chip" onclick={() => share('setlist', cur.id)}>{t('share.title')}: ChoirBird</button>
     <button class="chip" onclick={() => share('4ss', cur.id)}>forScore</button>
     <button class="chip" onclick={() => renameList(cur)}>{t('set.renameBtn')}</button>
     <button class="chip" onclick={() => deleteList(cur)}>{t('common.delete')}</button>
   </div>
+  {#if isConductor()}
+    <!-- COND-22: the conductor's tools for this setlist, in plain sight. -->
+    <ConductorRow
+      items={[
+        { action: 'publish', label: t('set.publish'), primary: true, keys: '⇧⌘S' },
+        { action: 'instructions', label: t('cond.instructions'), keys: '⌘I' },
+        { action: 'rehearsal', label: t('cond.newRehearsal') },
+        { action: 'choir', label: t('cond.title') },
+      ]}
+      status={notesChanged.length ? t('cond.notesChanged', { n: notesChanged.length }) : cur.origin ? t('cond.sentV', { v: cur.origin.version }) : t('cond.notSent')}
+    />
+  {/if}
   {#if received}
     <p class="pending glass" role="status">{t('set.received', { name: cur.name })}</p>
   {/if}
@@ -1035,7 +1077,7 @@
       {/if}
     {/if}
   </section>
-  <RehearsalNotes setlist={cur} editable={isConductor()} onsave={saveList} titleOf={(id) => byId.get(id)?.title ?? id} />
+  <RehearsalNotes bind:this={rehearsalRef} setlist={cur} editable={isConductor()} onsave={saveList} titleOf={(id) => byId.get(id)?.title ?? id} />
   {/if}
   <ol
     class="scores setlist"

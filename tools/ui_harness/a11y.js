@@ -159,6 +159,26 @@ const SCREENS = [
     await p.click('.choir button[aria-pressed]')
     await p.waitForSelector('.choir .bigcode')
   }],
+  // COND-22: ConductorBird's note editor (row, palette, keys, bar check) and
+  // the conductor row on a setlist.
+  ['conductor-edit', async (p) => {
+    await p.evaluate(() => {
+      window.__store.barIssues = [{ part: 0, measure: 1, number: '2', voice: '1', staff: 1, have: 3, want: 4 }]
+    })
+    await p.locator('ul.scores > li', { hasText: 'Lacrymosa' }).first().locator('button.open').click()
+    await p.click('.condrow button[data-action="edit-notes"]')
+    await p.waitForSelector('.editbar .status >> text=/Bar 1|Takt 1/')
+    await p.click('.editbar button:has-text("Keys"), .editbar button:has-text("Tangenter")')
+    await p.waitForSelector('.keyshelp')
+  }],
+  ['conductor-setlist', async (p) => {
+    await p.evaluate(() => {
+      window.__store.setlists.push({ id: 'c22', name: 'Rättad', items: [{ kind: 'score', score: '1:Lacrymosa', start_page: null, note: '' }] })
+    })
+    await p.reload()
+    await p.click('[role=tab] >> text=Rättad')
+    await p.waitForSelector('.condrow')
+  }],
   // Phase P first run: empty library and the one-time reader hint.
   ['first-run', async (p) => {
     await p.evaluate(() => { window.__store.hints = []; window.__removeScore('1:Mine', true); window.__removeScore('1:Scanned', true) })
@@ -189,7 +209,7 @@ const SCREENS = [
           localStorage.setItem('cantor.lang', lang)
         }, [skin, lang])
         // Instructions are edited in ConductorBird (COND-02).
-        if (/^reader-instructions|^choir-conductor/.test(name)) await page.addInitScript(() => sessionStorage.setItem('__edition', 'conductor'))
+        if (/^reader-instructions|^choir-conductor|^conductor-/.test(name)) await page.addInitScript(() => sessionStorage.setItem('__edition', 'conductor'))
         await page.goto((process.env.CANTOR_UI_URL || 'http://localhost:5173/'))
         await page.waitForSelector('ul.scores > li')
     await page.waitForSelector('.splash', { state: 'detached', timeout: 5000 })

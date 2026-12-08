@@ -1909,6 +1909,53 @@ pub fn conductor_is_published(setlist: String, paths: State<'_, Paths>) -> bool 
             .contains_key(&setlist)
 }
 
+/// COND-22: the scores of published `setlist` whose notes were corrected
+/// after it was last sent (so the setlist page can say "send again").
+#[tauri::command]
+pub fn conductor_notes_changed(setlist: String, paths: State<'_, Paths>) -> Vec<String> {
+    if need_conductor().is_err() {
+        return Vec::new();
+    }
+    let Some(p) = load_conductor(&conductor_path(&paths))
+        .published
+        .get(&setlist)
+        .cloned()
+    else {
+        return Vec::new();
+    };
+    notes_changed_since(&paths, &store(&paths), &setlist, p.version)
+}
+
+/// Scores of `setlist` whose notes file changed after `secs` (Unix time; a
+/// set's version is at least its publish time, COND-19).
+fn notes_changed_since(
+    paths: &Paths,
+    lib: &cantor_library::store::Store,
+    setlist: &str,
+    secs: u64,
+) -> Vec<String> {
+    let Some(sl) = lib.setlist(setlist) else {
+        return Vec::new();
+    };
+    let mut out: Vec<String> = Vec::new();
+    for it in &sl.items {
+        let cantor_library::store::SetItem::Score { score, .. } = it else {
+            continue;
+        };
+        let Ok(e) = paths.entry(score) else { continue };
+        let Some(name) = e.score_file else { continue };
+        let changed = std::fs::metadata(e.dir.join(name))
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .is_some_and(|d| d.as_secs() > secs);
+        if changed && !out.contains(score) {
+            out.push(score.clone());
+        }
+    }
+    out
+}
+
 /// COND-21: send the conductor's signed rename or delete of published
 /// `setlist` to its choir: the clearinghouse for a server choir, a
 /// `.cantorchange` file for a shared folder. `old_name` is the name the set
@@ -2344,6 +2391,35 @@ mod cond_e2e {
             "{:?}",
             r.errors
         );
+    }
+
+    #[test]
+    fn cond_22_a_corrected_score_marks_its_published_setlist() {
+        let cp = paths("c22notes");
+        std::fs::write(cp.user.join("Ave.musicxml"), b"<score-partwise/>").unwrap();
+        std::fs::write(cp.user.join("Que.pdf"), b"%PDF-1.4 que").unwrap();
+        let mut lib = store(&cp);
+        let sl = lib.create_setlist("Vår");
+        for s in ["1:Ave", "1:Que", "1:Ave"] {
+            lib.setlist_mut(&sl).unwrap().items.push(SetItem::Score {
+                score: s.into(),
+                start_page: None,
+                note: String::new(),
+            });
+        }
+        save_store(&lib).unwrap();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        // Sent after the last change: nothing to send again.
+        assert!(notes_changed_since(&cp, &lib, &sl, now + 5).is_empty());
+        // Sent before: the score with notes counts once; a PDF-only score never.
+        assert_eq!(
+            notes_changed_since(&cp, &lib, &sl, now - 60),
+            vec!["1:Ave".to_string()]
+        );
+        assert!(notes_changed_since(&cp, &lib, "no such list", 0).is_empty());
     }
 
     #[test]

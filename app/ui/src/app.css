@@ -883,6 +883,83 @@ select {
   color: var(--accent-ink);
 }
 
+/* COND-22: the conductor's note editor. The PDF beside the notes; bars
+   that do not add up outlined; the selected note stands out. */
+.score.pdf.side {
+  flex: 1 1 50%;
+}
+.score.editing {
+  flex: 1 1 50%;
+  outline: none;
+}
+.score.editing:focus-visible {
+  box-shadow: 0 0 0 0.1875rem var(--accent);
+}
+.score g.measure.barbad > g.staff > path,
+.score g.measure.barbad g.staff path {
+  stroke: var(--accent);
+  stroke-width: 2.5;
+}
+.editbar .group {
+  display: inline-flex;
+  gap: 0.25rem;
+  padding-right: 0.5rem;
+  border-right: 1px solid var(--line);
+}
+.editbar .group:last-of-type {
+  border-right: 0;
+}
+.editbar button.on {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+.editbar .glyph {
+  font-variant-numeric: diagonal-fractions;
+  min-width: 2.5rem;
+}
+.editbar .status {
+  flex: 1 1 16rem;
+  min-width: 0;
+}
+.editbar .status .err {
+  color: var(--danger);
+}
+.keyshelp {
+  margin: 0 0.5rem 0.25rem;
+  padding: 0.5rem 1rem;
+  border-radius: 0.875rem;
+  max-height: 30vh;
+  overflow: auto;
+}
+.keyshelp h3 {
+  margin: 0.25rem 0 0.5rem;
+  font-size: 1rem;
+}
+.keyshelp dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
+  gap: 0.25rem 1.5rem;
+  margin: 0;
+  font-size: 0.875rem;
+}
+.keyshelp dl > div {
+  display: flex;
+  gap: 0.75rem;
+}
+.keyshelp dt {
+  min-width: 5.5rem;
+}
+.keyshelp dt {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.keyshelp dd {
+  margin: 0;
+}
+.condwrap {
+  margin: 0 0.5rem;
+}
+
 /* LIB-06: the note picked for correction */
 .score g.picked use,
 .score g.picked path,

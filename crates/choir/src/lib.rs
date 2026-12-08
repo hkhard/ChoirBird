@@ -567,6 +567,9 @@ pub struct ConductorSettings {
     /// COND-21: deleting a published setlist: "ask", "remove" (also from
     /// the choir's devices) or "keep" (only on this computer).
     pub on_delete: String,
+    /// COND-22: keys of the note editor: "musescore", "sibelius",
+    /// "dorico" or "finale".
+    pub keymap: String,
 }
 
 impl Default for ConductorSettings {
@@ -575,6 +578,7 @@ impl Default for ConductorSettings {
             code_step: 30,
             qr_join: true,
             on_delete: "ask".into(),
+            keymap: "musescore".into(),
         }
     }
 }
@@ -944,6 +948,7 @@ mod tests {
                 code_step: 30,
                 qr_join: true,
                 on_delete: "ask".into(),
+                keymap: "musescore".into(),
             }
         );
         st.settings.code_step = 180;

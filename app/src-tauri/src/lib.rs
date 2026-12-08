@@ -530,6 +530,39 @@ fn setlist_own_scores_in(paths: &Paths, id: &str) -> Vec<OwnScore> {
         .collect()
 }
 
+/// COND-22: the Conductor menu: id (`cond-<action>`), label, shortcut.
+#[cfg(all(any(target_os = "macos", target_os = "windows"), feature = "conductor"))]
+const CONDUCTOR_MENU: &[(&str, &str, Option<&str>)] = &[
+    ("cond-edit-notes", "Edit Notes", Some("CmdOrCtrl+E")),
+    ("cond-staves", "Staves and Arrangement…", None),
+    ("cond-instructions", "Instructions", Some("CmdOrCtrl+I")),
+    ("cond-rehearsal", "New Rehearsal Note", None),
+    (
+        "cond-publish",
+        "Send to the Choir…",
+        Some("CmdOrCtrl+Shift+S"),
+    ),
+    ("cond-choir", "Choir and Members", None),
+    ("cond-settings", "Conductor Settings…", None),
+];
+
+#[cfg(all(any(target_os = "macos", target_os = "windows"), feature = "conductor"))]
+struct ConductorMenu(std::sync::Mutex<Vec<tauri::menu::MenuItem<tauri::Wry>>>);
+
+/// COND-22: enable the Conductor menu items that apply where the user is
+/// (`enabled`: actions such as `"edit-notes"`); the rest are greyed out.
+#[tauri::command]
+fn conductor_menu(app: tauri::AppHandle, enabled: Vec<String>) {
+    #[cfg(all(any(target_os = "macos", target_os = "windows"), feature = "conductor"))]
+    if let Some(m) = app.try_state::<ConductorMenu>() {
+        for item in m.0.lock().unwrap_or_else(|e| e.into_inner()).iter() {
+            let id = item.id().as_ref().trim_start_matches("cond-").to_string();
+            let _ = item.set_enabled(enabled.contains(&id));
+        }
+    }
+    let _ = (&app, &enabled);
+}
+
 /// iOS: the page is running, so its web view exists: let a tap on the status
 /// bar scroll the visible pane to the top (`scrolltop_ios`). Elsewhere a no-op.
 #[tauri::command]
@@ -1917,9 +1950,99 @@ fn resident_mb() -> f64 {
     0.0
 }
 
+/// LIB-06, COND-22: what an edit string from the UI asks for.
+/// `"up"`/`"down"` (a step in the key), `"rest"`, and for the conductor's
+/// editor `"step:<n>"`, `"acc:<alter>"`, `"dur:<type>:<dots>"`,
+/// `"tie:1"`/`"tie:0"`, `"set:<step>:<alter>:<octave>"`.
+fn note_edit_of(edit: &str) -> Result<cantor_score::NoteEdit, String> {
+    use cantor_score::NoteEdit as E;
+    let bad = || format!("unknown edit {edit}");
+    let num = |s: &str| s.parse::<i32>().map_err(|_| bad());
+    let f: Vec<&str> = edit.split(':').collect();
+    Ok(match f.as_slice() {
+        ["up"] => E::Step(1),
+        ["down"] => E::Step(-1),
+        ["rest"] => E::Rest,
+        ["step", n] => E::Step(num(n)?),
+        ["acc", a] if (-2..=2).contains(&num(a)?) => E::Accidental(num(a)?),
+        ["dur", kind, dots] => E::Duration {
+            kind: cantor_score::NoteType::from_name(kind).ok_or_else(bad)?,
+            dots: dots
+                .parse::<u8>()
+                .ok()
+                .filter(|d| *d <= 2)
+                .ok_or_else(bad)?,
+        },
+        ["tie", on] => E::Tie(*on == "1"),
+        ["set", step, alter, octave] => {
+            let step = match *step {
+                "C" => cantor_score::Step::C,
+                "D" => cantor_score::Step::D,
+                "E" => cantor_score::Step::E,
+                "F" => cantor_score::Step::F,
+                "G" => cantor_score::Step::G,
+                "A" => cantor_score::Step::A,
+                "B" => cantor_score::Step::B,
+                _ => return Err(bad()),
+            };
+            E::Set(cantor_score::Pitch {
+                step,
+                alter: num(alter)?,
+                octave: num(octave)?,
+            })
+        }
+        _ => return Err(bad()),
+    })
+}
+
+/// COND-22: the versions before each note edit, per score, for undo and
+/// redo while the app runs (the last 100).
+#[derive(Default)]
+struct NoteUndo(Mutex<std::collections::HashMap<String, UndoRedo>>);
+
+/// Earlier versions (undo) and undone ones (redo) of a score's MusicXML.
+type UndoRedo = (Vec<Vec<u8>>, Vec<Vec<u8>>);
+
+/// The MusicXML of a user's score: (entry dir, file name, bytes).
+fn user_score_xml(paths: &Paths, file: &str) -> Result<(PathBuf, String, Vec<u8>), String> {
+    if !file.starts_with("1:") {
+        return Err("bundled scores are read-only; import a copy to correct it".into());
+    }
+    let e = paths.entry(file)?;
+    let name = e.score_file.ok_or("no MusicXML to correct")?;
+    let bytes = std::fs::read(e.dir.join(&name)).map_err(|e| e.to_string())?;
+    Ok((e.dir, name, bytes))
+}
+
+/// Save corrected MusicXML as plain `.musicxml` beside the score (an .mxl
+/// is replaced by it). The very first version is kept in `.originals`.
+fn save_score_xml(
+    dir: &std::path::Path,
+    name: &str,
+    before: &[u8],
+    out: &[u8],
+) -> Result<(), String> {
+    let (stem, _) = name.rsplit_once('.').unwrap_or((name, "musicxml"));
+    let keep = dir.join(".originals");
+    std::fs::create_dir_all(&keep).map_err(|e| e.to_string())?;
+    let orig = keep.join(name);
+    if !orig.exists() {
+        std::fs::write(&orig, before).map_err(|e| e.to_string())?;
+    }
+    let target = dir.join(format!("{stem}.musicxml"));
+    let tmp = target.with_extension("musicxml.tmp");
+    std::fs::write(&tmp, out).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, &target).map_err(|e| e.to_string())?;
+    if target != dir.join(name) {
+        let _ = std::fs::remove_file(dir.join(name));
+    }
+    Ok(())
+}
+
 /// LIB-06: correct one note of a user's score (OMR mistakes) and save it.
-/// `edit` is `"up"`, `"down"` (a step in the key) or `"rest"`. The original
-/// is kept once in Documents/.originals so the uncorrected file is never lost.
+/// `edit`: see [`note_edit_of`]. The original is kept once in
+/// Documents/.originals so the uncorrected file is never lost; each edit
+/// can be undone (COND-22).
 #[tauri::command]
 fn correct_note(
     file: String,
@@ -1928,41 +2051,108 @@ fn correct_note(
     note: usize,
     edit: String,
     paths: State<'_, Paths>,
+    undo: State<'_, NoteUndo>,
 ) -> Result<(), String> {
-    if !file.starts_with("1:") {
-        return Err("bundled scores are read-only; import a copy to correct it".into());
-    }
-    let e = paths.entry(&file)?;
-    let name = e.score_file.ok_or("no MusicXML to correct")?;
-    let path = e.dir.join(&name);
-    let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
+    let (dir, name, bytes) = user_score_xml(&paths, &file)?;
     let xml =
         String::from_utf8_lossy(&cantor_score::musicxml_bytes(&bytes).map_err(|e| e.to_string())?)
             .into_owned();
-    let op = match edit.as_str() {
-        "up" => cantor_score::NoteEdit::Step(1),
-        "down" => cantor_score::NoteEdit::Step(-1),
-        "rest" => cantor_score::NoteEdit::Rest,
-        _ => return Err(format!("unknown edit {edit}")),
-    };
+    let op = note_edit_of(&edit)?;
     let out = cantor_score::edit_note(&xml, part, measure, note, op).map_err(|e| e.to_string())?;
-    // Keep the very first version, hidden from the library list.
-    let (stem, _) = name.rsplit_once('.').unwrap_or((&name, "musicxml"));
-    let keep = e.dir.join(".originals");
-    std::fs::create_dir_all(&keep).map_err(|e| e.to_string())?;
-    let orig = keep.join(&name);
-    if !orig.exists() {
-        std::fs::write(&orig, &bytes).map_err(|e| e.to_string())?;
+    save_score_xml(&dir, &name, &bytes, out.as_bytes())?;
+    let mut u = undo.0.lock().unwrap_or_else(|e| e.into_inner());
+    let (back, fwd) = u.entry(file).or_default();
+    back.push(xml.into_bytes());
+    if back.len() > 100 {
+        back.remove(0);
     }
-    // Saved as plain MusicXML next to the score; an .mxl is replaced by it.
-    let target = e.dir.join(format!("{stem}.musicxml"));
-    let tmp = target.with_extension("musicxml.tmp");
-    std::fs::write(&tmp, out).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, &target).map_err(|e| e.to_string())?;
-    if target != path {
-        let _ = std::fs::remove_file(&path);
-    }
+    fwd.clear();
     Ok(())
+}
+
+/// COND-22: undo (`redo` false) or redo the last note edit of `file`.
+/// False when there is nothing to undo or redo.
+#[tauri::command]
+fn note_undo(
+    file: String,
+    redo: bool,
+    paths: State<'_, Paths>,
+    undo: State<'_, NoteUndo>,
+) -> Result<bool, String> {
+    let mut u = undo.0.lock().unwrap_or_else(|e| e.into_inner());
+    let (back, fwd) = u.entry(file.clone()).or_default();
+    let (from, to) = if redo { (fwd, back) } else { (back, fwd) };
+    let Some(xml) = from.pop() else {
+        return Ok(false);
+    };
+    let (dir, name, bytes) = user_score_xml(&paths, &file)?;
+    let now = cantor_score::musicxml_bytes(&bytes).map_err(|e| e.to_string())?;
+    save_score_xml(&dir, &name, &bytes, &xml)?;
+    to.push(now.to_vec());
+    Ok(true)
+}
+
+/// COND-22: put the score's notes back as they were before the first
+/// correction (the copy in `.originals`). Can be undone.
+#[tauri::command]
+fn note_original(
+    file: String,
+    paths: State<'_, Paths>,
+    undo: State<'_, NoteUndo>,
+) -> Result<bool, String> {
+    let (dir, name, bytes) = user_score_xml(&paths, &file)?;
+    let stem = name.rsplit_once('.').map(|(s, _)| s).unwrap_or(&name);
+    let orig = ["musicxml", "mxl", "xml"]
+        .iter()
+        .map(|x| dir.join(".originals").join(format!("{stem}.{x}")))
+        .find(|p| p.exists());
+    let Some(orig) = orig else { return Ok(false) };
+    let o = std::fs::read(&orig).map_err(|e| e.to_string())?;
+    let xml = cantor_score::musicxml_bytes(&o).map_err(|e| e.to_string())?;
+    let now = cantor_score::musicxml_bytes(&bytes).map_err(|e| e.to_string())?;
+    save_score_xml(&dir, &name, &bytes, &xml)?;
+    let mut u = undo.0.lock().unwrap_or_else(|e| e.into_inner());
+    let (back, fwd) = u.entry(file).or_default();
+    back.push(now.to_vec());
+    fwd.clear();
+    Ok(true)
+}
+
+/// COND-22: a bar whose notes do not add up to the time signature.
+#[derive(serde::Serialize, Debug, PartialEq)]
+struct BarProblem {
+    part: usize,
+    measure: usize,
+    number: String,
+    voice: String,
+    staff: u32,
+    have: u32,
+    want: u32,
+}
+
+/// COND-22: the bars of a score whose notes do not add up.
+#[tauri::command]
+fn bar_check(file: String, paths: State<'_, Paths>) -> Result<Vec<BarProblem>, String> {
+    let e = paths.entry(&file)?;
+    let Some(name) = e.score_file else {
+        return Ok(Vec::new());
+    };
+    let bytes = std::fs::read(e.dir.join(&name)).map_err(|e| e.to_string())?;
+    let xml = cantor_score::musicxml_bytes(&bytes).map_err(|e| e.to_string())?;
+    let xml = String::from_utf8_lossy(&xml);
+    Ok(cantor_score::bar_check(&xml)
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .map(|b| BarProblem {
+            part: b.part,
+            measure: b.measure,
+            number: b.number,
+            voice: b.voice,
+            staff: b.staff,
+            have: b.have,
+            want: b.want,
+        })
+        .collect())
 }
 
 /// LIB-13: one staff, for the "What are these staves?" dialog.
@@ -3389,6 +3579,7 @@ pub fn run() {
             #[cfg(target_os = "android")]
             extract_android_assets(app);
             app.manage(Shared::default());
+            app.manage(NoteUndo::default());
             app.manage(Mutex::new(Annotations::default()));
             let slot: remote::SharedEngine = Default::default();
             remote::install(slot.clone());
@@ -3433,10 +3624,37 @@ pub fn run() {
                     first.insert(&settings, at)?;
                     first.insert(&PredefinedMenuItem::separator(h)?, at + 1)?;
                 }
+                // COND-22: the conductor's tools in one clear menu. Items
+                // that do not apply where the user is are greyed out by
+                // `conductor_menu`; a chosen item goes to the page as a
+                // `conductor-action` event.
+                let mut items = Vec::new();
+                let conductor = tauri::menu::Submenu::new(h, "Conductor", true)?;
+                for (id, label, keys) in CONDUCTOR_MENU {
+                    let mut b = MenuItemBuilder::with_id(*id, *label).enabled(false);
+                    if let Some(k) = keys {
+                        b = b.accelerator(*k);
+                    }
+                    let item = b.build(h)?;
+                    conductor.append(&item)?;
+                    if *id == "cond-choir" {
+                        conductor.append(&PredefinedMenuItem::separator(h)?)?;
+                    }
+                    items.push(item);
+                }
+                // After Edit (Mac: app, File, Edit; Windows: File, Edit).
+                let at = if cfg!(target_os = "macos") { 3 } else { 2 };
+                menu.insert(&conductor, at.min(menu.items()?.len()))?;
+                app.manage(ConductorMenu(std::sync::Mutex::new(items)));
                 app.set_menu(menu)?;
                 app.on_menu_event(|h, e| {
                     if e.id() == "settings" {
                         let _ = h.emit("open-settings", ());
+                    } else if e.id().as_ref().starts_with("cond-") {
+                        let _ = h.emit(
+                            "conductor-action",
+                            e.id().as_ref().trim_start_matches("cond-"),
+                        );
                     }
                 });
             }
@@ -3604,6 +3822,10 @@ pub fn run() {
             delete_setlist,
             rename_setlist,
             scroll_top_ready,
+            conductor_menu,
+            note_undo,
+            note_original,
+            bar_check,
             setlist_own_scores,
             score_settings,
             save_score_settings,
@@ -3696,6 +3918,7 @@ pub fn run() {
             choir::conductor_set_folder,
             choir::conductor_publish,
             choir::conductor_is_published,
+            choir::conductor_notes_changed,
             choir::conductor_set_renamed,
             choir::conductor_unpublish,
             choir::conductor_open_mail
@@ -4321,5 +4544,66 @@ mod set_01_app {
         );
         let st = cantor_library::store::Store::open(&user);
         assert!(st.setlist(&a).is_none());
+    }
+}
+
+#[cfg(test)]
+mod cond_22_app {
+    use super::*;
+    use cantor_score::NoteEdit as E;
+
+    #[test]
+    fn cond_22_editor_edit_strings_map_to_note_edits() {
+        assert_eq!(note_edit_of("up").unwrap(), E::Step(1));
+        assert_eq!(note_edit_of("down").unwrap(), E::Step(-1));
+        assert_eq!(note_edit_of("step:-7").unwrap(), E::Step(-7));
+        assert_eq!(note_edit_of("rest").unwrap(), E::Rest);
+        assert_eq!(note_edit_of("acc:-1").unwrap(), E::Accidental(-1));
+        assert_eq!(
+            note_edit_of("dur:eighth:1").unwrap(),
+            E::Duration {
+                kind: cantor_score::NoteType::Eighth,
+                dots: 1
+            }
+        );
+        assert_eq!(note_edit_of("tie:1").unwrap(), E::Tie(true));
+        assert_eq!(note_edit_of("tie:0").unwrap(), E::Tie(false));
+        assert_eq!(
+            note_edit_of("set:F:1:5").unwrap(),
+            E::Set(cantor_score::Pitch {
+                step: cantor_score::Step::F,
+                alter: 1,
+                octave: 5
+            })
+        );
+        for bad in [
+            "",
+            "acc:3",
+            "dur:quaver:0",
+            "dur:eighth:3",
+            "set:H:0:4",
+            "step:x",
+            "jump",
+        ] {
+            assert!(note_edit_of(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn cond_22_saving_keeps_the_first_original_and_replaces_an_mxl() {
+        let dir = std::env::temp_dir().join(format!("c22save-{}", cantor_library::store::new_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("Ave.mxl"), b"first").unwrap();
+        save_score_xml(&dir, "Ave.mxl", b"first", b"<second/>").unwrap();
+        save_score_xml(&dir, "Ave.musicxml", b"<second/>", b"<third/>").unwrap();
+        assert!(!dir.join("Ave.mxl").exists());
+        assert_eq!(
+            std::fs::read(dir.join("Ave.musicxml")).unwrap(),
+            b"<third/>"
+        );
+        assert_eq!(
+            std::fs::read(dir.join(".originals/Ave.mxl")).unwrap(),
+            b"first"
+        );
     }
 }

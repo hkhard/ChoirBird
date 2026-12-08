@@ -31,6 +31,12 @@
       : { id: '', date: today(), title: '', text: '', score: null, parts: [], partsText: '' }
   }
 
+  /** COND-22: start a new note (the Conductor menu and row). */
+  export function add() {
+    start()
+    queueMicrotask(() => document.querySelector<HTMLElement>('.rehearsal input, .rehearsal textarea')?.focus())
+  }
+
   async function save() {
     if (!edit) return
     if (!/^\d{4}-\d{2}-\d{2}$/.test(edit.date)) {

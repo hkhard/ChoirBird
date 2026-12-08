@@ -318,7 +318,7 @@ exports.setup = async function setup(page, dir) {
           store.conductor.choirs = store.conductor.choirs.filter((c) => c.choir_id !== choir)
           return store.conductor
         },
-        conductor_settings: () => store.conductorSettings ?? { code_step: 30, qr_join: true, on_delete: 'ask' },
+        conductor_settings: () => store.conductorSettings ?? { code_step: 30, qr_join: true, on_delete: 'ask', keymap: 'musescore' },
         // COND-21: rename and delete of a published setlist reach the choir.
         conductor_is_published: ({ setlist }) => !!(store.published ?? {})[setlist],
         conductor_set_renamed: ({ setlist, oldName }) => {
@@ -700,6 +700,25 @@ exports.setup = async function setup(page, dir) {
         },
         correct_note: (a) => {
           store.corrections = [...(store.corrections ?? []), a]
+          store.undone = []
+        },
+        // COND-22: undo/redo pop the corrections the mock recorded.
+        note_undo: ({ redo }) => {
+          const from = redo ? (store.undone ?? []) : (store.corrections ?? [])
+          if (!from.length) return false
+          const c = from.pop()
+          if (redo) store.corrections.push(c)
+          else store.undone = [...(store.undone ?? []), c]
+          return true
+        },
+        note_original: () => {
+          store.restored = (store.restored ?? 0) + 1
+          return true
+        },
+        bar_check: () => store.barIssues ?? [],
+        conductor_notes_changed: ({ setlist }) => (store.notesChanged ?? {})[setlist] ?? [],
+        conductor_menu: ({ enabled }) => {
+          store.menu = enabled
         },
         sync_folder_name: () => store.syncFolder ?? null,
         choose_sync_folder: () => {

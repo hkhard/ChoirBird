@@ -352,6 +352,9 @@
     ['keep', 'cfg.onDeleteKeep'],
   ] as const
 
+  // COND-22: the note editor's keys.
+  const KEYMAPS = ['musescore', 'sibelius', 'dorico', 'finale'] as const
+
   const saveSettings = (patch: Partial<ConductorSettings>) =>
     run(async () => {
       if (!settings) return
@@ -421,6 +424,19 @@
           </div>
         </div>
         <p class="foot">{t('cfg.onDeleteHint')}</p>
+        <div class="group">
+          <div class="item">
+            <span id="keymap-l">{t('cfg.keymap')}</span>
+            <div class="segmented" role="radiogroup" aria-labelledby="keymap-l">
+              {#each KEYMAPS as v (v)}
+                <button role="radio" aria-checked={(settings.keymap ?? 'musescore') === v} class:on={(settings.keymap ?? 'musescore') === v} disabled={busy} onclick={() => saveSettings({ keymap: v })}
+                  >{t(`cfg.keymap.${v}`)}</button
+                >
+              {/each}
+            </div>
+          </div>
+        </div>
+        <p class="foot">{t('cfg.keymapHint')}</p>
       {/if}
       <h4>{t('sync.title')}</h4>
       <div class="group">

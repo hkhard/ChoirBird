@@ -24,6 +24,17 @@ export interface ScoreEntry {
   user: boolean
 }
 
+/** COND-22: a bar whose notes do not add up (durations in divisions). */
+export interface BarProblem {
+  part: number
+  measure: number
+  number: string
+  voice: string
+  staff: number
+  have: number
+  want: number
+}
+
 export interface ChannelInfo {
   label: string
   role: string
@@ -164,6 +175,8 @@ export interface ConductorSettings {
   qr_join: boolean
   /** COND-21: deleting a published setlist: ask, also remove from the choir's devices, or keep there. */
   on_delete: 'ask' | 'remove' | 'keep'
+  /** COND-22: the note editor's keys. */
+  keymap: 'musescore' | 'sibelius' | 'dorico' | 'finale'
 }
 
 /** COND-05/10/11: what the rehearsal screen shows. */
@@ -414,8 +427,16 @@ export const api = {
   /** NFR-03 device self-test: ms since launch when it was asked for, else null. */
   perfSelftest: () => invoke<number | null>('perf_selftest'),
   /** LIB-06: correct one note of an imported score and save it. */
-  correctNote: (file: string, part: number, measure: number, note: number, edit: 'up' | 'down' | 'rest') =>
+  correctNote: (file: string, part: number, measure: number, note: number, edit: string) =>
     invoke<void>('correct_note', { file, part, measure, note, edit }),
+  /** COND-22: undo (or redo) the last note edit; false if there was none. */
+  noteUndo: (file: string, redo = false) => invoke<boolean>('note_undo', { file, redo }),
+  /** COND-22: the notes as they were before the first correction. */
+  noteOriginal: (file: string) => invoke<boolean>('note_original', { file }),
+  /** COND-22: bars whose notes do not add up to the time signature. */
+  barCheck: (file: string) => invoke<BarProblem[]>('bar_check', { file }),
+  /** COND-22: scores of a published setlist corrected since it was sent. */
+  conductorNotesChanged: (setlist: string) => invoke<string[]>('conductor_notes_changed', { setlist }),
   /** PERF-04: attach a recording to a score as its backing track. */
   attachTrack: async (file: string, f: File) =>
     invoke<void>('attach_track', await fileBody(f), {
