@@ -25,7 +25,7 @@
   import ConductorRow from './lib/ConductorRow.svelte'
   import { onConductor, conductorMenu, runConductor, listenConductorMenu, publishSet, type ConductorAction } from './lib/conductor.svelte'
   import { actionOf, keysOf, type EditAction, type KeymapId } from './lib/keymaps'
-  import { noteInfo, editFor, move, firstOf, describeNote, type Addr } from './lib/noteEditor'
+  import { noteInfo, editFor, move, firstOf, describeNote, afterEdit, type Addr } from './lib/noteEditor'
   import type { BarProblem } from './lib/api'
   import type { InstructionsData } from './lib/api'
 
@@ -344,9 +344,11 @@
   async function correct(edit: string) {
     if (!picked || !currentEntry) return
     const keep = picked
+    // Phase 3: after an insert or a delete the selection moves with the notes.
+    const next = fullEditor && opened ? afterEdit(edit, keep, opened.musicxml) : null
     try {
       await api.correctNote(currentEntry.file, keep.part, keep.measure, keep.note, edit)
-      await reloadNotes(edit === 'rest' && !fullEditor ? null : keep)
+      await reloadNotes(next ?? (edit === 'rest' && !fullEditor ? null : keep))
       if (fullEditor) say(t('edit.done'))
     } catch (e) {
       say(String(e), true)
@@ -356,7 +358,7 @@
    * place, with `keep` selected. No reopen: the view, page, PDF beside,
    * panels, annotations and mixer stay as they are, so nothing flashes;
    * only the engraving is swapped for the new one once it is ready. */
-  async function reloadNotes(keep: typeof picked) {
+  async function reloadNotes(keep: Addr | null | ((xml: string) => Addr | null)) {
     if (!currentEntry || !opened) return
     const seq = ++openSeq
     const o = await api.openScore(currentEntry.file, opened.choir === 'auto' ? undefined : opened.choir, settings?.transpose ?? 0, settings?.concert_pitch ?? false)
@@ -376,7 +378,8 @@
     engraved = eng
     lastSize = `${w}x${h}`
     page = Math.min(page, eng.pages)
-    picked = keep
+    const k = typeof keep === 'function' ? keep(o.musicxml) : keep
+    picked = k ? { ...k, id: `cn-${k.part}-${k.measure}-${k.note}` } : null
     svg = eng.render(page)
     await tick()
     markPicked()
@@ -478,6 +481,8 @@
       say(ok ? t(a === 'undo' ? 'edit.undone' : 'edit.redone') : t(a === 'undo' ? 'edit.nothingUndo' : 'edit.nothingRedo'))
       return
     }
+    if (a === 'lyric') return startLyric()
+    if (a === 'time') return askTime()
     if (a === 'play') {
       if (picked) await seekMeasure(picked.measure)
       if (!playing) await toggle()
@@ -497,6 +502,67 @@
     const edit = editFor(a, info)
     if (!edit) return say(t('edit.cannot'), true)
     await correct(edit)
+  }
+  // Phase 3: lyrics, typed note by note as in the notation programs: Space
+  // or Enter goes to the next note, a hyphen joins the syllable to the next.
+  let lyricOn = $state(false)
+  let lyricText = $state('')
+  let lyricVerse = $state(1)
+  let lyricJoined = false
+  let lyricInput: HTMLInputElement | undefined = $state()
+  async function startLyric() {
+    if (!picked || !opened) return
+    const i = noteInfo(opened.musicxml, picked)
+    if (!i || i.rest) return say(t('edit.lyricRest'), true)
+    lyricOn = true
+    lyricText = i.lyric
+    const prev = move(opened.musicxml, picked, 'prev')
+    const pi = prev ? noteInfo(opened.musicxml, prev) : null
+    lyricJoined = !!pi && ['begin', 'middle'].includes(pi.syllabic)
+    await tick()
+    lyricInput?.focus()
+    // Typing replaces what is there (a misread syllable); arrows keep it.
+    lyricInput?.select()
+  }
+  async function saveLyric(hyphen: boolean) {
+    if (!picked || !opened || !currentEntry) return
+    const text = lyricText.trim().replace(/-+$/, '')
+    const syllabic = !text ? null : hyphen ? (lyricJoined ? 'middle' : 'begin') : lyricJoined ? 'end' : 'single'
+    const here = picked
+    // The next note that can carry a syllable (rests are skipped).
+    let to = move(opened.musicxml, here, 'next')
+    while (to && noteInfo(opened.musicxml, to)?.rest) to = move(opened.musicxml, to, 'next')
+    try {
+      await api.noteLyric(currentEntry.file, here.part, here.measure, here.note, lyricVerse, text, syllabic)
+      lyricJoined = !!text && hyphen
+      await reloadNotes(to ?? here)
+      lyricText = picked && opened ? (noteInfo((opened as Opened).musicxml, picked)?.lyric ?? '') : ''
+      if (!to) lyricOn = false
+      await tick()
+      lyricInput?.select()
+    } catch (e) {
+      say(String(e), true)
+    }
+  }
+  function onLyricKey(e: KeyboardEvent) {
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      lyricOn = false
+    } else if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault()
+      saveLyric(false)
+    } else if (e.key === '-') {
+      e.preventDefault()
+      saveLyric(true)
+    }
+  }
+  async function askTime() {
+    if (!picked || !pickedInfo) return
+    const v = await ask(t('edit.timeAsk', { bar: pickedInfo.number }), '4/4')
+    if (v == null) return
+    const m = v.trim().match(/^(\d{1,2})\s*\/\s*(\d{1,2})$/)
+    if (!m) return say(t('edit.timeBad'), true)
+    await correct(`time:${m[1]}:${m[2]}`)
   }
   async function restoreOriginal() {
     if (!currentEntry) return
@@ -1496,6 +1562,13 @@
           <button class="icon" disabled={!picked} onclick={() => editAction('flat')} aria-label="♭ {t('edit.flat')}" title={t('edit.flat')}>♭</button>
           <button class="icon" disabled={!picked} onclick={() => editAction('natural')} aria-label="♮ {t('edit.natural')}" title={t('edit.natural')}>♮</button>
         </span>
+        <span class="group" role="group" aria-label={t('edit.notes')}>
+          <button class="icon" disabled={!picked} onclick={() => editAction('insert')} title={t('edit.act.insert')}>{t('edit.insert')}</button>
+          <button class="icon" disabled={!picked || !!pickedInfo?.rest} onclick={() => editAction('chord-third')} title={t('edit.act.chord-third')}>{t('edit.chord')}</button>
+          <button class="icon" disabled={!picked} onclick={() => editAction('delete')} title={t('edit.act.delete')}>{t('edit.delete')}</button>
+          <button class="icon" disabled={!picked || !!pickedInfo?.rest} aria-pressed={lyricOn} class:active={lyricOn} onclick={() => (lyricOn ? (lyricOn = false) : startLyric())} title={t('edit.act.lyric')}>{t('edit.lyric')}</button>
+          <button class="icon" disabled={!picked} onclick={askTime} title={t('edit.act.time')}>{t('edit.time')}</button>
+        </span>
         <span class="group" role="group" aria-label={t('edit.more')}>
           <button class="icon" disabled={!picked} onclick={() => editAction('rest')}>{t('fix.rest')}</button>
           <button class="icon" class:on={!!pickedInfo?.tied} aria-pressed={!!pickedInfo?.tied} disabled={!picked} onclick={() => editAction('tie')}>{t('edit.tie')}</button>
@@ -1504,6 +1577,17 @@
           <button class="icon" aria-pressed={keysHelp} class:active={keysHelp} onclick={() => (keysHelp = !keysHelp)}>{t('edit.keys')}</button>
           <button class="icon" onclick={restoreOriginal}>{t('edit.original')}</button>
         </span>
+        {#if lyricOn}
+          <span class="group lyricin" role="group" aria-label={t('edit.lyric')}>
+            <label
+              >{t('edit.verse')}
+              <select bind:value={lyricVerse}>
+                {#each [1, 2, 3, 4, 5] as v (v)}<option value={v}>{v}</option>{/each}
+              </select></label
+            >
+            <input bind:this={lyricInput} bind:value={lyricText} onkeydown={onLyricKey} aria-label={t('edit.lyricText')} placeholder={t('edit.lyricHint')} />
+          </span>
+        {/if}
         {#if barIssues.length}
           <button class="chip barchip" onclick={nextBadBar}>{barIssues.length === 1 ? t('edit.badBar1') : t('edit.badBars', { n: barIssues.length })}</button>
         {:else}
@@ -1518,10 +1602,14 @@
         <div class="keyshelp glass" role="region" aria-label={t('edit.keys')} tabindex="0">
           <h3>{t('edit.keysTitle', { map: t(`cfg.keymap.${keymap}` as Key) })}</h3>
           <dl>
-            {#each keysOf(keymap).filter(([a]) => !a.startsWith('letter:')) as [a, ks] (a)}
+            {#each keysOf(keymap).filter(([a]) => !/^(letter|chord|insert):/.test(a)) as [a, ks] (a)}
               <div><dt>{ks.join(', ')}</dt><dd>{t(`edit.act.${a.replace(':', '.')}` as Key)}</dd></div>
             {/each}
             <div><dt>A–G</dt><dd>{t('edit.act.letter')}</dd></div>
+            {#each ['chord', 'insert'] as kind (kind)}
+              {@const ks = keysOf(keymap).find(([a]) => a === `${kind}:A`)?.[1]}
+              {#if ks}<div><dt>{ks.map((k) => k.replace(/A$/, 'A–G')).join(', ')}</dt><dd>{t(`edit.act.${kind}Letter` as Key)}</dd></div>{/if}
+            {/each}
           </dl>
           <p class="hint">{t('edit.keysChange')}</p>
         </div>

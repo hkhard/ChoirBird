@@ -429,6 +429,9 @@ export const api = {
   /** LIB-06: correct one note of an imported score and save it. */
   correctNote: (file: string, part: number, measure: number, note: number, edit: string) =>
     invoke<void>('correct_note', { file, part, measure, note, edit }),
+  /** COND-22 phase 3: set (empty text: remove) a lyric of a note. */
+  noteLyric: (file: string, part: number, measure: number, note: number, verse: number, text: string, syllabic: string | null) =>
+    invoke<void>('note_lyric', { file, part, measure, note, verse, text, syllabic }),
   /** COND-22: undo (or redo) the last note edit; false if there was none. */
   noteUndo: (file: string, redo = false) => invoke<boolean>('note_undo', { file, redo }),
   /** COND-22: the notes as they were before the first correction. */

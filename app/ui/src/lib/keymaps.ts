@@ -26,9 +26,18 @@ export type EditAction =
   | 'play'
   | 'help'
   | 'done'
-  | `letter:${'A' | 'B' | 'C' | 'D' | 'E' | 'F' | 'G'}`
+  // Phase 3: insert after, add to the chord, remove, lyrics, time signature.
+  | 'insert'
+  | 'chord-third'
+  | 'delete'
+  | 'lyric'
+  | 'time'
+  | `letter:${Letter}`
+  | `chord:${Letter}`
+  | `insert:${Letter}`
   | `dur:${Duration}`
 
+export type Letter = 'A' | 'B' | 'C' | 'D' | 'E' | 'F' | 'G'
 export type Duration = 'whole' | 'half' | 'quarter' | 'eighth' | '16th' | '32nd' | '64th'
 export type KeymapId = 'musescore' | 'sibelius' | 'dorico' | 'finale'
 
@@ -54,6 +63,16 @@ const common: Record<Chord, EditAction> = {
   e: 'letter:E',
   f: 'letter:F',
   g: 'letter:G',
+  // Shift+letter adds that note above to the chord (MuseScore, Sibelius);
+  // Mod+Shift+letter inserts a note after the selection.
+  ...Object.fromEntries(['a', 'b', 'c', 'd', 'e', 'f', 'g'].flatMap((l) => [
+    [`Shift+${l}`, `chord:${l.toUpperCase()}` as EditAction],
+    [`Mod+Shift+${l}`, `insert:${l.toUpperCase()}` as EditAction],
+  ])),
+  // Removing a note (the bar gets shorter); plain Delete makes a rest.
+  'Mod+Backspace': 'delete',
+  'Mod+Delete': 'delete',
+  'Mod+l': 'lyric',
 }
 
 // The digit row: value per key, as the program does it.
@@ -102,6 +121,7 @@ export const KEYMAPS: Record<KeymapId, Record<Chord, EditAction>> = {
     '.': 'dot',
     0: 'rest',
     Enter: 'tie',
+    t: 'time',
     // Sibelius's keypad accidentals (7, 8, 9) collide with the values on
     // the digit row, so these follow MuseScore.
     '#': 'sharp',
@@ -128,6 +148,8 @@ export const KEYMAPS: Record<KeymapId, Record<Chord, EditAction>> = {
     '.': 'dot',
     ',': 'rest',
     t: 'tie',
+    'Shift+l': 'lyric',
+    'Shift+m': 'time',
     '=': 'sharp',
     '-': 'flat',
     0: 'natural',

@@ -1958,39 +1958,55 @@ fn note_edit_of(edit: &str) -> Result<cantor_score::NoteEdit, String> {
     use cantor_score::NoteEdit as E;
     let bad = || format!("unknown edit {edit}");
     let num = |s: &str| s.parse::<i32>().map_err(|_| bad());
+    let pitch = |step: &str, alter: &str, octave: &str| -> Result<cantor_score::Pitch, String> {
+        let step = match step {
+            "C" => cantor_score::Step::C,
+            "D" => cantor_score::Step::D,
+            "E" => cantor_score::Step::E,
+            "F" => cantor_score::Step::F,
+            "G" => cantor_score::Step::G,
+            "A" => cantor_score::Step::A,
+            "B" => cantor_score::Step::B,
+            _ => return Err(bad()),
+        };
+        Ok(cantor_score::Pitch {
+            step,
+            alter: num(alter)?,
+            octave: num(octave)?,
+        })
+    };
+    let kind = |k: &str| cantor_score::NoteType::from_name(k).ok_or_else(bad);
+    let dots = |d: &str| d.parse::<u8>().ok().filter(|d| *d <= 2).ok_or_else(bad);
+    let small = |n: &str| n.parse::<u8>().map_err(|_| bad());
     let f: Vec<&str> = edit.split(':').collect();
     Ok(match f.as_slice() {
         ["up"] => E::Step(1),
         ["down"] => E::Step(-1),
         ["rest"] => E::Rest,
+        ["del"] => E::Delete,
         ["step", n] => E::Step(num(n)?),
         ["acc", a] if (-2..=2).contains(&num(a)?) => E::Accidental(num(a)?),
-        ["dur", kind, dots] => E::Duration {
-            kind: cantor_score::NoteType::from_name(kind).ok_or_else(bad)?,
-            dots: dots
-                .parse::<u8>()
-                .ok()
-                .filter(|d| *d <= 2)
-                .ok_or_else(bad)?,
+        ["dur", k, d] => E::Duration {
+            kind: kind(k)?,
+            dots: dots(d)?,
         },
         ["tie", on] => E::Tie(*on == "1"),
-        ["set", step, alter, octave] => {
-            let step = match *step {
-                "C" => cantor_score::Step::C,
-                "D" => cantor_score::Step::D,
-                "E" => cantor_score::Step::E,
-                "F" => cantor_score::Step::F,
-                "G" => cantor_score::Step::G,
-                "A" => cantor_score::Step::A,
-                "B" => cantor_score::Step::B,
-                _ => return Err(bad()),
-            };
-            E::Set(cantor_score::Pitch {
-                step,
-                alter: num(alter)?,
-                octave: num(octave)?,
-            })
-        }
+        ["set", step, alter, octave] => E::Set(pitch(step, alter, octave)?),
+        ["chord", step, alter, octave] => E::ChordAdd(pitch(step, alter, octave)?),
+        ["ins", "rest", k, d] => E::Insert {
+            pitch: None,
+            kind: kind(k)?,
+            dots: dots(d)?,
+        },
+        ["ins", step, alter, octave, k, d] => E::Insert {
+            pitch: Some(pitch(step, alter, octave)?),
+            kind: kind(k)?,
+            dots: dots(d)?,
+        },
+        ["time", b, t] => E::Time {
+            beats: small(b)?,
+            beat_type: small(t)?,
+        },
         _ => return Err(bad()),
     })
 }
@@ -2053,21 +2069,55 @@ fn correct_note(
     paths: State<'_, Paths>,
     undo: State<'_, NoteUndo>,
 ) -> Result<(), String> {
-    let (dir, name, bytes) = user_score_xml(&paths, &file)?;
+    let op = note_edit_of(&edit)?;
+    change_notes(&file, &paths, &undo, |xml| {
+        cantor_score::edit_note(xml, part, measure, note, op).map_err(|e| e.to_string())
+    })
+}
+
+/// Change the notes of a user score with `f`, save them, and keep the
+/// version before for undo (COND-22).
+fn change_notes(
+    file: &str,
+    paths: &Paths,
+    undo: &NoteUndo,
+    f: impl FnOnce(&str) -> Result<String, String>,
+) -> Result<(), String> {
+    let (dir, name, bytes) = user_score_xml(paths, file)?;
     let xml =
         String::from_utf8_lossy(&cantor_score::musicxml_bytes(&bytes).map_err(|e| e.to_string())?)
             .into_owned();
-    let op = note_edit_of(&edit)?;
-    let out = cantor_score::edit_note(&xml, part, measure, note, op).map_err(|e| e.to_string())?;
+    let out = f(&xml)?;
     save_score_xml(&dir, &name, &bytes, out.as_bytes())?;
     let mut u = undo.0.lock().unwrap_or_else(|e| e.into_inner());
-    let (back, fwd) = u.entry(file).or_default();
+    let (back, fwd) = u.entry(file.to_string()).or_default();
     back.push(xml.into_bytes());
     if back.len() > 100 {
         back.remove(0);
     }
     fwd.clear();
     Ok(())
+}
+
+/// COND-22 phase 3: set (empty `text`: remove) lyric `verse` of a note;
+/// `syllabic` is single, begin, middle or end.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+fn note_lyric(
+    file: String,
+    part: usize,
+    measure: usize,
+    note: usize,
+    verse: u8,
+    text: String,
+    syllabic: Option<String>,
+    paths: State<'_, Paths>,
+    undo: State<'_, NoteUndo>,
+) -> Result<(), String> {
+    change_notes(&file, &paths, &undo, |xml| {
+        cantor_score::edit_lyric(xml, part, measure, note, verse, &text, syllabic.as_deref())
+            .map_err(|e| e.to_string())
+    })
 }
 
 /// COND-22: undo (`redo` false) or redo the last note edit of `file`.
@@ -3841,6 +3891,7 @@ pub fn run() {
             scan_available,
             scan_document,
             correct_note,
+            note_lyric,
             attach_track,
             remove_track,
             set_track_info,
@@ -4576,8 +4627,42 @@ mod cond_22_app {
                 octave: 5
             })
         );
+        let a4 = cantor_score::Pitch {
+            step: cantor_score::Step::A,
+            alter: 0,
+            octave: 4,
+        };
+        assert_eq!(note_edit_of("del").unwrap(), E::Delete);
+        assert_eq!(note_edit_of("chord:A:0:4").unwrap(), E::ChordAdd(a4));
+        assert_eq!(
+            note_edit_of("ins:A:0:4:half:1").unwrap(),
+            E::Insert {
+                pitch: Some(a4),
+                kind: cantor_score::NoteType::Half,
+                dots: 1
+            }
+        );
+        assert_eq!(
+            note_edit_of("ins:rest:quarter:0").unwrap(),
+            E::Insert {
+                pitch: None,
+                kind: cantor_score::NoteType::Quarter,
+                dots: 0
+            }
+        );
+        assert_eq!(
+            note_edit_of("time:3:4").unwrap(),
+            E::Time {
+                beats: 3,
+                beat_type: 4
+            }
+        );
         for bad in [
             "",
+            "ins:A:0:4:half",
+            "time:3",
+            "time:x:4",
+            "chord:H:0:4",
             "acc:3",
             "dur:quaver:0",
             "dur:eighth:3",

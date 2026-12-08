@@ -28,6 +28,9 @@ export interface NoteInfo {
   fifths: number
   /** Clef sign in force on the note's staff ("G", "F", "C"). */
   clef: string
+  /** Verse 1's lyric text and syllabic ("single", "begin", ...), '' when none. */
+  lyric: string
+  syllabic: string
 }
 
 const STEPS = ['C', 'D', 'E', 'F', 'G', 'A', 'B']
@@ -84,7 +87,48 @@ export function noteInfo(xml: string, a: Addr): NoteInfo | null {
     partName,
     fifths,
     clef,
+    lyric: txt(lyricOf(n, 1), 'text'),
+    syllabic: txt(lyricOf(n, 1), 'syllabic'),
   }
+}
+
+const lyricOf = (n: Element, verse: number) =>
+  [...n.querySelectorAll(':scope > lyric')].find((l) => (l.getAttribute('number') ?? '1') === String(verse)) ?? null
+
+/** The index of the last note of `a`'s chord (a itself when it has no chord). */
+export function chordEnd(xml: string, a: Addr): number {
+  const m = measures(parts(docOf(xml))[a.part] ?? docOf(xml).documentElement)[a.measure]
+  const ns = m ? notes(m) : []
+  let k = a.note
+  while (ns[k + 1]?.querySelector(':scope > chord')) k++
+  return k
+}
+
+/** What to select after a phase 3 edit: the new note after an insert or a
+ * chord addition, the note now in the removed one's place after a delete. */
+export function afterEdit(edit: string, a: Addr, before: string): (xml: string) => Addr | null {
+  if (edit.startsWith('ins:') || edit.startsWith('chord:')) {
+    const at = { ...a, note: chordEnd(before, a) + 1 }
+    return () => at
+  }
+  if (edit === 'del') {
+    return (xml) => {
+      const m = measures(parts(docOf(xml))[a.part] ?? docOf(xml).documentElement)[a.measure]
+      const n = m ? notes(m).length : 0
+      if (a.note < n) return a
+      if (n > 0) return { ...a, note: n - 1 }
+      return null
+    }
+  }
+  return () => a
+}
+
+/** The lowest pitch with letter `l` above the note (a note added to its chord). */
+export function above(i: NoteInfo, l: string): { step: string; alter: number; octave: number } {
+  const from = i.octave * 7 + STEPS.indexOf(i.step)
+  let o = i.octave
+  while (o * 7 + STEPS.indexOf(l) <= from) o++
+  return { step: l, alter: keyAlter(l, i.fifths), octave: o }
 }
 
 /** The accidental the key signature gives a step (fifths > 0 sharps). */
@@ -132,7 +176,14 @@ export function nearest(i: NoteInfo, l: string): { step: string; alter: number; 
 /** The backend edit string for an editing action on note `i` (null: not an edit or not possible). */
 export function editFor(action: EditAction, i: NoteInfo): string | null {
   const set = (p: { step: string; alter: number; octave: number }) => `set:${p.step}:${p.alter}:${p.octave}`
+  const pitch = (p: { step: string; alter: number; octave: number }) => `${p.step}:${p.alter}:${p.octave}`
   if (action.startsWith('letter:')) return set(nearest(i, action.slice(7)))
+  // Phase 3. A new note gets the selected note's value.
+  if (action.startsWith('insert:')) return `ins:${pitch(nearest(i, action.slice(7)))}:${i.type}:${i.dots}`
+  if (action === 'insert') return i.rest ? `ins:rest:${i.type}:${i.dots}` : `ins:${pitch(i)}:${i.type}:${i.dots}`
+  if (action === 'delete') return 'del'
+  if (action.startsWith('chord:')) return i.rest ? null : `chord:${pitch(above(i, action.slice(6)))}`
+  if (action === 'chord-third') return i.rest ? null : `chord:${pitch(above(i, STEPS[(STEPS.indexOf(i.step) + 2) % 7]))}`
   if (action.startsWith('dur:')) return `dur:${action.slice(4)}:0`
   if (action === 'rest') return i.rest ? null : 'rest'
   if (action === 'dot') return `dur:${i.type}:${(i.dots + 1) % 3}`

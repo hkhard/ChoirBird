@@ -698,6 +698,9 @@ exports.setup = async function setup(page, dir) {
           store.exports = [...(store.exports ?? []), [kind, id]]
           return kind === 'setlist' ? 'Vårkonsert.cantorset' : kind === '4ss' ? 'Vårkonsert.4ss' : 'x.' + kind
         },
+        note_lyric: (a) => {
+          store.lyrics = [...(store.lyrics ?? []), a]
+        },
         correct_note: (a) => {
           store.corrections = [...(store.corrections ?? []), a]
           store.undone = []

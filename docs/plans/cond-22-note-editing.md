@@ -1,8 +1,7 @@
 # COND-22: note editing in ConductorBird
 
-Status: phases 1 and 2 built (2026-12-08), with the Conductor menu and
-row. Phase 3 (insert and delete notes, lyrics, time signatures) is not
-started. See "What was built" at the end. Owner's decisions (2026-12-08):
+Status: phases 1, 2 and 3 built (2026-12-08), with the Conductor menu and
+row. See "What was built" at the end. Owner's decisions (2026-12-08):
 
 1. Phase 1 is enough for the first version.
 2. A corrected score replaces the members' copy; their annotations stay.
@@ -235,9 +234,38 @@ small to medium, and phase 3 is medium.
   for reading show while editing (a hidden Soprano made the selection
   vanish), and the selected note's page stays in view after an edit.
   Harness `cond_22 …`; a11y screens `conductor-edit`, `conductor-setlist`.
+- **An edit no longer redraws the screen** (b94565c): the new notes are
+  engraved off screen and swapped in; the PDF beside, page, panels and
+  mixer stay. The harness checks the panes are the same elements after an
+  edit and that no "Opening" overlay shows.
+- **Phase 3** (core d1f17e3, `crates/score/src/edit3.rs`):
+  `NoteEdit::Insert { pitch, kind, dots }` (after the selected chord, same
+  voice and staff), `ChordAdd(Pitch)`, `Delete` (a chord head hands over;
+  ties into and out of it are removed), `Time { beats, beat_type }` (that
+  bar of every part; no bars are added, so the PDF bar map holds) and
+  `edit_lyric(xml, part, measure, note, verse, text, syllabic)`.
+  App: edit strings `ins:…`, `chord:…`, `del`, `time:b:t`, command
+  `note_lyric` (undoable like the rest). Keys in every preset:
+  Shift+A–G adds that note above to the chord, Mod+Shift+A–G inserts a
+  note after, Mod+Backspace/Delete removes (plain Delete still makes a
+  rest, as in those programs), Mod+L lyrics (Dorico also Shift+L);
+  time signature: Sibelius T, Dorico Shift+M, all: the "Time" button.
+  Palette: + Note, + Third, Remove, Lyrics, Time. Lyrics are typed note by
+  note: Space or Enter goes on (rests skipped), "-" joins the syllables
+  (begin/middle/end), typing replaces a misread syllable; verses 1 to 5.
+  Tests: 12 `cond_22_*` in `crates/score/tests/cond_22_phase3.rs`,
+  including `cond_22_phase3_edits_on_a_four_voice_chorale` on
+  `fixtures/musicxml/satb_chorale_24.musicxml` (results parse, the bar
+  check flags exactly the bar the edit broke); the results engraved with
+  Verovio by hand without errors (note count +1 insert/chord, -1 delete);
+  `cond_22_editor_edit_strings_map_to_note_edits` covers the new strings;
+  the harness step drives insert, chord, remove, lyrics (La- cry: begin,
+  end) and a 3/4 change.
 
 Not verified: on the Mac app itself (menu bar, real files, real Verovio
 selection after a real edit), Windows, VoiceOver, the four keymaps against
 the real programs (they follow those programs' main keys, from memory),
 a member receiving a corrected score on a device. The undo stack lives
-only while the app runs.
+only while the app runs. Phase 3 not tried in the Mac app on a real
+scanned score; the "same keys as the programs" for insert, chord, lyrics
+and time are from memory.

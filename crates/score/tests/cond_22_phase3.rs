@@ -379,3 +379,75 @@ fn cond_22_phase3_results_parse_and_bar_check_sees_the_change() {
     assert_eq!(i.len(), 4);
     assert!(i.iter().all(|b| b.have == 8 && b.want == 6));
 }
+
+/// The phase 3 edits on a public four-voice fixture (two staves, voices
+/// joined by <backup>): every result still parses, and the bar check sees
+/// exactly the bar the edit made wrong. COND_22_DUMP=<dir> writes the
+/// results, to engrave them with Verovio by hand.
+#[test]
+fn cond_22_phase3_edits_on_a_four_voice_chorale() {
+    let src = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fixtures/musicxml/satb_chorale_24.musicxml"
+    ))
+    .unwrap();
+    assert!(bar_check(&src).unwrap().is_empty());
+    let a4 = p(Step::A, 0, 4);
+    let edits: [(&str, NoteEdit); 4] = [
+        (
+            "insert",
+            NoteEdit::Insert {
+                pitch: Some(a4),
+                kind: NoteType::Quarter,
+                dots: 0,
+            },
+        ),
+        ("chord", NoteEdit::ChordAdd(p(Step::C, 0, 5))),
+        ("delete", NoteEdit::Delete),
+        (
+            "time",
+            NoteEdit::Time {
+                beats: 3,
+                beat_type: 4,
+            },
+        ),
+    ];
+    let dump = std::env::var("COND_22_DUMP").ok();
+    for (name, e) in edits {
+        // Bar 2, the second note of voice 1 (soprano).
+        let out = edit_note(&src, 0, 1, 1, e).unwrap();
+        parse_musicxml(out.as_bytes()).unwrap_or_else(|err| panic!("{name}: {err}"));
+        let bad: Vec<(usize, String)> = bar_check(&out)
+            .unwrap()
+            .into_iter()
+            .map(|b| (b.measure, b.voice))
+            .collect();
+        match name {
+            // One more quarter in voice 1 of bar 2; one less after a delete.
+            "insert" | "delete" => assert_eq!(bad, vec![(1, "1".to_string())], "{name}"),
+            // A chord note takes no time.
+            "chord" => assert!(bad.is_empty(), "{name}: {bad:?}"),
+            // 4/4 bars under 3/4 from bar 2 on: every voice of every later bar.
+            _ => {
+                assert!(
+                    !bad.is_empty() && bad.iter().all(|(m, _)| *m >= 1),
+                    "{name}: {bad:?}"
+                );
+                assert!(bad.iter().any(|(m, _)| *m == 1));
+            }
+        }
+        if let Some(d) = &dump {
+            std::fs::write(format!("{d}/{name}.musicxml"), &out).unwrap();
+        }
+    }
+    let out = edit_lyric(&src, 0, 1, 1, 2, "Ky & rie", Some("begin")).unwrap();
+    parse_musicxml(out.as_bytes()).unwrap();
+    assert!(out.contains("Ky &amp; rie"));
+    assert_eq!(
+        out.matches("<lyric").count(),
+        src.matches("<lyric").count() + 1
+    );
+    if let Some(d) = &dump {
+        std::fs::write(format!("{d}/lyric.musicxml"), &out).unwrap();
+    }
+}

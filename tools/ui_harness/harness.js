@@ -2189,6 +2189,7 @@ const H = Number(process.env.H || 1133)
     await page.keyboard.press('ArrowRight')
     // An edit must not redraw the screen: the PDF beside and the notation
     // pane stay the same elements, and no "Opening" overlay shows.
+    await page.waitForSelector('.score.pdf.side canvas')
     await page.evaluate(() => {
       for (const s of ['.score.pdf.side', '.score.pdf.side canvas', '.score.editing']) document.querySelector(s).__keep = 1
       window.__flash = 0
@@ -2220,6 +2221,34 @@ const H = Number(process.env.H || 1133)
     await page.keyboard.press(`${mod}+z`)
     await page.waitForFunction(() => (window.__store.corrections ?? []).length === 1)
     await page.waitForSelector('.editbar .status >> text=Undone')
+    // Phase 3: insert after, add to the chord, remove, lyrics, time signature.
+    const n0 = (await last()).note
+    await page.keyboard.press(`${mod}+Shift+c`)
+    await page.waitForFunction(() => /^ins:C:-?\d:\d:\w+:\d$/.test((window.__store.corrections ?? []).at(-1)?.edit ?? ''))
+    // The new note is selected: the one after the old chord.
+    await page.waitForFunction((n) => document.querySelector('.score.editing g.picked')?.getAttribute('data-id')?.endsWith(`-${n + 1}`), n0)
+    await page.keyboard.press(`${mod}+ArrowLeft`)
+    await page.keyboard.press(`${mod}+ArrowRight`)
+    await page.keyboard.press('ArrowRight')
+    await page.keyboard.press('Shift+e')
+    await page.waitForFunction(() => /^chord:E:-?\d:\d$/.test((window.__store.corrections ?? []).at(-1)?.edit ?? ''))
+    await page.keyboard.press(`${mod}+Backspace`)
+    await page.waitForFunction(() => (window.__store.corrections ?? []).at(-1)?.edit === 'del')
+    await page.click('.editbar button:has-text("Lyrics")')
+    await page.waitForSelector('.lyricin input')
+    await page.keyboard.type('La-')
+    await page.waitForFunction(() => (window.__store.lyrics ?? []).length === 1)
+    await page.keyboard.type('cry ')
+    await page.waitForFunction(() => (window.__store.lyrics ?? []).length === 2)
+    const ly = await page.evaluate(() => window.__store.lyrics.map((l) => [l.text, l.syllabic, l.verse]))
+    if (JSON.stringify(ly) !== JSON.stringify([['La', 'begin', 1], ['cry', 'end', 1]])) throw new Error('lyrics ' + JSON.stringify(ly))
+    await page.keyboard.press('Escape')
+    await page.waitForSelector('.lyricin', { state: 'detached' })
+    await page.click('.editbar button:has-text("Time")')
+    await page.fill('.dlg input', '3/4')
+    await page.click('.dlg button.primary')
+    await page.waitForFunction(() => (window.__store.corrections ?? []).at(-1)?.edit === 'time:3:4')
+    await shot('cond-22-phase3')
     // The bar check: one bar does not add up; the chip goes there.
     await page.click('.editbar .barchip')
     await page.waitForSelector('.editbar .status >> text=Bar 2')
