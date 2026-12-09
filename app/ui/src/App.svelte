@@ -396,6 +396,60 @@
   let editErr = $state(false)
   const fullEditor = $derived(isConductor() && correcting)
   const splitEdit = $derived(fullEditor && !!(opened as Opened | null)?.pdf_url && !phone)
+  // The divider between the scan and the notes: drag it (or use the arrow
+  // keys on it) to give the notes more room, all the way until the scan is
+  // gone; the divider stays at the edge to bring the scan back. While
+  // dragging only the divider moves (a transform); the panes take the new
+  // size on release, so the notes are engraved once, not on every move.
+  const SPLIT_MAX = 0.85
+  const savedSplit = Number(localStorage.getItem('choirbird.splitPdf'))
+  let pdfShare = $state(Number.isFinite(savedSplit) && localStorage.getItem('choirbird.splitPdf') !== null ? Math.min(SPLIT_MAX, Math.max(0, savedSplit)) : 0.5)
+  let lastShare = pdfShare || 0.5
+  let splitDx = $state(0)
+  let splitDrag: { x: number; total: number; from: number } | null = null
+  let pdfPane: HTMLDivElement | undefined = $state()
+  function setShare(v: number) {
+    const share = v < 0.06 ? 0 : Math.min(SPLIT_MAX, v)
+    if (share > 0) lastShare = share
+    pdfShare = share
+    localStorage.setItem('choirbird.splitPdf', String(share))
+  }
+  function splitDown(e: PointerEvent) {
+    // The only layout reads: once, when the drag starts.
+    const notes = scoreEl?.getBoundingClientRect().width ?? 0
+    const scan = pdfShare > 0 ? (pdfPane?.getBoundingClientRect().width ?? 0) : 0
+    splitDrag = { x: e.clientX, total: Math.max(1, notes + scan), from: pdfShare }
+    ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
+  }
+  function splitMove(e: PointerEvent) {
+    if (!splitDrag) return
+    const { x, total, from } = splitDrag
+    const dx = e.clientX - x
+    // Clamp to the allowed range, in pixels.
+    splitDx = Math.max(-from * total, Math.min((SPLIT_MAX - from) * total, dx))
+  }
+  function splitUp() {
+    if (!splitDrag) return
+    const { total, from } = splitDrag
+    splitDrag = null
+    setShare(from + splitDx / total)
+    splitDx = 0
+  }
+  function splitKey(e: KeyboardEvent) {
+    const step = e.shiftKey ? 0.2 : 0.05
+    const to =
+      e.key === 'ArrowLeft' ? pdfShare - step
+      : e.key === 'ArrowRight' ? (pdfShare ? pdfShare + step : 0.1)
+      : e.key === 'Home' ? 0
+      : e.key === 'End' ? SPLIT_MAX
+      : e.key === 'Enter' || e.key === ' ' ? (pdfShare ? 0 : lastShare)
+      : null
+    if (to === null) return
+    // The editor's own arrow keys must not also move the selection.
+    e.preventDefault()
+    e.stopPropagation()
+    setShare(to)
+  }
   const pickedInfo = $derived(picked && opened ? noteInfo((opened as Opened).musicxml, picked) : null)
   const transposedView = $derived(((settings as ScoreSettings | null)?.transpose ?? 0) !== 0)
   function say(m: string, err = false) {
@@ -1694,7 +1748,7 @@
     <div class="body" onclickcapture={phoneTap}>
       <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
       {#if (view === 'pdf' || splitEdit) && opened.pdf_url}
-        <div class="score pdf" class:side={splitEdit} use:swipe={{ enabled: swipeTurns && !(annotating && !performance), onswipe: swipePage, canturn: canSwipe, peek: (d) => pdfView?.peek(d) ?? null }}>
+        <div class="score pdf" class:side={splitEdit} class:gone={splitEdit && pdfShare === 0} bind:this={pdfPane} style:flex-grow={splitEdit ? pdfShare : null} use:swipe={{ enabled: swipeTurns && !(annotating && !performance), onswipe: swipePage, canturn: canSwipe, peek: (d) => pdfView?.peek(d) ?? null }}>
           <PdfView
             bind:this={pdfView}
             url={scoreFileUrl(opened.pdf_url)}
@@ -1715,9 +1769,34 @@
           />
         </div>
       {/if}
+      {#if splitEdit && opened.pdf_url}
+        <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions (a focusable separator is the ARIA window splitter pattern) -->
+        <div
+          class="splitter"
+          class:dragging={splitDx !== 0}
+          role="separator"
+          aria-orientation="vertical"
+          aria-label={t('edit.split')}
+          aria-valuemin={0}
+          aria-valuemax={Math.round(SPLIT_MAX * 100)}
+          aria-valuenow={Math.round(pdfShare * 100)}
+          aria-valuetext={pdfShare === 0 ? t('edit.splitHidden') : t('edit.splitPct', { n: Math.round(pdfShare * 100) })}
+          title={t('edit.splitTip')}
+          tabindex="0"
+          style:transform={splitDx ? `translateX(${splitDx}px)` : null}
+          onpointerdown={splitDown}
+          onpointermove={splitMove}
+          onpointerup={splitUp}
+          onpointercancel={splitUp}
+          ondblclick={() => setShare(pdfShare ? 0 : lastShare)}
+          onkeydown={splitKey}
+        >
+          <span class="grip" aria-hidden="true"></span>
+        </div>
+      {/if}
       {#if view !== 'pdf' || splitEdit}
       <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions, a11y_click_events_have_key_events (COND-22: the notes take the editor's keys while editing) -->
-      <div class="score" class:editing={fullEditor} bind:this={scoreEl} onclick={tapScore} tabindex={fullEditor ? 0 : undefined} use:swipe={{ enabled: swipeTurns && !(annotating && !performance), onswipe: swipePage, canturn: canSwipe }} role={fullEditor ? 'application' : 'region'} aria-label={t('a11y.notation', { n: page, of: engraved?.pages ?? 1 })}>
+      <div class="score" class:editing={fullEditor} style:flex-grow={splitEdit ? 1 - pdfShare : null} bind:this={scoreEl} onclick={tapScore} tabindex={fullEditor ? 0 : undefined} use:swipe={{ enabled: swipeTurns && !(annotating && !performance), onswipe: swipePage, canturn: canSwipe }} role={fullEditor ? 'application' : 'region'} aria-label={t('a11y.notation', { n: page, of: engraved?.pages ?? 1 })}>
         {#if loading}<p class="loading">{loading}</p>{/if}
         {#if error}<p class="error">{error}</p>{/if}
         {@html svg}

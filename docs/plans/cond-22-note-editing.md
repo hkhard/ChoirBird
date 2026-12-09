@@ -261,6 +261,15 @@ small to medium, and phase 3 is medium.
   `cond_22_editor_edit_strings_map_to_note_edits` covers the new strings;
   the harness step drives insert, chord, remove, lyrics (La- cry: begin,
   end) and a 3/4 change.
+- **Divider between the scan and the notes** (2026-12-09, owner request):
+  a window splitter (`role=separator`) that can be dragged until the scan
+  is gone; it stays at the edge to bring it back. Arrow keys on it (Shift:
+  larger steps), Home hides the scan, End gives it 85%, Enter or a double
+  click hides and shows it. Only the divider moves while dragging (a
+  transform); the panes take the size on release, so the notes are
+  engraved once. Remembered in `choirbird.splitPdf`. Harness: drag to
+  hidden (panes unchanged during the drag, divider still visible), keys
+  do not move the selected note, Enter/End/double click.
 
 Not verified: on the Mac app itself (menu bar, real files, real Verovio
 selection after a real edit), Windows, VoiceOver, the four keymaps against
