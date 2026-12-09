@@ -950,7 +950,6 @@
 {#snippet scoreGrid(inPane: boolean)}
   <ul
     class="scores"
-    data-tour="scores"
     use:sortable={{
       onreorder: reorderScores,
       onmerge: inPane ? undefined : makeList,
@@ -967,11 +966,13 @@
       onend: colEnd,
     }}
   >
-    {#each shown as s (s.file)}
+    {#each shown as s, k (s.file)}
       {#if inPane}
         <!-- LIB-11 Columns: a compact row. The whole title shows (wraps);
              actions are behind one ⋯ button. -->
-        <li data-sort-id={s.file} class="crow">
+        <!-- HELP-02: the introduction points at the first score, not the
+             whole list (a long list would fill the screen). -->
+        <li data-sort-id={s.file} class="crow" data-tour={k === 0 ? 'scores' : undefined}>
           <button class="open" onclick={() => onopen(s)}>
             <span class="t">
               <span>{s.title}</span>
@@ -1000,7 +1001,7 @@
           {/if}
         </li>
       {:else}
-      <li data-sort-id={s.file}>
+      <li data-sort-id={s.file} data-tour={k === 0 ? 'scores' : undefined}>
         <button class="open" onclick={() => onopen(s)}>
           <span class="t">
             <span>{s.title}</span>

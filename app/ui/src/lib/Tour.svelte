@@ -13,7 +13,7 @@
   let i = $state(0)
   let hole: { x: number; y: number; w: number; h: number } | null = $state(null)
   let card: HTMLDivElement | undefined = $state()
-  let cardPos = $state({ x: 0, y: 0, centred: true })
+  let cardPos = $state({ x: 0, y: 0, centred: true, over: false })
   let nextBtn: HTMLButtonElement | undefined = $state()
   const step = $derived(steps[i])
   const last = $derived(i === steps.length - 1)
@@ -33,7 +33,10 @@
     if (el) {
       el.scrollIntoView({ block: 'nearest', inline: 'nearest' })
       const r = el.getBoundingClientRect()
-      hole = { x: r.left - PAD, y: r.top - PAD, w: r.width + 2 * PAD, h: r.height + 2 * PAD }
+      // Clipped to the screen, so a tall target cannot push the card off.
+      const top = Math.max(r.top - PAD, 0)
+      const bottom = Math.min(r.bottom + PAD, window.innerHeight)
+      hole = { x: r.left - PAD, y: top, w: r.width + 2 * PAD, h: Math.max(bottom - top, 0) }
     } else {
       hole = null
     }
@@ -45,17 +48,19 @@
       const vh = window.innerHeight
       const gap = 12
       if (!hole) {
-        cardPos = { x: (vw - cw) / 2, y: (vh - ch) / 2, centred: true }
+        cardPos = { x: (vw - cw) / 2, y: (vh - ch) / 2, centred: true, over: false }
         return
       }
       const x = Math.min(Math.max(gap, hole.x + hole.w / 2 - cw / 2), vw - cw - gap)
       let y = hole.y + hole.h + gap
       if (y + ch > vh - gap) y = hole.y - ch - gap
       if (y < gap) {
-        cardPos = { x: (vw - cw) / 2, y: (vh - ch) / 2, centred: true }
+        // No room beside the spotlight: the card goes at the bottom of the
+        // screen.
+        cardPos = { x: (vw - cw) / 2, y: vh - ch - gap * 2, centred: true, over: true }
         return
       }
-      cardPos = { x, y, centred: false }
+      cardPos = { x, y, centred: false, over: false }
     })
   }
 
@@ -104,6 +109,7 @@
   <div
     class="card glass"
     class:centred={cardPos.centred}
+    class:over={cardPos.over}
     bind:this={card}
     role="dialog"
     aria-modal="true"
@@ -160,6 +166,13 @@
     flex-direction: column;
     gap: 0.5rem;
     transition: transform 0.25s var(--ease, ease);
+    /* Solid, never see-through: the card sits over the dimmed library. */
+    background: var(--bg);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  .card.over {
+    box-shadow: 0 0.5rem 2rem rgba(0, 0, 0, 0.45);
   }
   .count {
     margin: 0;

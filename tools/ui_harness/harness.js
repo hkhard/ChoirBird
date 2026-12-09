@@ -2804,6 +2804,43 @@ const H = Number(process.env.H || 1133)
     }
   })
 
+  await step('help_02 on an iPhone with many scores the introduction spotlights one score and its card stays readable beside it', async () => {
+    const cx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, hasTouch: true })
+    const p = await cx.newPage()
+    await p.addInitScript(() => Object.defineProperty(navigator, 'userAgent', { get: () => 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Harness' }))
+    await require('./mock.js').setup(p, DIR)
+    try {
+      await p.goto(process.env.CANTOR_UI_URL || 'http://localhost:5173/')
+      await p.evaluate(() => {
+        localStorage.setItem('cantor.lang', 'en')
+        for (let i = 0; i < 40; i++) window.__addScore({ file: '1:many' + i, title: 'Score ' + i, playable: false, pdf: true, user: true })
+        window.__store.hints = ['reader']
+      })
+      await p.reload()
+      await p.waitForSelector('.splash', { state: 'detached' })
+      await p.waitForSelector('.tour .count >> text=Step 1 of 5')
+      await p.locator('.tour button.primary:has-text("Next")').click()
+      await p.waitForSelector('.tour .count >> text=Step 2 of 5')
+      await p.waitForTimeout(400)
+      const r = await p.evaluate(() => {
+        const hole = document.querySelector('.tour .hole')?.getBoundingClientRect()
+        const card = document.querySelector('.tour [role=dialog]').getBoundingClientRect()
+        const overlap = hole && !(card.bottom <= hole.top || card.top >= hole.bottom || card.right <= hole.left || card.left >= hole.right)
+        const cs = getComputedStyle(document.querySelector('.tour [role=dialog]'))
+        const bg = cs.backgroundColor.match(/[\d.]+/g).map(Number)
+        const solid = (bg.length < 4 || bg[3] === 1) && (cs.backdropFilter === 'none' || !cs.backdropFilter)
+        return { holeH: hole?.height ?? 0, vh: innerHeight, overlap, solid, bg: cs.backgroundColor, inView: card.top >= 0 && card.bottom <= innerHeight }
+      })
+      await p.screenshot({ path: path.join(out, '89b-tour-iphone-many-scores.png') })
+      if (!r.holeH || r.holeH > r.vh / 3) throw new Error('spotlight covers too much: ' + JSON.stringify(r))
+      if (r.overlap) throw new Error('card over the spotlight: ' + JSON.stringify(r))
+      if (!r.solid) throw new Error('card is see-through: ' + JSON.stringify(r))
+      if (!r.inView) throw new Error('card off screen: ' + JSON.stringify(r))
+    } finally {
+      await cx.close()
+    }
+  })
+
   await step('help_01 Help lists the topics for this device and edition, searches, and explains syncing your own library honestly per platform', async () => {
     await setEdition('choir')
     await page.click('header button[aria-label="Help"]')

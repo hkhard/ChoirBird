@@ -80,6 +80,20 @@ Mozart's Lacrymosa is included so you can try it straight away.
 
 ChoirBird is free software (GNU AGPL-3.0). The source is linked in About ChoirBird › Licence.
 
+## What to Test (build 1.2.7)
+
+Svenska:
+• Rättat: introduktionens andra steg på en iPhone med många noter. Det lyste upp hela listan och rutan med text gick inte att läsa. Nu pekar det på den första noten och rutan är tydlig.
+• Allt från 1.2.6 finns med: Hjälp i appen, introduktionen, besked när en lista från kören inte får plats.
+• Prova: Hjälp, "Visa introduktionen". Går alla fem steg att läsa på din telefon?
+• Berätta vad som var svårt, gick fel eller saknas (skärmbild i TestFlight).
+
+English:
+• Fixed: the second step of the introduction on an iPhone with many scores. It lit up the whole list and its text box could not be read. Now it points at the first score and the box is clear.
+• Everything from 1.2.6 is included: Help in the app, the introduction, a message when a setlist from the choir does not fit.
+• Try: Help, "Show the introduction". Can you read all five steps on your phone?
+• Tell us what was hard, went wrong or is missing (screenshot in TestFlight).
+
 ## What to Test (build 1.2.6)
 
 Svenska:
