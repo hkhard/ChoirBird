@@ -25,7 +25,7 @@ exports.setup = async function setup(page, dir) {
       window.__xml = xml
       const calls = []
       window.__calls = calls
-      const store = { metadata: {}, setlists: [], settings: {}, ann: null, pipe: [], scoreOrder: [], setlistOrder: [], home: { group: 'setlists', tab: '' }, hints: ['reader'] }
+      const store = { metadata: {}, setlists: [], settings: {}, ann: null, pipe: [], scoreOrder: [], setlistOrder: [], home: { group: 'setlists', tab: '' }, hints: ['reader', 'tour'] }
       // Survives page reloads within one harness run (like library.json).
       try {
         const kept = JSON.parse(sessionStorage.getItem('__cantorStore') || 'null')

@@ -750,6 +750,19 @@ const sv = {
   'phone.autohide': 'Dölj kontroller i liggande läge',
   'phone.autohideNever': 'Tills jag trycker',
   'phone.autohideAfter': 'Efter {n} sekunder',
+  'help.title': 'Hjälp',
+  'help.open': 'Hjälp',
+  'help.search': 'Sök i hjälpen',
+  'help.noHits': 'Inget hittades. Prova ett annat ord.',
+  'help.topics': 'Ämnen',
+  'help.allTopics': 'Alla ämnen',
+  'help.tour': 'Visa introduktionen',
+  'help.tip': 'Tips',
+  'tour.step': 'Steg {n} av {total}',
+  'tour.next': 'Nästa',
+  'tour.back': 'Tillbaka',
+  'tour.skip': 'Hoppa över',
+  'tour.done': 'Klart',
   'start.title': 'Kom igång',
   'start.show': 'Visa Kom igång',
   'start.shown': 'Kom igång visas igen i biblioteket och när du öppnar ett stycke.',
@@ -1532,6 +1545,19 @@ const en: Record<Key, string> = {
   'phone.autohide': 'Hide controls in landscape',
   'phone.autohideNever': 'Until I tap',
   'phone.autohideAfter': 'After {n} seconds',
+  'help.title': 'Help',
+  'help.open': 'Help',
+  'help.search': 'Search help',
+  'help.noHits': 'Nothing found. Try another word.',
+  'help.topics': 'Topics',
+  'help.allTopics': 'All topics',
+  'help.tour': 'Show the introduction',
+  'help.tip': 'Tip',
+  'tour.step': 'Step {n} of {total}',
+  'tour.next': 'Next',
+  'tour.back': 'Back',
+  'tour.skip': 'Skip',
+  'tour.done': 'Done',
   'start.title': 'Getting started',
   'start.show': 'Show Getting started',
   'start.shown': 'Getting started shows again in the library and when you open a piece.',
@@ -1578,6 +1604,11 @@ function initial(): Lang {
 export const i18n = $state({ lang: initial() })
 
 /** Running in the Android app (its web view says so in the user agent). */
+// HELP-01/02: the help topics and the introduction live in helpText.ts (a
+// plain data module, so tools/helpbook.mjs can read it too).
+export { helpTopics, tourSteps } from './helpText'
+export type { Topic, TourStep, Block, Ctx as HelpCtx } from './helpText'
+
 export const android = typeof navigator !== 'undefined' && /Android/.test(navigator.userAgent)
 
 /** A file input's `accept` list. Android's picker filters by MIME type and

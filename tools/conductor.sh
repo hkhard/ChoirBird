@@ -39,6 +39,14 @@ identity() {
 build() {
   cargo tauri build --features "$features" "${configs[@]}" --bundles app
   local app=target/release/bundle/macos/ConductorBird.app
+  # HELP-03: the Help Book (Help > ConductorBird Help, Help menu search),
+  # made from the in-app help text, named in Info.plist.
+  node ../../tools/helpbook.mjs "$app/Contents/Resources"
+  local plist="$app/Contents/Info.plist"
+  /usr/libexec/PlistBuddy -c "Delete :CFBundleHelpBookFolder" "$plist" 2>/dev/null || true
+  /usr/libexec/PlistBuddy -c "Delete :CFBundleHelpBookName" "$plist" 2>/dev/null || true
+  /usr/libexec/PlistBuddy -c "Add :CFBundleHelpBookFolder string ConductorBird.help" "$plist"
+  /usr/libexec/PlistBuddy -c "Add :CFBundleHelpBookName string se.nikielhard.conductorbird.help" "$plist"
   local id
   id=$(identity)
   echo "signing with: $id ($(security find-identity -v -p codesigning | grep -F "$id" | sed 's/.*"\(.*\)"/\1/' | head -1))"

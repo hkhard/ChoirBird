@@ -198,14 +198,25 @@ const SCREENS = [
   }],
   // Phase P first run: empty library and the one-time reader hint.
   ['first-run', async (p) => {
-    await p.evaluate(() => { window.__store.hints = []; window.__removeScore('1:Mine', true); window.__removeScore('1:Scanned', true) })
+    await p.evaluate(() => { window.__store.hints = ['tour']; window.__removeScore('1:Mine', true); window.__removeScore('1:Scanned', true) })
     await p.reload()
     await p.waitForSelector('.welcome .trycard')
   }],
   ['reader-hint', async (p) => {
-    await p.evaluate(() => { window.__store.hints = [] })
+    await p.evaluate(() => { window.__store.hints = ['tour'] })
     await p.locator('ul.scores > li').first().locator('button.open').click()
     await p.waitForSelector('.readerhint')
+  }],
+  // HELP-01/02: the help (a topic open) and the introduction's first step.
+  ['help', async (p) => {
+    await p.click('header button[aria-label="Help"], header button[aria-label="Hjälp"]')
+    await p.locator('.help nav li button').nth(6).click()
+    await p.waitForSelector('.help article h3')
+  }],
+  ['tour', async (p) => {
+    await p.evaluate(() => { window.__store.hints = ['reader'] })
+    await p.reload()
+    await p.waitForSelector('.tour [role=dialog]')
   }],
 ]
 

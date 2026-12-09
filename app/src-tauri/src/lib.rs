@@ -531,6 +531,34 @@ fn setlist_own_scores_in(paths: &Paths, id: &str) -> Vec<OwnScore> {
         .collect()
 }
 
+/// HELP-03: open the app's Help Book in the Mac's Help Viewer. False when
+/// there is none (a development run, Windows); the caller then opens the
+/// in-app help instead.
+#[cfg(all(any(target_os = "macos", target_os = "windows"), feature = "conductor"))]
+fn show_help_book() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        use objc2_foundation::{NSBundle, NSString};
+        let named = NSBundle::mainBundle()
+            .objectForInfoDictionaryKey(&NSString::from_str("CFBundleHelpBookName"))
+            .is_some();
+        let Some(mtm) = objc2::MainThreadMarker::new() else {
+            return false;
+        };
+        if !named {
+            return false;
+        }
+        let app = objc2_app_kit::NSApplication::sharedApplication(mtm);
+        // SAFETY: showHelp: takes any sender, nil included.
+        unsafe { app.showHelp(None) };
+        true
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        false
+    }
+}
+
 /// COND-22: the Conductor menu: id (`cond-<action>`), label, shortcut.
 #[cfg(all(any(target_os = "macos", target_os = "windows"), feature = "conductor"))]
 const CONDUCTOR_MENU: &[(&str, &str, Option<&str>)] = &[
@@ -3710,10 +3738,35 @@ pub fn run() {
                 // After Edit (Mac: app, File, Edit; Windows: File, Edit).
                 let at = if cfg!(target_os = "macos") { 3 } else { 2 };
                 menu.insert(&conductor, at.min(menu.items()?.len()))?;
+                // HELP-01/03: Help > ConductorBird Help (Cmd+? on a Mac, F1
+                // on Windows) and Help > Show Introduction.
+                if let Some(MenuItemKind::Submenu(help)) = menu.get(tauri::menu::HELP_SUBMENU_ID) {
+                    let keys = if cfg!(target_os = "macos") {
+                        "Cmd+Shift+/"
+                    } else {
+                        "F1"
+                    };
+                    help.insert(
+                        &MenuItemBuilder::with_id("help-book", "ConductorBird Help")
+                            .accelerator(keys)
+                            .build(h)?,
+                        0,
+                    )?;
+                    help.insert(
+                        &MenuItemBuilder::with_id("help-tour", "Show Introduction").build(h)?,
+                        1,
+                    )?;
+                }
                 app.manage(ConductorMenu(std::sync::Mutex::new(items)));
                 app.set_menu(menu)?;
                 app.on_menu_event(|h, e| {
-                    if e.id() == "settings" {
+                    if e.id() == "help-book" {
+                        if !show_help_book() {
+                            let _ = h.emit("open-help", ());
+                        }
+                    } else if e.id() == "help-tour" {
+                        let _ = h.emit("show-tour", ());
+                    } else if e.id() == "settings" {
                         let _ = h.emit("open-settings", ());
                     } else if e.id().as_ref().starts_with("cond-") {
                         let _ = h.emit(

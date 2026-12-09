@@ -42,7 +42,7 @@ async function open(browser, dev, skin = 'light') {
   }, [skin, LANG])
   await require('./mock.js').setup(page, DIR)
   await page.addInitScript(() => {
-    window.__store.hints = ['reader', 'intro', 'start']
+    window.__store.hints = ['reader', 'intro', 'start', 'tour']
   })
   await page.goto(process.env.CANTOR_UI_URL || 'http://localhost:5173/')
   await page.waitForSelector('ul.scores > li')

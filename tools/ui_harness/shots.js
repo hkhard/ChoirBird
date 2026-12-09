@@ -21,7 +21,7 @@ async function open(browser, { w, h, skin = 'light' }) {
   await require('./mock.js').setup(page, DIR)
   // Getting started is for new users; the marketing library is a lived-in one.
   await page.addInitScript(() => {
-    window.__store.hints = ['reader', 'intro', 'start']
+    window.__store.hints = ['reader', 'intro', 'start', 'tour']
   })
   await page.goto(process.env.CANTOR_UI_URL || 'http://localhost:5173/')
   await page.waitForSelector('ul.scores > li')

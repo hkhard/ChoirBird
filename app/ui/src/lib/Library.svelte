@@ -34,6 +34,10 @@
   import ConductorSettings from './ConductorSettings.svelte'
   import { isConductor, conductorContentVisible, appName } from './edition.svelte'
   import { isNoRoom, roomText } from './roomError'
+  import Help from './Help.svelte'
+  import Tour from './Tour.svelte'
+  import { tourSteps, i18n } from './i18n.svelte'
+  import { helpCtx } from './helpCtx'
 
   interface Props {
     scores: ScoreEntry[]
@@ -203,6 +207,19 @@
     nudgeBusy = false
   }
   let choirOpen = $state(false)
+  // HELP-01/02: the help, and the five-step introduction (once, on first run).
+  let helpOpen = $state(false)
+  let tourOpen = $state(false)
+  let tourChecked = false
+  function startTour() {
+    helpOpen = false
+    tourOpen = true
+  }
+  async function endTour() {
+    tourOpen = false
+    if (!hints.includes('tour')) hints = [...hints, 'tour']
+    await api.markHintSeen('tour').catch(() => {})
+  }
   // COND-12: ConductorBird's Settings window (also Cmd/Ctrl + comma).
   let settingsPane: 'general' | 'account' | 'choirs' | 'code' | null = $state(null)
   // The choir dialog reloads after Settings closes (a new choir, a connection).
@@ -618,6 +635,10 @@
     metadata = d.metadata
     setlists = d.setlists
     hints = d.hints ?? []
+    if (!tourChecked) {
+      tourChecked = true
+      if (!hints.includes('tour')) tourOpen = true
+    }
     if (!homeLoaded && d.home) {
       // The saved start view, once per launch.
       homeLoaded = true
@@ -641,6 +662,9 @@
     }).catch(() => undefined)
     // COND-12: ConductorBird > Settings… (Cmd+,) in the Mac app menu.
     const unlistenSettings = listen('open-settings', () => (settingsPane = settingsPane ?? 'general')).catch(() => undefined)
+    // HELP-01: Help > ConductorBird Help on Windows (F1), and Show Introduction.
+    const unlistenHelp = listen('open-help', () => (helpOpen = true)).catch(() => undefined)
+    const unlistenTour = listen('show-tour', startTour).catch(() => undefined)
     // Files dropped in through the Files app arrive while Cantor is in the
     // background: look again when it comes back.
     // DATA-02: sync with the chosen folder on launch and when coming back.
@@ -667,6 +691,8 @@
       document.removeEventListener('visibilitychange', onVis)
       unlisten.then((f) => f?.())
       unlistenSettings.then((f) => f?.())
+      unlistenHelp.then((f) => f?.())
+      unlistenTour.then((f) => f?.())
     }
   })
   // Imports (also from the share sheet) can add setlists.
@@ -924,6 +950,7 @@
 {#snippet scoreGrid(inPane: boolean)}
   <ul
     class="scores"
+    data-tour="scores"
     use:sortable={{
       onreorder: reorderScores,
       onmerge: inPane ? undefined : makeList,
@@ -1014,6 +1041,7 @@
     <span class="importwrap">
       <button
         class="chip on import"
+        data-tour="import"
         onclick={() => (canScan ? (importMenu = !importMenu) : fileInput?.click())}
         disabled={importing || scanning}
         aria-haspopup={canScan ? 'menu' : undefined}
@@ -1163,7 +1191,7 @@
       <li class="empty">{t('lib.noLists')}</li>
     {/each}
   </ul>
-  <button class="chip newlist" onclick={newSetlist}>{t('lib.newSetlist')}</button>
+  <button class="chip newlist" data-tour="setlists" onclick={newSetlist}>{t('lib.newSetlist')}</button>
 {/snippet}
 
 {#snippet backTo(label: string)}
@@ -1188,8 +1216,9 @@
         {/each}
       </div>
       <Appearance />
-      <button class="aboutpill aboutbtn" onclick={() => (aboutOpen = true)} aria-label={t('lib.about')}>{t('lib.aboutShort')}</button>
-      <button class="aboutpill choirpill" onclick={() => (choirOpen = true)} aria-label={t('choir.title')}>{t('choir.pill')}</button>
+      <button class="aboutpill aboutbtn" data-tour="about" onclick={() => (aboutOpen = true)} aria-label={t('lib.about')}>{t('lib.aboutShort')}</button>
+      <button class="aboutpill choirpill" data-tour="choir" onclick={() => (choirOpen = true)} aria-label={t('choir.title')}>{t('choir.pill')}</button>
+      <button class="aboutpill helppill" data-tour="help" onclick={() => (helpOpen = true)} aria-label={t('help.title')}>{t('help.open')}</button>
     </div>
   </header>
   {#if error}<p class="error">{error}</p>{/if}
@@ -1274,7 +1303,7 @@
           >
         {/each}
       </div>
-      <button class="chip" onclick={newSetlist}>{t('lib.newSetlist')}</button>
+      <button class="chip" data-tour="setlists" onclick={newSetlist}>{t('lib.newSetlist')}</button>
       {/if}
       {#if editMode}
         <button class="chip on done" onclick={() => (editMode = false)}>{t('common.done')}</button>
@@ -1444,6 +1473,8 @@
     }}
   />{/if}
 <svelte:window onkeydown={settingsKey} />
+{#if helpOpen}<Help onclose={() => (helpOpen = false)} ontour={startTour} />{/if}
+{#if tourOpen}<Tour steps={tourSteps(i18n.lang, helpCtx())} onclose={endTour} />{/if}
 {#if aboutOpen}<About
     onclose={() => (aboutOpen = false)}
     onstarted={async () => {

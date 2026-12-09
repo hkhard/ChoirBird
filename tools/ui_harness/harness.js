@@ -2494,7 +2494,7 @@ const H = Number(process.env.H || 1133)
     if (await page.locator('.welcome').count()) throw new Error('Getting started shown after "do not show again"')
     if (await page.locator('ul.scores > li', { hasText: '(demo)' }).count()) throw new Error('demo listed among scores')
     await page.evaluate(() => {
-      window.__store.hints = []
+      window.__store.hints = ['tour']
       for (const f of ['1:Mine', '1:Scanned']) window.__removeScore(f, true)
     })
     await page.reload()
@@ -2506,7 +2506,7 @@ const H = Number(process.env.H || 1133)
   })
 
   await step('lib_01 intro hint comes back until "do not show again" is ticked, then stays away', async () => {
-    await page.evaluate(() => { window.__store.hints = [] })
+    await page.evaluate(() => { window.__store.hints = ['tour'] })
     await page.reload()
     await page.waitForSelector('.welcome .trycard')
     await page.click('.welcome .trycard')
@@ -2537,7 +2537,7 @@ const H = Number(process.env.H || 1133)
   })
 
   await step('lib_01 "do not show again" hides only Getting started; About brings it back', async () => {
-    await page.evaluate(() => { window.__store.hints = [] })
+    await page.evaluate(() => { window.__store.hints = ['tour'] })
     await page.reload()
     await page.waitForSelector('.welcome')
     const own = await page.locator('ul.scores > li').count()
@@ -2559,7 +2559,7 @@ const H = Number(process.env.H || 1133)
 
   await step('lib_01 hint has no animation with reduced motion', async () => {
     await page.emulateMedia({ reducedMotion: 'reduce' })
-    await page.evaluate(() => { window.__store.hints = [] })
+    await page.evaluate(() => { window.__store.hints = ['tour'] })
     await page.reload()
     await page.waitForSelector('.welcome .trycard')
     await page.click('.welcome .trycard')
@@ -2615,7 +2615,7 @@ const H = Number(process.env.H || 1133)
         await p6.goto(process.env.CANTOR_UI_URL || 'http://localhost:5173/')
         await p6.evaluate((l) => {
           localStorage.setItem('cantor.lang', l)
-          window.__store.hints = []
+          window.__store.hints = ['tour']
         }, lang)
         await p6.reload()
         await p6.waitForSelector('.splash', { state: 'detached' })
@@ -2737,6 +2737,167 @@ const H = Number(process.env.H || 1133)
     }
   })
 
+  await step('help_02 the introduction runs once on first start in five steps, points at the controls, and starts again from Help', async () => {
+    await setEdition('choir')
+    await page.evaluate(() => { window.__store.hints = ['reader']; localStorage.setItem('cantor.lang', 'en') })
+    await page.reload()
+    await page.waitForSelector('.splash', { state: 'detached' })
+    if (await page.locator('main.reader').count()) await page.click('.top button[aria-label="Library"]')
+    const card = page.locator('.tour [role=dialog]')
+    await card.waitFor()
+    try {
+      const expect = [
+        ['Step 1 of 5', '1. Add your music', 'import'],
+        ['Step 2 of 5', '2. Open and play', 'scores'],
+        ['Step 3 of 5', '3. Setlists', 'setlists'],
+        ['Step 4 of 5', '4. Your choir', 'choir'],
+        ['Step 5 of 5', '5. All your devices, and help', 'help'],
+      ]
+      for (const [k, [count, title, target]] of expect.entries()) {
+        await page.waitForSelector('.tour .count >> text=' + count)
+        if ((await card.locator('h2').innerText()) !== title) throw new Error('title ' + (await card.locator('h2').innerText()))
+        // The spotlight sits on the control it is about (once its 0.25 s
+        // move has finished).
+        const hit = await page.waitForFunction((tg) => {
+          const hole = document.querySelector('.tour .hole')
+          const el = [...document.querySelectorAll(`[data-tour="${tg}"]`)].find((e) => e.getBoundingClientRect().width > 0)
+          if (!hole || !el) return false
+          const a = hole.getBoundingClientRect(), b = el.getBoundingClientRect()
+          return a.left <= b.left && a.top <= b.top && a.right >= b.right && a.bottom >= b.bottom
+        }, target, { timeout: 2000 }).then(() => 'ok', () => page.evaluate((tg) => {
+          const hole = document.querySelector('.tour .hole')
+          const el = [...document.querySelectorAll(`[data-tour="${tg}"]`)].find((e) => e.getBoundingClientRect().width > 0)
+          if (!hole || !el) return 'no ' + (hole ? 'target' : 'spotlight')
+          return JSON.stringify([hole.getBoundingClientRect(), el.getBoundingClientRect()])
+        }, target))
+        if (hit !== 'ok') throw new Error(`step ${k + 1} spotlight: ${hit}`)
+        // Focus stays in the card; the keyboard drives it.
+        if (!(await page.evaluate(() => !!document.activeElement?.closest('.tour')))) throw new Error('focus left the card')
+        if (k === 1) {
+          await page.keyboard.press('ArrowLeft')
+          await page.waitForSelector('.tour .count >> text=Step 1 of 5')
+          await page.keyboard.press('ArrowRight')
+          await page.waitForSelector('.tour .count >> text=Step 2 of 5')
+        }
+        if (k < 4) await card.locator('button.primary:has-text("Next")').click()
+      }
+      await shot('89-tour-last-step')
+      await card.locator('button.primary:has-text("Done")').click()
+      await card.waitFor({ state: 'detached' })
+      if (!(await page.evaluate(() => window.__store.hints)).includes('tour')) throw new Error('not marked as seen')
+      // Not again after a reload.
+      await page.reload()
+      await page.waitForSelector('.splash', { state: 'detached' })
+      if (await page.locator('main.reader').count()) await page.click('.top button[aria-label="Library"]')
+      await page.waitForTimeout(400)
+      if (await page.locator('.tour').count()) throw new Error('shown again after Done')
+      // Help > Show the introduction starts it again; Escape ends it.
+      await page.click('header button[aria-label="Help"]')
+      await page.click('.help nav button:has-text("Show the introduction")')
+      await page.waitForSelector('.tour .count >> text=Step 1 of 5')
+      if (await page.locator('.help').count()) throw new Error('help still open under the introduction')
+      await page.keyboard.press('Escape')
+      await page.waitForSelector('.tour', { state: 'detached' })
+    } finally {
+      await page.evaluate(() => { if (!window.__store.hints.includes('tour')) window.__store.hints.push('tour') })
+      if (await page.locator('.tour').count()) await page.keyboard.press('Escape')
+    }
+  })
+
+  await step('help_01 Help lists the topics for this device and edition, searches, and explains syncing your own library honestly per platform', async () => {
+    await setEdition('choir')
+    await page.click('header button[aria-label="Help"]')
+    const help = page.locator('.help[role=dialog]')
+    await help.waitFor()
+    try {
+      const topics = await help.locator('nav li button').allInnerTexts()
+      for (const want of ['Getting started', 'Adding scores', 'Your library on all your devices', 'Backup and a new device', 'Joining your choir', 'When something does not work']) {
+        if (!topics.includes(want)) throw new Error('missing topic ' + want + ': ' + topics)
+      }
+      if (topics.some((x) => /Choirs and members|Correcting notes/.test(x))) throw new Error('conductor topics in ChoirBird')
+      // Search narrows the list.
+      await help.locator('input[type=search]').fill('dropbox')
+      const hits = await help.locator('nav li button').allInnerTexts()
+      if (!hits.includes('Your library on all your devices') || hits.length >= topics.length) throw new Error('search: ' + hits)
+      await help.locator('input[type=search]').fill('xyzzy')
+      await help.locator('nav >> text=Nothing found').waitFor()
+      await help.locator('input[type=search]').fill('')
+      await help.locator('nav li button:has-text("Your library on all your devices")').click()
+      await help.locator('article h3 >> text=Your library on all your devices').waitFor()
+      await shot('90-help-sync')
+      await page.keyboard.press('Escape')
+      await help.waitFor({ state: 'detached' })
+      // ConductorBird: its own topics too.
+      await setEdition('conductor')
+      await page.click('header button[aria-label="Help"]')
+      await help.waitFor()
+      const ct = await help.locator('nav li button').allInnerTexts()
+      for (const want of ['Choirs and members', 'Sending setlists to the choir', 'Correcting notes', 'Folder choirs (without an account)', 'Several computers']) {
+        if (!ct.includes(want)) throw new Error('missing conductor topic ' + want)
+      }
+      await page.keyboard.press('Escape')
+    } finally {
+      if (await page.locator('.help').count()) await page.keyboard.press('Escape')
+      await setEdition('choir')
+    }
+    // The sync topic on an iPad and on Android, in a fresh context each.
+    for (const [ua, touch, want, not] of [
+      ['Mozilla/5.0 (iPad; CPU OS 18_0 like Mac OS X) Harness', true, ['iCloud Drive', 'Make available offline', 'Google Drive only fetches files when they are opened'], ['cannot yet sync']],
+      ['Mozilla/5.0 (Linux; Android 14; XQ-CT54) Harness', true, ['cannot yet sync with a folder', 'Back up now', 'Restore from file'], ['Make available offline']],
+    ]) {
+      const cx = await browser.newContext({ viewport: { width: 820, height: 1180 }, deviceScaleFactor: 1, hasTouch: touch })
+      const p = await cx.newPage()
+      await p.addInitScript((u) => Object.defineProperty(navigator, 'userAgent', { get: () => u }), ua)
+      await require('./mock.js').setup(p, DIR)
+      try {
+        await p.goto(process.env.CANTOR_UI_URL || 'http://localhost:5173/')
+        await p.evaluate(() => localStorage.setItem('cantor.lang', 'en'))
+        await p.reload()
+        await p.waitForSelector('.splash', { state: 'detached' })
+        if (await p.locator('main.reader').count()) await p.click('.top button[aria-label="Library"]')
+        await p.click('header button[aria-label="Help"]')
+        await p.click('.help nav li button:has-text("Your library on all your devices")')
+        const body = await p.locator('.help article').innerText()
+        for (const w of want) if (!body.includes(w)) throw new Error(`${ua.slice(13, 20)} sync topic lacks "${w}"`)
+        for (const w of not) if (body.includes(w)) throw new Error(`${ua.slice(13, 20)} sync topic says "${w}"`)
+        // Swedish too.
+        await p.evaluate(async () => (await import('/src/lib/i18n.svelte.ts')).setLang('sv'))
+        await p.waitForSelector('.help article h3 >> text=Ditt bibliotek på alla dina enheter')
+      } finally {
+        await cx.close()
+      }
+    }
+  })
+
+  await step('help_03 the Mac Help Book is built from the same help text, in English and Swedish, with a search index', async () => {
+    const repo = process.env.CANTOR_REPO || path.join(__dirname, '../..')
+    const tmp = fs.mkdtempSync(path.join(require('os').tmpdir(), 'helpbook-'))
+    const { build } = await import(require('url').pathToFileURL(path.join(repo, 'tools/helpbook.mjs')).href)
+    const book = build(tmp)
+    const res = path.join(book, 'Contents/Resources')
+    const plist = fs.readFileSync(path.join(book, 'Contents/Info.plist'), 'utf8')
+    for (const k of ['HPDBookAccessPath', 'HPDBookIndexPath', 'se.nikielhard.conductorbird.help', 'BNDL']) {
+      if (!plist.includes(k)) throw new Error('Info.plist lacks ' + k)
+    }
+    const { helpTopics } = await import(require('url').pathToFileURL(path.join(repo, 'app/ui/src/lib/helpText.ts')).href)
+    for (const [lang, title, topic] of [['en', 'ConductorBird Help', 'Choirs and members'], ['sv', 'Hjälp för ConductorBird', 'Körer och medlemmar']]) {
+      const dir = path.join(res, lang + '.lproj')
+      const index = fs.readFileSync(path.join(dir, 'index.html'), 'utf8')
+      if (!index.includes(`name="AppleTitle" content="${title}"`)) throw new Error(lang + ': no AppleTitle')
+      for (const tp of helpTopics(lang, { platform: 'mac', conductor: true })) {
+        if (!index.includes(`href="${tp.id}.html"`)) throw new Error(lang + ': index does not link ' + tp.id)
+        const html = fs.readFileSync(path.join(dir, tp.id + '.html'), 'utf8')
+        if (!html.includes('<h1>' + tp.title.replace(/&/g, '&amp;') + '</h1>')) throw new Error(lang + ': ' + tp.id + ' title')
+      }
+      if (!index.includes(topic)) throw new Error(lang + ': missing ' + topic)
+      if (fs.statSync(path.join(dir, 'ConductorBird.cshelpindex')).size < 100) throw new Error(lang + ': empty search index')
+      // The Mac's sync text, not the iPad's or Android's.
+      const sync = fs.readFileSync(path.join(dir, 'devices.html'), 'utf8')
+      if (lang === 'en' && /cannot yet sync|Make available offline/.test(sync)) throw new Error('mobile sync text in the Mac book')
+    }
+    fs.rmSync(tmp, { recursive: true })
+  })
+
   await step('and_06 Android insets from the activity reach the page as --sai-* and pad the screens', async () => {
     const ctx7 = await browser.newContext({ viewport: { width: 412, height: 915 }, deviceScaleFactor: 1, hasTouch: true })
     const p7 = await ctx7.newPage()
@@ -2797,7 +2958,7 @@ const H = Number(process.env.H || 1133)
     await p4.addInitScript(() => {
       for (const k of ['toHex', 'toBase64', 'setFromHex', 'setFromBase64']) delete Uint8Array.prototype[k]
       for (const k of ['fromHex', 'fromBase64']) delete Uint8Array[k]
-      window.__store.hints = ['reader', 'intro', 'start']
+      window.__store.hints = ['reader', 'intro', 'start', 'tour']
     })
     const errs = []
     p4.on('pageerror', (e) => errs.push(e.message))
@@ -3336,7 +3497,7 @@ const H = Number(process.env.H || 1133)
     const p3 = await ctx3.newPage()
     await require('./mock.js').setup(p3, DIR)
     await p3.addInitScript(() => {
-      window.__store.hints = ['reader', 'intro', 'start']
+      window.__store.hints = ['reader', 'intro', 'start', 'tour']
       window.__renders = 0
       // pdf.js begins each page render with save() + a white fill of the
       // whole canvas; count those transforms per canvas instead: a new
@@ -3377,7 +3538,7 @@ const H = Number(process.env.H || 1133)
     await require('./mock.js').setup(p2, DIR)
     await p2.addInitScript(() => {
       window.__perfSelftest = true
-      window.__store.hints = ['reader', 'intro', 'start']
+      window.__store.hints = ['reader', 'intro', 'start', 'tour']
     })
     await p2.goto(process.env.CANTOR_UI_URL || 'http://localhost:5173/')
     await p2.waitForFunction(() => (window.__store.perf ?? []).some(([n]) => n === 'perf done'), null, { timeout: 60000 })
