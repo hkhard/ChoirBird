@@ -172,6 +172,7 @@ Each requirement has an ID, a priority (P0 = v1 must, P1 = v1 should, P2 = later
 | DATA-01 | P0 | Local-first library; works fully offline except voice rendering | All P0 features except VOX-03 pass with network disabled |
 | DATA-02 | P1 | Sync through a user-chosen folder (iCloud Drive, OneDrive, Google Drive) | Two devices converge after concurrent edits (CRDT test) |
 | DATA-03 | P0 | Full backup / restore file | Restore yields identical library hash |
+| DATA-04 | P1 | Low disk space: a choir set or an imported file that would leave less than 100 MB free is not fetched or written, and the user is told how much space is needed and how much is free (also after a quiet automatic sync); nobody is woken to send a set that does not fit; the next sync tries again | With too little free space nothing is fetched, imported or half-written and the message names needed and free MB in the user's language; with room the next sync imports the set |
 
 ### Conductor and choir (COND), added 2026-11-30
 

@@ -696,6 +696,10 @@ pub trait PeerSets {
     fn registered(&self) {}
     /// Keep serving (and storing) only these sets (COND-21).
     fn prune(&self, _keep: &std::collections::HashSet<String>) {}
+    /// DATA-04: bytes free for the app's files (`None`: unknown, no check).
+    fn free_space(&self) -> Option<u64> {
+        None
+    }
 }
 
 /// No peer-to-peer (tests and the legacy upload path).
@@ -781,6 +785,10 @@ impl PeerSets for AppPeers {
     fn prune(&self, keep: &std::collections::HashSet<String>) {
         crate::p2p::prune(keep)
     }
+    fn free_space(&self) -> Option<u64> {
+        use tauri::Manager;
+        crate::space::free(&self.0.state::<Paths>().user)
+    }
 }
 
 #[cfg(test)]
@@ -827,6 +835,15 @@ pub fn choir_sync_peers<T: Transport>(
             }
         }
         let mut p2p = |s: &client::SetInfo| -> Result<Vec<u8>, String> {
+            // DATA-04: a set that does not fit is not fetched (and nobody
+            // is woken for it); the next sync tries again.
+            if let Err(e) = cantor_library::room::check(
+                cantor_library::room::for_set(s.size),
+                peers.free_space(),
+            ) {
+                waiting.push(format!("{}: {e}", s.name));
+                return Err(e);
+            }
             // Nobody reachable: wake the devices that have it, then try once more.
             let got = peers.fetch(s).or_else(|e| {
                 let woken = peers
@@ -885,6 +902,14 @@ pub fn choir_sync_peers<T: Transport>(
     }
     let mut st = store(paths);
     for (name, b) in incoming {
+        // DATA-04: a set from the shared folder is written to the library.
+        if let Err(e) = cantor_library::room::check(
+            cantor_library::room::for_import(b.len() as u64),
+            peers.free_space(),
+        ) {
+            rep.errors.push(format!("{name}: {e}"));
+            continue;
+        }
         // Unsigned or foreign bundles from the server are not imported.
         if cantor_choir::accept(&b, &Memberships::load(&memberships_path(paths))).is_err() {
             rep.errors
@@ -2665,6 +2690,105 @@ mod cond_e2e {
             .unwrap();
         let b: serde_json::Value = serde_json::from_slice(&ep.body).unwrap();
         assert_eq!(b["endpoint"], member.me.node.id().as_str());
+    }
+
+    /// DATA-04: a member device with this much free space.
+    struct Tight {
+        me: NodePeers,
+        free: std::cell::Cell<Option<u64>>,
+        fetched: std::cell::Cell<u32>,
+    }
+    impl PeerSets for Tight {
+        fn fetch(&self, s: &client::SetInfo) -> Result<(Vec<u8>, String), String> {
+            self.fetched.set(self.fetched.get() + 1);
+            self.me.fetch(s)
+        }
+        fn share(&self, b: Vec<u8>) -> Result<(String, u64, String), String> {
+            self.me.share(b)
+        }
+        fn me(&self) -> Option<String> {
+            Some(self.me.node.id())
+        }
+        fn free_space(&self) -> Option<u64> {
+            self.free.get()
+        }
+    }
+
+    #[test]
+    fn data_04_a_set_that_does_not_fit_is_not_fetched_and_says_why() {
+        let cp = paths("roomconductor");
+        std::fs::write(cp.user.join("Ave.pdf"), b"%PDF-1.4 ave").unwrap();
+        let mut lib = store(&cp);
+        let sl = lib.create_setlist("Luciakonsert");
+        lib.setlist_mut(&sl).unwrap().items.push(SetItem::Score {
+            score: "1:Ave".into(),
+            start_page: None,
+            note: String::new(),
+        });
+        save_store(&lib).unwrap();
+        let mut st = ConductorState {
+            name: "Hans".into(),
+            server: "https://h.example".into(),
+            api_key: "K".into(),
+            choirs: vec![client::Choir {
+                choir_id: "ch1".into(),
+                name: "Kammarkören".into(),
+                rehearsal_secret: None,
+                code_step: None,
+                local: false,
+            }],
+            ..Default::default()
+        };
+        let key = st.key().unwrap().public();
+        let server = MetaOnly::default();
+        let mac = NodePeers::new(&cp.user.join("p2p"));
+        publish_peers(&cp, &mut st, &sl, "ch1", &server, Some(&mac)).unwrap();
+        let mp = paths("roommember");
+        let mut ms = Memberships::default();
+        ms.add(
+            "https://h.example",
+            client::Joined {
+                choir_id: "ch1".into(),
+                choir_name: "Kammarkören".into(),
+                conductor_name: "Hans".into(),
+                conductor_key: key,
+                member_id: "m1".into(),
+                name: "Anna".into(),
+                part: "Alt".into(),
+                device_key: "D".into(),
+                conductor_keys: None,
+            },
+        );
+        ms.save(&memberships_path(&mp)).unwrap();
+        let member = Tight {
+            me: NodePeers::new(&mp.user.join("p2p")),
+            free: std::cell::Cell::new(Some(50 * 1024 * 1024)),
+            fetched: std::cell::Cell::new(0),
+        };
+        member.me.node.add_peer_addr(mac.loopback());
+        let r = choir_sync_peers(&mp, &server, &member);
+        assert!(r.imported.is_empty());
+        assert_eq!(member.fetched.get(), 0, "nothing is fetched");
+        assert!(
+            r.errors
+                .iter()
+                .any(|e| e.starts_with("Luciakonsert: no-room:101:50")),
+            "{:?}",
+            r.errors
+        );
+        assert!(
+            !server
+                .sent
+                .borrow()
+                .iter()
+                .any(|q| q.url.ends_with("/want")),
+            "nobody is woken for a set that does not fit"
+        );
+        assert!(store(&mp).setlists().is_empty(), "nothing half-imported");
+        // Once there is room, the next sync gets it.
+        member.free.set(Some(1 << 40));
+        let r = choir_sync_peers(&mp, &server, &member);
+        assert_eq!(r.imported, vec!["Luciakonsert"], "{:?}", r.errors);
     }
 
     #[test]

@@ -1929,6 +1929,24 @@ const H = Number(process.env.H || 1133)
     if (await page.locator('[role=tab] >> text=Påskkonsert').count()) throw new Error('removed setlist still shown')
   })
 
+  await step('data_04 a set or file that does not fit says how much space is needed, in words', async () => {
+    await page.evaluate(() => { window.__store.choirErrors = ['Luciakonsert: no-room:412:57', 'Vårkonsert: waiting for a device'] })
+    await page.reload()
+    // The quiet sync at start tells only of the space, not of devices offline.
+    const want = 'Luciakonsert: There is not enough space on this device: 412 MB needed, 57 MB free. Free up some space and try again.'
+    await page.waitForSelector('.notice >> text=' + want)
+    if (await page.locator('.notice >> text=/no-room|waiting for a device/').count()) throw new Error('raw error shown')
+    await page.click('[role=tab] >> text=All scores').catch(() => {})
+    await page.evaluate(() => { window.__store.noRoom = 'no-room:1300:200' })
+    try {
+      await page.setInputFiles('input[type=file]', { name: 'Messias.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 m') })
+      await page.waitForSelector('.notice >> text=“Messias.pdf” was not imported. There is not enough space on this device: 1300 MB needed, 200 MB free.')
+      if (await page.locator('.notice >> text=/damaged/').count()) throw new Error('blamed the file')
+    } finally {
+      await page.evaluate(() => { window.__store.noRoom = null })
+    }
+  })
+
   await step('cond_01 set_03 a ConductorBird note for one score shows at the member in that set when the score is opened', async () => {
     await setEdition('conductor')
     await page.click('[role=tab] >> text=Vårkonsert')

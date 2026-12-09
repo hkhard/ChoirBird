@@ -33,6 +33,7 @@
   import SyncProgress from './SyncProgress.svelte'
   import ConductorSettings from './ConductorSettings.svelte'
   import { isConductor, conductorContentVisible, appName } from './edition.svelte'
+  import { isNoRoom, roomText } from './roomError'
 
   interface Props {
     scores: ScoreEntry[]
@@ -652,6 +653,8 @@
         c?.imported.length ? t('choir.synced', { sets: c.imported.join(', ') }) : '',
         c?.renamed.length ? t('choir.renamed', { sets: c.renamed.join(', ') }) : '',
         c?.removed.length ? t('choir.removed', { sets: c.removed.join(', ') }) : '',
+        // DATA-04: a set that did not fit is said even on a quiet sync.
+        roomText((c?.errors ?? []).filter(isNoRoom).join('; ')),
       ].filter(Boolean)
       if (said.length) notice = said.join(' ')
       await onrefresh()
@@ -723,7 +726,11 @@
       try {
         added.push(...(await api.importFile(f)))
       } catch (err) {
-        failed.push(t('lib.importFailed', { name: f.name, e: String(err) }))
+        failed.push(
+          isNoRoom(err)
+            ? t('data.noRoomFile', { name: f.name, why: roomText(err) })
+            : t('lib.importFailed', { name: f.name, e: String(err) }),
+        )
       }
     }
     importing = false
@@ -820,7 +827,11 @@
       try {
         added.push(...(await api.importFile(f)))
       } catch (err) {
-        failed.push(t('lib.importFailed', { name: f.name, e: String(err) }))
+        failed.push(
+          isNoRoom(err)
+            ? t('data.noRoomFile', { name: f.name, why: roomText(err) })
+            : t('lib.importFailed', { name: f.name, e: String(err) }),
+        )
       }
     }
     await onrefresh()

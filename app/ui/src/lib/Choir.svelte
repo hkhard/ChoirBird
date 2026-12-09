@@ -8,6 +8,7 @@
   import { isConductor, appName } from './edition.svelte'
   import { t, i18n, android } from './i18n.svelte'
   import { choirError } from './choirError'
+  import { roomText } from './roomError'
   import { confirmBox } from './prompts.svelte'
   import { invoke } from '@tauri-apps/api/core'
 
@@ -92,7 +93,7 @@
     if (r.renamed.length) parts.push(t('choir.renamed', { sets: r.renamed.join(', ') }))
     if (r.removed.length) parts.push(t('choir.removed', { sets: r.removed.join(', ') }))
     if (!r.imported.length && !r.renamed.length && !r.removed.length) parts.push(t('choir.nothingNew'))
-    if (r.errors.length) parts.push(r.errors.join('; '))
+    if (r.errors.length) parts.push(roomText(r.errors.join('; ')))
     msg = parts.join(' ')
     if (r.setlists.length) onsynced?.(r.setlists)
     await refresh()

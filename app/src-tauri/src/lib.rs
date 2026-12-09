@@ -35,6 +35,7 @@ mod scan_clean;
 #[cfg(target_os = "ios")]
 mod scrolltop_ios;
 mod share;
+mod space;
 
 use cantor_audio::{Engine, Preset, SoundFontSynth};
 use cantor_timeline::channels::{choir_from_title, plan_channels_for, Choir};
@@ -1505,6 +1506,16 @@ fn import_bytes(
     let bytes = import_body(request.body())?;
     let bytes = bytes.as_slice();
     let lower = name.to_lowercase();
+    // DATA-04: a setlist or bundle is written twice (parked, then imported).
+    let size = bytes.len() as u64;
+    let need = if lower.ends_with(".4ss")
+        || lower.ends_with(&format!(".{}", cantor_library::bundle::BUNDLE_EXT))
+    {
+        cantor_library::room::for_set(size)
+    } else {
+        cantor_library::room::for_import(size)
+    };
+    cantor_library::room::check(need, space::free(&paths.user))?;
     if lower.ends_with(&format!(".{}", cantor_library::backup::BACKUP_EXT)) {
         // Parked in Documents/Backups; the library screen asks before restoring.
         let dir = paths.user.join("Backups");

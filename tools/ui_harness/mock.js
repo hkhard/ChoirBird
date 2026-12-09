@@ -174,7 +174,10 @@ exports.setup = async function setup(page, dir) {
             }
           }
           store.choirChanges = []
-          return { imported: incoming.map((s) => s.name), errors: [], setlists: incoming.map((s) => s.id), removed, renamed }
+          // DATA-04: errors the next sync reports (e.g. a set that does not fit).
+          const errors = store.choirErrors ?? []
+          store.choirErrors = []
+          return { imported: incoming.map((s) => s.name), errors, setlists: incoming.map((s) => s.id), removed, renamed }
         },
         conductor_info: () =>
           store.conductor ?? { registered: false, server: '', name: '', email: '', account_email: '', role: 'owner', public_key: 'PK', fingerprint: 'K7QM-2XPA', choirs: [] },
@@ -379,6 +382,8 @@ exports.setup = async function setup(page, dir) {
         },
         // Import: the file name (without extension) becomes a library score.
         import_bytes: (_body, opts) => {
+          // DATA-04: the device is full.
+          if (store.noRoom) throw store.noRoom
           const name = decodeURIComponent(opts?.headers?.['x-name'] ?? 'Imported').replace(/\.[^.]+$/, '')
           const file = '1:' + name
           window.__addScore({ file, title: name, playable: false, pdf: true, user: true })
