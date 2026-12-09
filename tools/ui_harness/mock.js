@@ -374,6 +374,31 @@ exports.setup = async function setup(page, dir) {
         conductor_open_mail: ({ url }) => {
           store.mailOpened = url
         },
+        // COND-23: the member register (the real one is files in the library).
+        register_list: () => [...(store.register ?? [])].sort((a, b) => a.part.localeCompare(b.part) || a.name.localeCompare(b.name)),
+        register_save: ({ person }) => {
+          if (!person.name.trim()) throw 'register: a name is needed'
+          const p = { ...person, name: person.name.trim(), part: ({ 'sopran 1': 'S1', 'alt 2': 'A2', 'tenor 1': 'T1', 'bas 2': 'B2' })[person.part.trim().toLowerCase()] ?? person.part.trim(), updated: 1 }
+          if (!p.id) p.id = (Date.now().toString(16) + Math.random().toString(16).slice(2)).slice(0, 16).padEnd(16, '0')
+          store.register = [...(store.register ?? []).filter((x) => x.id !== p.id), p]
+          return p
+        },
+        register_delete: ({ id }) => {
+          store.register = (store.register ?? []).filter((x) => x.id !== id)
+        },
+        register_import: ({ choir }) => {
+          const add = store.importRegister ?? []
+          for (const [i, p] of add.entries()) store.register = [...(store.register ?? []), { id: 'a'.repeat(15) + i, choir, part: '', phone: '', email: '', street: '', postcode: '', city: '', birthday: '', since: '', status: 'active', notes: '', member_id: '', updated: 1, ...p }]
+          return { added: add.length, duplicates: 1, nameless: 0, unknown: ['Skostorlek'] }
+        },
+        register_export: ({ choir, lang }) => {
+          store.exported = { choir, lang }
+          return lang === 'sv' ? '/Users/h/Medlemmar.csv' : '/Users/h/Members.csv'
+        },
+        register_mailto: ({ ids }) => {
+          const to = (store.register ?? []).filter((p) => ids.includes(p.id) && p.email).map((p) => p.email)
+          return to.length ? 'mailto:?bcc=' + encodeURIComponent(to.join(',')) : ''
+        },
         conductor_publish: ({ setlist, choir }) => {
           if (store.planEndedServer) throw 'Your conductor plan has ended. Renew it to publish sets and invite members. (402)'
           const sl = store.setlists.find((s) => s.id === setlist)

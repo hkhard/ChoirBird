@@ -1316,6 +1316,9 @@ const H = Number(process.env.H || 1133)
     await page.waitForSelector('.splash', { state: 'detached' })
     await page.waitForFunction((v) => document.querySelector('header h1')?.textContent === (v === 'conductor' ? 'ConductorBird' : 'ChoirBird'), e)
   }
+  // COND-23: ConductorBird's choir actions are in the native Choir menu; a
+  // chosen item reaches the page as a `conductor-action` event.
+  const menu = (a) => page.evaluate((x) => window.__emit('conductor-action', x), a)
   await step('set_03 instructions per score: write, bar reference jumps, member gets their part', async () => {
     await setEdition('conductor')
     await page.click('[role=tab] >> text=All scores')
@@ -1599,7 +1602,7 @@ const H = Number(process.env.H || 1133)
 
   await step('cond_07 without a server: the conductor shares a choir through a folder, a member joins from it', async () => {
     await setEdition('conductor')
-    await page.click('header button[aria-label="My choir"]')
+    await menu('choir')
     await page.waitForSelector('.choir >> text=Write your name and create a choir')
     // No server form in the dialog: choirs are made in Settings.
     if (await page.locator('.choir input[autocomplete="url"]').count()) throw new Error('server form in the choir dialog')
@@ -1624,7 +1627,7 @@ const H = Number(process.env.H || 1133)
     await page.click('.choir button.close')
     // Send works without a server.
     await page.click('[role=tab] >> text=Vårkonsert')
-    await page.click('.condrow button:has-text("Send to the choir")')
+    await menu('publish')
     await page.waitForSelector('text=Sent to Kammarkören (version 1)')
     // The member side.
     await setEdition('choir')
@@ -1807,7 +1810,7 @@ const H = Number(process.env.H || 1133)
     if (!(await page.isChecked('.settings input[role=switch]'))) throw new Error('QR join should be on by default')
     await shot('88-settings-code')
     await page.click('.settings button.close')
-    await page.click('header button[aria-label="My choir"]')
+    await menu('choir')
     await page.waitForSelector('.choir >> text=Hans at https://ch.example')
     await page.waitForFunction(() => document.querySelector('.choir select[aria-label="Choir"]')?.selectedOptions[0]?.textContent === 'Kammarkören')
     if (await page.locator('.choir [role=note]').count()) throw new Error('server-choir hint still shown')
@@ -1851,10 +1854,10 @@ const H = Number(process.env.H || 1133)
     if (saved.length !== 1 || saved[0].date !== '2026-12-01' || JSON.stringify(saved[0].parts) !== '["Alt 1","Tenor 1"]') throw new Error('note ' + JSON.stringify(saved))
     // COND-14: an ended plan refuses publishing with a clear message.
     await page.evaluate(() => (window.__store.planEndedServer = true))
-    await page.click('.condrow button:has-text("Send to the choir")')
+    await menu('publish')
     await page.waitForSelector('text=Your conductor plan has ended, so you cannot send setlists')
     await page.evaluate(() => (window.__store.planEndedServer = false))
-    await page.click('.condrow button:has-text("Send to the choir")')
+    await menu('publish')
     await page.waitForSelector('text=Sent to Kammarkören (version 1)')
     await page.waitForSelector('.origin >> text=From Hans, Kammarkören')
     await shot('84-conductor-published')
@@ -1925,6 +1928,94 @@ const H = Number(process.env.H || 1133)
     await page.waitForSelector('.settings .group >> text=Mappkören')
     await page.click('.settings button.close')
     await setEdition('choir')
+  })
+
+  await step('cond_23 the choir is in its own Choir menu, not buttons: members, the member register, sending, the rehearsal code, managing choirs', async () => {
+    await setEdition('conductor')
+    await page.evaluate(() => {
+      window.__store.conductor = { registered: true, server: 'https://ch.example', name: 'Hans', email: 'h@example.org', account_email: 'h@example.org', role: 'owner', public_key: 'PK', fingerprint: 'K7QM-2XPA', choirs: [{ choir_id: 'ch1', name: 'Kammarkören', folder: null, local: false }] }
+      window.__store.roster = { members: [{ member_id: 'm1', name: 'Bo Ström', part: 'B2', device_name: 'iPad', joined: '2026-11-30', revoked: false }], invites: [] }
+      window.__store.register = []
+      if (!window.__store.setlists.some((s) => s.id === 'reg23')) window.__store.setlists.push({ id: 'reg23', name: 'Registerprov', items: [{ kind: 'score', score: '1:Lacrymosa', start_page: null, note: '' }] })
+    })
+    await page.reload()
+    await page.waitForSelector('.splash', { state: 'detached' })
+    // No choir button in the window, and none on a setlist's conductor row.
+    if (await page.locator('header button.choirpill').count()) throw new Error('ConductorBird still has a Choir button')
+    await page.click('[role=tab] >> text=Registerprov')
+    await page.waitForSelector('.condrow')
+    for (const a of ['publish', 'choir']) if (await page.locator(`.condrow button[data-action="${a}"]`).count()) throw new Error('row still has ' + a)
+    // Choir > Member Register…
+    await menu('members')
+    const reg = page.locator('.register[role=dialog]')
+    await reg.waitFor()
+    await reg.locator('text=The register is empty').waitFor()
+    if (!/never sent to the server/.test(await reg.innerText())) throw new Error('no privacy note')
+    await reg.locator('button:has-text("+ Add person")').click()
+    const form = reg.locator('form')
+    await form.locator('button[type=submit]').click()
+    await reg.locator('[role=status] >> text=Type a name.').waitFor()
+    await form.locator('label:has-text("Name") input').fill('Anna Ek')
+    await form.locator('label:has-text("Part") input').fill('Sopran 1')
+    await form.locator('label:has-text("Phone") input').fill('070-111 22 33')
+    await form.locator('label:has-text("Email") input').fill('anna@example.se')
+    await form.locator('label:has-text("City") input').fill('Lund')
+    await form.locator('button[type=submit]').click()
+    await reg.locator('[role=status] >> text=Anna Ek saved.').waitFor()
+    await reg.locator('tr.group >> text=S1 · 1').waitFor()
+    // Import from Excel: new people in, those already there left out.
+    await page.evaluate(() => (window.__store.importRegister = [{ name: 'Bo Ström', part: 'B2', email: 'bo@example.se' }, { name: 'Cecilia Ås', part: 'A2' }]))
+    await reg.locator('button:has-text("Import from Excel")').click()
+    await reg.locator('[role=status] >> text=2 added. 1 were already there. Columns not read: Skostorlek.').waitFor()
+    // Counted per part; a part shows only its singers; Bo has the app.
+    for (const c of ['All parts · 3', 'S1: 1', 'A2: 1', 'B2: 1']) await reg.locator(`.parts button:has-text("${c}")`).waitFor()
+    await reg.locator('.parts button:has-text("B2: 1")').click()
+    if ((await reg.locator('tbody button.name').allInnerTexts()).join() !== 'Bo Ström') throw new Error('part filter')
+    if (!(await reg.locator('tbody tr:has-text("Bo Ström") .app').count())) throw new Error('Bo is not shown as having the app')
+    await reg.locator('.parts button:has-text("All parts")').click()
+    await reg.locator('input[type=search]').fill('lund')
+    if ((await reg.locator('tbody button.name').allInnerTexts()).join() !== 'Anna Ek') throw new Error('search')
+    await reg.locator('input[type=search]').fill('')
+    // Email those shown: everyone with an address, in Bcc.
+    await reg.locator('button:has-text("Email those shown (3)")').click()
+    const mail = await page.evaluate(() => window.__store.mailOpened)
+    if (!/^mailto:\?bcc=/.test(mail) || !mail.includes('anna%40example.se') || !mail.includes('bo%40example.se')) throw new Error('mail ' + mail)
+    await reg.locator('button:has-text("Export")').click()
+    await reg.locator('[role=status] >> text=Saved: /Users/h/Members.csv').waitFor()
+    // On leave: gone from the active list, there under All.
+    await reg.locator('button.name >> text=Cecilia Ås').click()
+    await form.locator('label:has-text("Status") select').selectOption('leave')
+    await form.locator('button[type=submit]').click()
+    await reg.locator('[role=status] >> text=Cecilia Ås saved.').waitFor()
+    if (await reg.locator('button.name >> text=Cecilia Ås').count()) throw new Error('on leave still among the active')
+    await reg.locator('label:has-text("Show") select').selectOption({ label: 'All' })
+    await reg.locator('button.name >> text=Cecilia Ås').waitFor()
+    await shot('91-member-register')
+    // Delete asks first.
+    await reg.locator('button.name >> text=Bo Ström').click()
+    await form.locator('button.danger').click()
+    await page.click('.dlg button.primary')
+    await reg.locator('[role=status] >> text=Bo Ström removed.').waitFor()
+    if ((await page.evaluate(() => window.__store.register.map((p) => p.name))).includes('Bo Ström')) throw new Error('not deleted')
+    // Escape closes the form, then the register.
+    await page.keyboard.press('Escape')
+    await reg.waitFor({ state: 'detached' })
+    // Choir > Show Rehearsal Code: straight to the big code.
+    await menu('code')
+    await page.waitForSelector('.present[role=dialog]')
+    await page.click('.present button.close')
+    await page.click('.choir button.close')
+    // Choir > Manage Choirs…: Settings at Choirs.
+    await menu('choirs')
+    await page.waitForSelector('.settings nav button[aria-current=page]:has-text("Choirs")')
+    await page.click('.settings button.close')
+    // ChoirBird keeps its Choir button (members join there).
+    await setEdition('choir')
+    await page.waitForSelector('header button.choirpill')
+    await page.evaluate(() => {
+      window.__store.register = []
+      window.__store.setlists = window.__store.setlists.filter((s) => s.id !== 'reg23')
+    })
   })
 
   await step('cond_21 a published setlist: its rename reaches the choir, and deleting it asks whether to remove it from the singers', async () => {

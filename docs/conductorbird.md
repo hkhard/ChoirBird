@@ -205,6 +205,32 @@ publish time (unix seconds), so the latest publish wins for members and
 the clearinghouse. Members' phones must have the COND-16 release to trust
 a second computer's key for server choirs.
 
+## Menus (COND-22, COND-23)
+
+ConductorBird's tools are in the menu bar, not as buttons in the window:
+
+- **Conductor**: Edit Notes (Cmd+E), Staves and Arrangement, Instructions
+  (Cmd+I), New Rehearsal Note, Conductor Settings. The conductor row on a
+  setlist and in the reader keeps these score and setlist tools in view.
+- **Choir** (COND-23, product owner 2026-12-09: "all choir actions in
+  their own menu"): Choir and Members (Cmd+Shift+K), Member Register
+  (Cmd+Shift+M), Send to the Choir (Cmd+Shift+S), Show Rehearsal Code,
+  Manage Choirs. ConductorBird has no Choir button in the library header
+  and no Send or Choir button on the conductor row. ChoirBird keeps its
+  Choir button: members join there.
+
+Items that do not apply where the user is are greyed out
+(`conductor_menu`). A chosen item reaches the page as a `conductor-action`
+event.
+
+## Member register (COND-23)
+
+The conductor's register of the people in the choirs (name, part such as
+S1 or B2, phone, email, address and more): `docs/plans/cond-23-member-register.md`.
+It is one file per person in the library's `Members/` folder, so it lives
+only on the conductor's computers, their private library folder and their
+backups. It never goes to the clearinghouse or to members.
+
 ## Code map
 
 | Part | Where |
@@ -213,6 +239,7 @@ a second computer's key for server choirs.
 | Rehearsal notes, setlist origin, signature entry in the bundle | `crates/library` (`store.rs`, `bundle.rs`) |
 | HTTP transport (ureq), commands, edition | `app/src-tauri/src/choir.rs` |
 | ConductorBird panels, member join, gating | `app/ui/src/lib/Choir*.svelte` |
+| Member register (COND-23) | `crates/choir/src/register.rs`, `app/src-tauri/src/register.rs`, `app/ui/src/lib/Members.svelte` |
 | Worker | `server/clearinghouse` (TypeScript, Wrangler, D1, R2, Vitest) |
 
 ## Editions

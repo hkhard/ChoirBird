@@ -11,16 +11,20 @@
   import { roomText } from './roomError'
   import { confirmBox } from './prompts.svelte'
   import { invoke } from '@tauri-apps/api/core'
+  import { untrack } from 'svelte'
 
   let {
     onclose,
     onsynced,
     initialLink = '',
+    initialPresent = false,
     onsettings,
   }: {
     onclose: () => void
     onsynced?: (setlists: string[]) => void
     initialLink?: string
+    /** COND-23: opened from Choir > Show Rehearsal Code: straight to the big code. */
+    initialPresent?: boolean
     /** COND-12: open ConductorBird's Settings at a pane. */
     onsettings?: (pane: 'account' | 'choirs' | 'code') => void
   } = $props()
@@ -144,7 +148,7 @@
   let code: RoomCode | null = $state(null)
   let showCode = $state(false)
   /** COND-05/11: the code and QR code full screen, for the rehearsal room. */
-  let present = $state(false)
+  let present = $state(untrack(() => initialPresent))
   let inv = $state({ name: '', part: '', email: '', method: 'password' as 'password' | 'code', password: '' })
   let made: { code: string; link: string; mailto: string; password: string | null; name: string } | null = $state(null)
 

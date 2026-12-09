@@ -155,9 +155,26 @@ const SCREENS = [
       window.__store.conductor = { registered: true, server: 'https://ch.example', name: 'Hans', email: 'h@example.org', public_key: 'PK', choirs: [{ choir_id: 'ch1', name: 'Kören', folder: null }] }
       window.__store.roster = { members: [{ member_id: 'm1', name: 'Bo', part: 'Tenor 1', device_name: 'iPad', joined: '2026-11-30', revoked: false }], invites: [] }
     })
-    await p.click('header button.choirpill')
+    await p.evaluate(() => window.__emit('conductor-action', 'choir'))
     await p.click('.choir button[aria-pressed]')
     await p.waitForSelector('.choir .bigcode')
+  }],
+  // COND-23: the member register (Choir > Member Register…) with a person open.
+  ['conductor-register', async (p) => {
+    await p.evaluate(() => {
+      window.__store.conductor = { registered: true, server: 'https://ch.example', name: 'Hans', email: 'h@example.org', public_key: 'PK', choirs: [{ choir_id: 'ch1', name: 'Kören', folder: null }] }
+      window.__store.roster = { members: [{ member_id: 'm1', name: 'Bo Ström', part: 'B2', device_name: 'iPad', joined: '2026-11-30', revoked: false }], invites: [] }
+      const base = { choir: 'ch1', phone: '', email: '', street: '', postcode: '', city: '', birthday: '', since: '', status: 'active', notes: '', member_id: '', updated: 1 }
+      window.__store.register = [
+        { ...base, id: '00000000000000a1', name: 'Anna Ek', part: 'S1', phone: '070-111 22 33', email: 'anna@example.se', city: 'Lund' },
+        { ...base, id: '00000000000000b2', name: 'Bo Ström', part: 'B2', email: 'bo@example.se' },
+        { ...base, id: '00000000000000c3', name: 'Cecilia Ås', part: 'A2', status: 'leave' },
+      ]
+      window.__emit('conductor-action', 'members')
+    })
+    await p.waitForSelector('.register tbody')
+    await p.click('.register button.name >> text=Anna Ek')
+    await p.waitForSelector('.register form')
   }],
   // COND-19: Settings › Choirs (ChoirBird and folder choirs) and the library pane.
   ['conductor-settings-choirs', async (p) => {

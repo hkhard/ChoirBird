@@ -19,6 +19,10 @@ export type ConductorAction =
   | 'publish'
   | 'choir'
   | 'settings'
+  // COND-23: the Choir menu.
+  | 'members'
+  | 'code'
+  | 'choirs'
 
 /** The last command; `n` counts, so the same command twice is seen twice. */
 export const conductorCmd = $state({ action: '' as ConductorAction | '', n: 0 })

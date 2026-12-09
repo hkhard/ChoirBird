@@ -21,7 +21,7 @@
   import MetaEditor from './MetaEditor.svelte'
   import AddScores from './AddScores.svelte'
   import ConductorRow from './ConductorRow.svelte'
-  import { onConductor, conductorMenu } from './conductor.svelte'
+  import { onConductor, conductorMenu, type ConductorAction } from './conductor.svelte'
   import About from './About.svelte'
   import { t, pickerAccept, android as androidApp } from './i18n.svelte'
   import { choirError } from './choirError'
@@ -32,6 +32,7 @@
   import Choir from './Choir.svelte'
   import SyncProgress from './SyncProgress.svelte'
   import ConductorSettings from './ConductorSettings.svelte'
+  import Members from './Members.svelte'
   import { isConductor, conductorContentVisible, appName } from './edition.svelte'
   import { isNoRoom, roomText } from './roomError'
   import Help from './Help.svelte'
@@ -207,6 +208,10 @@
     nudgeBusy = false
   }
   let choirOpen = $state(false)
+  /** COND-23: Choir > Show Rehearsal Code opens the choir dialog at the big code. */
+  let choirPresent = $state(false)
+  /** COND-23: Choir > Member Register. */
+  let membersOpen = $state(false)
   // HELP-01/02: the help, and the five-step introduction (once, on first run).
   let helpOpen = $state(false)
   let tourOpen = $state(false)
@@ -235,11 +240,17 @@
 
   // COND-22: the Conductor menu and row, on the library and setlist pages.
   $effect(() => {
-    conductorMenu(current ? ['publish', 'instructions', 'rehearsal', 'choir', 'settings'] : ['choir', 'settings'])
+    const choir: ConductorAction[] = ['choir', 'members', 'code', 'choirs', 'settings']
+    conductorMenu(current ? ['publish', 'instructions', 'rehearsal', ...choir] : choir)
   })
   onConductor((a) => {
     const sl = current
     if (a === 'choir') choirOpen = true
+    else if (a === 'members') membersOpen = true
+    else if (a === 'code') {
+      choirPresent = true
+      choirOpen = true
+    } else if (a === 'choirs') settingsPane = 'choirs'
     else if (a === 'settings') settingsPane = settingsPane ?? 'general'
     else if (!sl) notice = t('cond.openSetFirst')
     else if (a === 'publish') publishList(sl)
@@ -1078,10 +1089,8 @@
     <!-- COND-22: the conductor's tools for this setlist, in plain sight. -->
     <ConductorRow
       items={[
-        { action: 'publish', label: t('set.publish'), primary: true, keys: '⇧⌘S' },
         { action: 'instructions', label: t('cond.instructions'), keys: '⌘I' },
         { action: 'rehearsal', label: t('cond.newRehearsal') },
-        { action: 'choir', label: t('cond.title') },
       ]}
       status={notesChanged.length ? t('cond.notesChanged', { n: notesChanged.length }) : cur.origin ? t('cond.sentV', { v: cur.origin.version }) : t('cond.notSent')}
     />
@@ -1218,7 +1227,8 @@
       </div>
       <Appearance />
       <button class="aboutpill aboutbtn" data-tour="about" onclick={() => (aboutOpen = true)} aria-label={t('lib.about')}>{t('lib.aboutShort')}</button>
-      <button class="aboutpill choirpill" data-tour="choir" onclick={() => (choirOpen = true)} aria-label={t('choir.title')}>{t('choir.pill')}</button>
+      <!-- COND-23: in ConductorBird the choir is in its own menu (Choir), not a button here. -->
+      {#if !isConductor()}<button class="aboutpill choirpill" data-tour="choir" onclick={() => (choirOpen = true)} aria-label={t('choir.title')}>{t('choir.pill')}</button>{/if}
       <button class="aboutpill helppill" data-tour="help" onclick={() => (helpOpen = true)} aria-label={t('help.title')}>{t('help.open')}</button>
     </div>
   </header>
@@ -1444,11 +1454,14 @@
     }}
   />
 {/if}
+{#if membersOpen}<Members onclose={() => (membersOpen = false)} />{/if}
 {#if choirOpen}{#key settingsSeen}<Choir
     initialLink={choirLink}
+    initialPresent={choirPresent}
     onsettings={(p) => (settingsPane = p)}
     onclose={() => {
       choirOpen = false
+      choirPresent = false
       choirLink = ''
     }}
     onsynced={async (ids) => {

@@ -13,6 +13,7 @@
 
 pub mod client;
 pub mod peers;
+pub mod register;
 pub mod sign;
 pub mod totp;
 

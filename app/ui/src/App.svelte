@@ -636,7 +636,7 @@
   }
   // The reader's conductor row and Conductor menu.
   $effect(() => {
-    const can: ConductorAction[] = ['instructions', 'choir', 'settings']
+    const can: ConductorAction[] = ['instructions', 'choir', 'members', 'code', 'choirs', 'settings']
     if (opened?.musicxml && currentEntry?.user) can.push('edit-notes')
     if (opened?.musicxml) can.push('staves')
     if (setCtx) can.push('publish', 'rehearsal')
@@ -1604,7 +1604,6 @@
             { action: 'edit-notes', label: correcting ? t('edit.stop') : t('edit.button'), pressed: correcting, disabled: !(opened.musicxml && currentEntry?.user), keys: '⌘E' },
             { action: 'staves', label: t('staves.button'), disabled: !opened.musicxml },
             { action: 'instructions', label: t('cond.instructions'), keys: '⌘I' },
-            ...(setCtx ? [{ action: 'publish' as const, label: t('cond.sendSet', { name: setCtx.list.name }), keys: '⇧⌘S' }] : []),
           ]}
         />
       </div>

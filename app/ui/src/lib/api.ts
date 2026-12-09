@@ -221,6 +221,32 @@ export interface ConductorSeats {
   admins: { email: string; added: string; devices: number }[]
 }
 
+/** COND-23: one person in the conductor's member register. */
+export interface Person {
+  id: string
+  choir: string
+  name: string
+  part: string
+  phone: string
+  email: string
+  street: string
+  postcode: string
+  city: string
+  birthday: string
+  since: string
+  status: 'active' | 'leave' | 'former'
+  notes: string
+  member_id: string
+  updated: number
+}
+
+export interface RegisterImport {
+  added: number
+  duplicates: number
+  nameless: number
+  unknown: string[]
+}
+
 export interface Roster {
   members: { member_id: string; name: string; part: string; device_name: string; joined: string; revoked: boolean; via?: string | null }[]
   invites: { invite_id: string; name: string; part: string; email: string; method: string; expires: string; used: boolean; locked: boolean }[]
@@ -348,6 +374,13 @@ export const api = {
   choirPassJoin: (link: string, name: string, part: string, deviceName: string) =>
     invoke<Membership>('choir_pass_join', { link, name, part, deviceName }),
   conductorRoster: (choir: string) => invoke<Roster>('conductor_roster', { choir }),
+  /** COND-23: the member register (ConductorBird; only on the conductor's computers). */
+  registerList: () => invoke<Person[]>('register_list'),
+  registerSave: (person: Person) => invoke<Person>('register_save', { person }),
+  registerDelete: (id: string) => invoke<void>('register_delete', { id }),
+  registerImport: (choir: string, path: string | null = null) => invoke<RegisterImport | null>('register_import', { choir, path }),
+  registerExport: (choir: string, lang: string, path: string | null = null) => invoke<string | null>('register_export', { choir, lang, path }),
+  registerMailto: (ids: string[]) => invoke<string>('register_mailto', { ids }),
   conductorSuggestPassword: () => invoke<string>('conductor_suggest_password'),
   conductorInvite: (choir: string, name: string, part: string, email: string, method: 'password' | 'code', password: string | null, swedish: boolean) =>
     invoke<{ invite_id: string; code: string; link: string; expires: string; mailto: string }>('conductor_invite', { choir, name, part, email, method, password, swedish }),
