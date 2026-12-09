@@ -20,7 +20,7 @@
 //! find devices: providers are dialled through the ChoirBird relay.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::Path,
     str::FromStr,
     sync::{Arc, Mutex},
@@ -36,7 +36,10 @@ use iroh_blobs::{
     provider::events::{
         AbortReason, ConnectMode, EventMask, EventSender, ObserveMode, ProviderMessage, RequestMode,
     },
-    store::fs::FsStore,
+    store::{
+        fs::{options::Options, FsStore},
+        GcConfig,
+    },
     BlobsProtocol, Hash,
 };
 use n0_future::StreamExt;
@@ -46,6 +49,10 @@ pub use iroh::EndpointAddr;
 /// The ChoirBird relay (server/relay): a Cloudflare Worker that forwards
 /// encrypted iroh packets and stores nothing.
 pub const CHOIRBIRD_RELAY: &str = "https://choirbird-relay.hans-hard.workers.dev";
+
+/// How often the blob store deletes the blobs no tag keeps (sets that
+/// were deleted or replaced, see [`Node::keep_only`]).
+const GC_EVERY: Duration = Duration::from_secs(5 * 60);
 
 /// How long to try one provider before moving to the next.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
@@ -201,6 +208,10 @@ impl Node {
     /// kept across restarts so the endpoint id stays the same).
     /// `access` decides who may download from it.
     pub async fn start(dir: &Path, relay: Relay, access: Access) -> Result<Node, String> {
+        Self::open(dir, relay, access, GC_EVERY).await
+    }
+
+    async fn open(dir: &Path, relay: Relay, access: Access, gc: Duration) -> Result<Node, String> {
         tokio::fs::create_dir_all(dir).await.map_err(err)?;
         let key = load_or_create_key(&dir.join("p2p.key")).await?;
         let lookup = MemoryLookup::new();
@@ -219,7 +230,17 @@ impl Node {
             None => b.relay_mode(RelayMode::Disabled),
         };
         let endpoint = b.bind().await.map_err(err)?;
-        let store = FsStore::load(dir.join("blobs")).await.map_err(err)?;
+        let root = dir.join("blobs");
+        let opts = Options {
+            gc: Some(GcConfig {
+                interval: gc,
+                add_protected: None,
+            }),
+            ..Options::new(&root)
+        };
+        let store = FsStore::load_with_opts(root.join("blobs.db"), opts)
+            .await
+            .map_err(err)?;
         let router = Router::builder(endpoint)
             .accept(iroh_blobs::ALPN, BlobsProtocol::new(&store, guard(access)))
             .spawn();
@@ -275,10 +296,13 @@ impl Node {
     /// served. Returns its hash and size to announce.
     pub async fn share(&self, bytes: Vec<u8>) -> Result<Shared, String> {
         let size = bytes.len() as u64;
-        let tag = self.store.add_bytes(bytes).await.map_err(err)?;
-        self.keep(tag.hash).await?;
+        // Only our named tag keeps it: a plain add would also leave an
+        // automatic tag that nothing ever removes (the blob would stay on
+        // the disk after the set is deleted).
+        let tt = self.store.add_bytes(bytes).temp_tag().await.map_err(err)?;
+        self.keep(tt.hash()).await?;
         Ok(Shared {
-            hash: tag.hash.to_hex().to_string(),
+            hash: tt.hash().to_hex().to_string(),
             size,
         })
     }
@@ -303,6 +327,47 @@ impl Node {
             .await
             .map(|_| ())
             .map_err(err)
+    }
+
+    /// The sets this device keeps and serves (hex hashes).
+    pub async fn serving(&self) -> Result<Vec<String>, String> {
+        let mut out = Vec::new();
+        let mut list = self.store.tags().list().await.map_err(err)?;
+        while let Some(t) = list.next().await {
+            let t = t.map_err(err)?;
+            if t.name.as_ref() == tag_name(&t.hash).as_bytes() {
+                out.push(t.hash.to_hex().to_string());
+            }
+        }
+        out.sort();
+        Ok(out)
+    }
+
+    /// Keeps serving only the sets in `wanted` (hex hashes): every other
+    /// blob loses its tag and is deleted from the disk by the next garbage
+    /// collection. Also drops the automatic tags older versions left on
+    /// shared sets. Returns how many sets were let go.
+    pub async fn keep_only(&self, wanted: &HashSet<String>) -> Result<usize, String> {
+        let mut tags = Vec::new();
+        let mut list = self.store.tags().list().await.map_err(err)?;
+        while let Some(t) = list.next().await {
+            tags.push(t.map_err(err)?);
+        }
+        let mut dropped = HashSet::new();
+        for t in tags {
+            let hex = t.hash.to_hex().to_string();
+            let ours = t.name.as_ref() == tag_name(&t.hash).as_bytes();
+            if wanted.contains(&hex) {
+                if !ours {
+                    self.keep(t.hash).await?;
+                    self.store.tags().delete(&t.name).await.map_err(err)?;
+                }
+            } else {
+                self.store.tags().delete(&t.name).await.map_err(err)?;
+                dropped.insert(hex);
+            }
+        }
+        Ok(dropped.len())
     }
 
     /// Fetches `hash` from the first provider (endpoint ids) that has it,
@@ -574,6 +639,56 @@ mod tests {
         // Already local: fetch needs no provider.
         assert_eq!(n.fetch(&shared.hash, &[], |_| {}).await.unwrap(), b"set");
         n.forget(&shared.hash).await.unwrap();
+        n.shutdown().await.unwrap();
+    }
+
+    /// COND-21: a deleted or replaced set does not stay on the disk: only
+    /// the sets still current are kept; the others are garbage collected.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn cond_21_a_deleted_set_leaves_the_device() {
+        let dir = tempfile::tempdir().unwrap();
+        let gc = Duration::from_millis(100);
+        let n = Node::open(&dir.path().join("a"), Relay::Off, Access::Open, gc)
+            .await
+            .unwrap();
+        let keep = n.share(bytes(200_000)).await.unwrap();
+        let gone = n.share(bytes(300_000)).await.unwrap();
+        // A blob an older version shared with an automatic tag as well.
+        let old = n.store.add_bytes(bytes(50_000)).await.unwrap();
+        n.keep(old.hash).await.unwrap();
+        let old_hex = old.hash.to_hex().to_string();
+        let wanted: HashSet<String> = [keep.hash.clone(), old_hex.clone()].into();
+        assert_eq!(n.keep_only(&wanted).await.unwrap(), 1);
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while n.has(&gone.hash).await.unwrap() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the deleted set stayed"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(n.has(&keep.hash).await.unwrap());
+        assert!(n.has(&old_hex).await.unwrap());
+        // Only our own tags are left.
+        let mut names = Vec::new();
+        let mut list = n.store.tags().list().await.unwrap();
+        while let Some(t) = list.next().await {
+            names.push(String::from_utf8_lossy(t.unwrap().name.as_ref()).to_string());
+        }
+        names.sort();
+        let mut want = vec![format!("set/{}", keep.hash), format!("set/{old_hex}")];
+        want.sort();
+        assert_eq!(names, want);
+        let mut serving = vec![keep.hash.clone(), old_hex.clone()];
+        serving.sort();
+        assert_eq!(n.serving().await.unwrap(), serving);
+        // Letting everything go empties the store.
+        assert_eq!(n.keep_only(&HashSet::new()).await.unwrap(), 2);
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while n.has(&keep.hash).await.unwrap() || n.has(&old_hex).await.unwrap() {
+            assert!(std::time::Instant::now() < deadline, "sets stayed");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
         n.shutdown().await.unwrap();
     }
 

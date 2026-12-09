@@ -694,6 +694,8 @@ pub trait PeerSets {
     fn after_wake(&self, _s: &client::SetInfo) {}
     /// This device was registered with a choir (the relay may now let it in).
     fn registered(&self) {}
+    /// Keep serving (and storing) only these sets (COND-21).
+    fn prune(&self, _keep: &std::collections::HashSet<String>) {}
 }
 
 /// No peer-to-peer (tests and the legacy upload path).
@@ -775,6 +777,9 @@ impl PeerSets for AppPeers {
     }
     fn registered(&self) {
         crate::p2p::ensure_relay()
+    }
+    fn prune(&self, keep: &std::collections::HashSet<String>) {
+        crate::p2p::prune(keep)
     }
 }
 
@@ -906,6 +911,13 @@ pub fn choir_sync_peers<T: Transport>(
     if !rep.imported.is_empty() || changed {
         if let Err(e) = save_store(&st) {
             rep.errors.push(e);
+        }
+    }
+    // COND-21: a set deleted or replaced by the conductor leaves this
+    // device's store too (only when every choir answered).
+    if peers.me().is_some() {
+        if let Some(keep) = cantor_choir::peers::current_hashes(t, &peer_creds(&paths.user)) {
+            peers.prune(&keep);
         }
     }
     rep
@@ -2242,6 +2254,20 @@ mod cond_e2e {
             if r.url.ends_with("/sets?changes=1") {
                 return ok(serde_json::Value::Array(self.sets.borrow().clone()));
             }
+            // COND-20/21: the choir's devices and its current sets.
+            if r.url.ends_with("/peers") {
+                let sets = self.sets.borrow();
+                let hashes: Vec<&serde_json::Value> = sets
+                    .iter()
+                    .filter(|s| s["blake3"].as_str().is_some_and(|h| !h.is_empty()))
+                    .map(|s| &s["blake3"])
+                    .collect();
+                let endpoints: Vec<&serde_json::Value> = sets
+                    .iter()
+                    .flat_map(|s| s["providers"].as_array().into_iter().flatten())
+                    .collect();
+                return ok(serde_json::json!({"endpoints": endpoints, "hashes": hashes}));
+            }
             // COND-21: a signed rename or delete, kept as the server does.
             if r.url.ends_with("/change") {
                 let set = r.url.rsplit('/').nth(1).unwrap().to_string();
@@ -2306,6 +2332,17 @@ mod cond_e2e {
         fn share(&self, bytes: Vec<u8>) -> Result<(String, u64, String), String> {
             let s = self.rt.block_on(self.node.share(bytes))?;
             Ok((s.hash, s.size, self.node.id()))
+        }
+        fn me(&self) -> Option<String> {
+            Some(self.node.id())
+        }
+        fn prune(&self, keep: &std::collections::HashSet<String>) {
+            self.rt.block_on(self.node.keep_only(keep)).unwrap();
+        }
+    }
+    impl NodePeers {
+        fn serving(&self) -> Vec<String> {
+            self.rt.block_on(self.node.serving()).unwrap()
         }
     }
 
@@ -2473,6 +2510,8 @@ mod cond_e2e {
         let r = choir_sync_peers(&mp, &server, &member);
         assert_eq!(r.imported, vec!["Julkonsert"], "{:?}", r.errors);
         let mine = r.setlists[0].clone();
+        let v1 = member.serving();
+        assert_eq!(v1.len(), 1, "the member serves the set it got");
 
         // The conductor renames: only a signed change travels.
         let mut lib = store(&cp);
@@ -2496,6 +2535,10 @@ mod cond_e2e {
         let r = choir_sync_peers(&mp, &server, &member);
         assert_eq!(r.imported.len(), 1, "{:?}", r.errors);
         assert_eq!(store(&mp).setlist(&mine).unwrap().name, "Min jul");
+        // The old version is let go; the new one is served.
+        let v2 = member.serving();
+        assert_eq!(v2.len(), 1);
+        assert_ne!(v2, v1, "the replaced version left the member's store");
 
         // The conductor deletes it from the choir: the setlist goes, the
         // score stays in the member's library.
@@ -2513,6 +2556,8 @@ mod cond_e2e {
         let ml = store(&mp);
         assert!(ml.setlist(&mine).is_none());
         assert!(mp.user.join("Ave.pdf").exists(), "the score stays");
+        // The deleted set's bundle leaves the member's device too.
+        assert!(member.serving().is_empty(), "{:?}", member.serving());
         // Nothing more the next time; an unpublished setlist has no change.
         let r = choir_sync_peers(&mp, &server, &member);
         assert!(r.removed.is_empty() && r.renamed.is_empty() && r.imported.is_empty());

@@ -28,6 +28,40 @@ static NODE: OnceCell<Result<Node, String>> = OnceCell::const_new();
 static DIR: OnceLock<PathBuf> = OnceLock::new();
 /// This device's push token: (platform, token), set by the native side.
 static PUSH: Mutex<Option<(String, String)>> = Mutex::new(None);
+/// Sets this device shared or fetched lately: kept by [`prune`] even before
+/// the server lists them (a publish announces right after sharing).
+static RECENT: Mutex<Vec<(String, std::time::Instant)>> = Mutex::new(Vec::new());
+const RECENT_FOR: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+
+fn remember(hash: &str) {
+    if let Ok(mut r) = RECENT.lock() {
+        r.retain(|(_, at)| at.elapsed() < RECENT_FOR);
+        r.push((hash.to_string(), std::time::Instant::now()));
+    }
+}
+
+/// COND-21: keep only the sets in `keep` (plus the recent ones); the rest
+/// leave the store at its next garbage collection.
+pub fn prune(keep: &std::collections::HashSet<String>) {
+    let mut keep = keep.clone();
+    if let Ok(r) = RECENT.lock() {
+        keep.extend(
+            r.iter()
+                .filter(|(_, at)| at.elapsed() < RECENT_FOR)
+                .map(|(h, _)| h.clone()),
+        );
+    }
+    tauri::async_runtime::block_on(async {
+        match node().await {
+            Ok(n) => match n.keep_only(&keep).await {
+                Ok(0) => {}
+                Ok(k) => log::info!("p2p: let go of {k} old set(s)"),
+                Err(e) => log::warn!("p2p: prune: {e}"),
+            },
+            Err(e) => log::warn!("p2p: {e}"),
+        }
+    })
+}
 
 async fn node() -> Result<&'static Node, String> {
     let dir = DIR.get().cloned().ok_or("peer-to-peer is not ready")?;
@@ -172,6 +206,9 @@ pub fn fetch(app: &tauri::AppHandle, s: &SetInfo) -> Result<(Vec<u8>, String), S
                 let _ = h.emit("p2p-progress", p.clone());
             })
             .await;
+        if bytes.is_ok() {
+            remember(&s.blake3);
+        }
         bytes.map(|b| (b, node.id()))
     });
     if res.is_err() {
@@ -187,6 +224,7 @@ pub fn share(app: &tauri::AppHandle, bytes: Vec<u8>) -> Result<(String, u64, Str
     tauri::async_runtime::block_on(async {
         let node = node().await?;
         let s = node.share(bytes).await?;
+        remember(&s.hash);
         Ok((s.hash, s.size, node.id()))
     })
 }

@@ -124,9 +124,20 @@ an Ed25519 signature by a conductor key the member already trusts
   - Library: the delete question, and the rename is sent.
   - The setting in ConductorSettings > General.
   - Sync notices (sv/en).
-- Not done: the p2p node does not yet remove a deleted set's blob from its
-  own store. Other devices refuse to fetch it (no longer in `peers`), but
-  the bytes stay on disk until the app's data is cleared.
+- Done 2026-12-09: a deleted or replaced set's bundle leaves the device.
+  Every sync asks `GET .../peers` of each choir (`peers::current_hashes`;
+  if any choir cannot be asked, nothing is let go) and the node keeps only
+  those sets plus the ones it shared or fetched in the last 15 minutes
+  (`Node::keep_only`); the blob store's garbage collection (every 5
+  minutes) then deletes the bytes. Found on the way: `share` also left an
+  automatic tag on every shared set, so even a forgotten set could never
+  be collected; `share` now keeps only its own tag and `keep_only` removes
+  the automatic tags older versions left. Tests:
+  `cond_21_a_deleted_set_leaves_the_device` (p2p, real GC),
+  `cond_21_the_sets_to_keep_are_the_current_sets_of_every_choir`
+  (choir), and `cond_21_a_conductors_rename_and_delete_reach_the_member`
+  now checks the member serves only the new version after a re-publish
+  and nothing after the delete. Not tried on devices.
 
 ## Tests (named by requirement)
 

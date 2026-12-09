@@ -8,7 +8,7 @@
 //! being served soon after.
 
 use crate::client::{Client, Peers, Transport};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -89,6 +89,22 @@ impl PeerCache {
     }
 }
 
+/// COND-21: the sets this device should keep: the current sets of every
+/// choir it can ask about (a choir that removed it contributes none).
+/// `None` when a choir could not be asked (offline, server error): then
+/// nothing may be let go, so an offline rehearsal keeps its sets.
+pub fn current_hashes<T: Transport>(t: &T, creds: &[Cred]) -> Option<HashSet<String>> {
+    let mut out = HashSet::new();
+    for c in creds {
+        match Client::new(&c.server, t).peers(&c.key, &c.choir) {
+            Ok(p) => out.extend(p.hashes),
+            Err(e) if e.status == 401 || e.status == 403 || e.status == 404 => {}
+            Err(_) => return None,
+        }
+    }
+    Some(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -163,5 +179,30 @@ mod tests {
         // Never asked and offline: nothing.
         let g = Fake::new(vec![Err("offline".into())]);
         assert!(!PeerCache::default().allowed(&g, &[cred("ch1")], "alto", "h1", t0));
+    }
+
+    #[test]
+    fn cond_21_the_sets_to_keep_are_the_current_sets_of_every_choir() {
+        let f = Fake::new(vec![
+            ok(r#"{"endpoints":["a"],"hashes":["h1","h2"]}"#),
+            // Removed from this choir: its sets are let go.
+            Ok(Response {
+                status: 403,
+                body: br#"{"error":{"code":"forbidden","message":"x"}}"#.to_vec(),
+            }),
+            ok(r#"{"endpoints":["b"],"hashes":["h3"]}"#),
+        ]);
+        let got = current_hashes(&f, &[cred("ch1"), cred("ch2"), cred("ch3")]).unwrap();
+        assert_eq!(got, ["h1", "h2", "h3"].map(String::from).into());
+        // Offline or a server error: keep everything (None).
+        let f = Fake::new(vec![
+            ok(r#"{"endpoints":[],"hashes":["h1"]}"#),
+            Ok(Response {
+                status: 503,
+                body: br#"{"error":{"code":"down","message":"x"}}"#.to_vec(),
+            }),
+        ]);
+        assert!(current_hashes(&f, &[cred("ch1"), cred("ch2")]).is_none());
+        assert_eq!(current_hashes(&f, &[]), Some(HashSet::new()));
     }
 }
