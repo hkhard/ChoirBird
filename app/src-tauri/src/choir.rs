@@ -669,7 +669,11 @@ pub fn choir_set_folder(
     let p = memberships_path(&paths);
     let mut ms = Memberships::load(&p);
     let m = ms.get_mut(&choir).ok_or("not a member of this choir")?;
-    if m.server.is_empty() && folder.as_deref().is_none_or(|f| f.trim().is_empty()) {
+    // COND-20: a choir joined on the server gets its sets peer to peer.
+    if !m.server.is_empty() {
+        return Err("a choir through ChoirBird needs no folder".into());
+    }
+    if folder.as_deref().is_none_or(|f| f.trim().is_empty()) {
         return Err("this choir is shared only through its folder".into());
     }
     if let Some(dir) = folder
@@ -1806,6 +1810,12 @@ pub fn conductor_set_folder(
     let p = conductor_path(&paths);
     let mut st = load_conductor(&p);
     let local = st.choir(&choir).ok_or("unknown choir")?.local;
+    // COND-20: a choir through ChoirBird goes peer to peer, with no folder.
+    if !local {
+        st.folders.remove(&choir);
+        save_conductor(&st, &p)?;
+        return Err("a choir through ChoirBird needs no folder".into());
+    }
     match folder.filter(|f| !f.trim().is_empty()) {
         Some(f) => {
             let f = expand_home(f.trim());
@@ -1813,10 +1823,7 @@ pub fn conductor_set_folder(
             st.folders.insert(choir.clone(), f);
             st.write_card(&choir)?;
         }
-        None if local => return Err("this choir is shared only through its folder".into()),
-        None => {
-            st.folders.remove(&choir);
-        }
+        None => return Err("this choir is shared only through its folder".into()),
     };
     save_conductor(&st, &p)
 }
@@ -1934,7 +1941,8 @@ pub fn publish_peers<T: Transport>(
     if signed.len() as u64 > MAX_BUNDLE {
         return Err("the set is larger than 100 MB".into());
     }
-    let folder_file = match st.folders.get(choir) {
+    // COND-20: only a folder choir is written to a folder.
+    let folder_file = match st.folders.get(choir).filter(|_| local) {
         Some(f) => Some(
             cantor_choir::write_to_folder(std::path::Path::new(&expand_home(f)), &name, &signed)?
                 .to_string_lossy()
@@ -2069,7 +2077,7 @@ pub fn change_published<T: Transport>(
             .change(&st.api_key, &change)
             .map_err(err)?;
     }
-    if let Some(f) = st.folders.get(&p.choir_id) {
+    if let Some(f) = st.folders.get(&p.choir_id).filter(|_| local) {
         cantor_choir::write_change_to_folder(
             std::path::Path::new(&expand_home(f)),
             old_name,
@@ -2997,14 +3005,11 @@ mod cond_e2e {
         let cid = choir.choir_id.clone();
         let secret = choir.rehearsal_secret.clone().unwrap();
         st.choirs.push(choir);
-        // A shared folder too (COND-07).
-        let shared = cp.user.join("Dropbox-ish");
-        st.folders
-            .insert(cid.clone(), shared.to_string_lossy().to_string());
         let rep = publish_with(&cp, &mut st, &sl, &cid, &Http).unwrap();
         assert!(rep.version >= 1);
         let first_version = rep.version;
-        assert!(rep.folder_file.is_some());
+        // COND-20: a choir through ChoirBird is not written to a folder.
+        assert!(rep.folder_file.is_none());
 
         // Member A joins with a password, member B with the rehearsal code.
         let inv = c
@@ -3123,18 +3128,6 @@ mod cond_e2e {
             "{:?}",
             after.errors
         );
-
-        // COND-07: a member reading only the shared folder gets the signed set.
-        let fp = paths("folder");
-        let mut fms = Memberships::default();
-        let mut jf = jb.clone();
-        jf.device_key = "not-a-key".into();
-        fms.add("http://localhost:1", jf);
-        fms.get_mut(&cid).unwrap().folder = Some(shared.to_string_lossy().to_string());
-        fms.save(&memberships_path(&fp)).unwrap();
-        let fr = choir_sync_with(&fp, &Http);
-        assert_eq!(fr.imported, vec!["Vårkonsert".to_string()]);
-        assert_eq!(store(&fp).setlists()[0].rehearsal.len(), 2);
     }
 }
 

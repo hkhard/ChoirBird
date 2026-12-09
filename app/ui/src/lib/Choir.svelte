@@ -106,13 +106,6 @@
       await refresh()
     })
 
-  const setMemberFolder = (m: Membership) =>
-    run(async () => {
-      await api.choirSetFolder(m.choir_id, m.folder ? null : folderInput[m.choir_id] || null)
-      await refresh()
-    })
-  let folderInput: Record<string, string> = $state({})
-
   // COND-07: join through the choir's shared folder (no server).
   let fj = $state({ folder: '', name: '', part: '' })
   // iOS cannot type paths: the Files picker (Dropbox, Google Drive) instead.
@@ -400,13 +393,10 @@
         {#if m.folder}<p class="hint">{t('choir.folder', { folder: m.folder })}</p>{/if}
         <p class="hint">{t('cond.checkCode')} <b>{m.fingerprint}</b></p>
         <div class="row">
-          {#if touchOS}
+          <!-- COND-20: a choir through ChoirBird comes peer to peer, with no
+               folder; only a folder choir's folder can be chosen again. -->
+          {#if touchOS && !m.server}
             <button onclick={() => pickMemberFolder(m)} disabled={busy}>{t('choir.chooseFolder')}</button>
-            {#if m.server && m.folder}<button onclick={() => setMemberFolder(m)} disabled={busy}>{t('choir.folderOff')}</button>{/if}
-          {:else if m.server && !android}
-            <!-- Android has no folder picker yet and cannot read Drive by path: the server brings the sets. -->
-            <input bind:value={folderInput[m.choir_id]} placeholder={t('choir.folderPh')} aria-label={t('choir.folderLabel')} />
-            <button onclick={() => setMemberFolder(m)} disabled={busy}>{m.folder ? t('choir.folderOff') : t('choir.folderOn')}</button>
           {/if}
           <button onclick={() => leave(m)} disabled={busy}>{t('choir.leave')}</button>
         </div>

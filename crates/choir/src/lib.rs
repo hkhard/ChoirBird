@@ -209,7 +209,13 @@ pub struct Memberships {
 impl Memberships {
     /// Missing or unreadable files give no memberships.
     pub fn load(path: &Path) -> Memberships {
-        load_json(path)
+        let mut ms: Memberships = load_json(path);
+        // COND-20: a choir joined on the server gets its sets peer to peer;
+        // a shared folder (an option before) is no longer read for it.
+        for m in ms.choirs.iter_mut().filter(|m| !m.server.is_empty()) {
+            m.folder = None;
+        }
+        ms
     }
     pub fn save(&self, path: &Path) -> Result<(), String> {
         save_json(path, self)
@@ -611,7 +617,17 @@ pub fn qr_svg(text: &str) -> Result<String, String> {
 
 impl ConductorState {
     pub fn load(path: &Path) -> ConductorState {
-        load_json(path)
+        let mut st: ConductorState = load_json(path);
+        // COND-20: only folder choirs have a folder; a choir through
+        // ChoirBird goes peer to peer (an extra folder was an option before).
+        let local: std::collections::HashSet<String> = st
+            .choirs
+            .iter()
+            .filter(|c| c.local)
+            .map(|c| c.choir_id.clone())
+            .collect();
+        st.folders.retain(|k, _| local.contains(k));
+        st
     }
     pub fn save(&self, path: &Path) -> Result<(), String> {
         save_json(path, self)
@@ -910,6 +926,51 @@ mod tests {
             }],
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn cond_20_a_choir_through_choirbird_has_no_folder_after_loading() {
+        let d = std::env::temp_dir().join(format!("cond20-nofolder-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        // The conductor: the server choir's old extra folder goes, the
+        // folder choir keeps its folder.
+        let mut st = server_conductor(None);
+        st.choirs.push(client::Choir {
+            choir_id: "loc".into(),
+            name: "Mappkören".into(),
+            rehearsal_secret: None,
+            code_step: None,
+            local: true,
+        });
+        st.folders.insert("ch1".into(), "/tmp/old-extra".into());
+        st.folders.insert("loc".into(), "/tmp/mappkoren".into());
+        let p = d.join("conductor.json");
+        st.save(&p).unwrap();
+        let st = ConductorState::load(&p);
+        assert_eq!(st.folders.keys().collect::<Vec<_>>(), ["loc"]);
+        // A member: same for the folder of a choir joined on the server.
+        let mut ms = Memberships::default();
+        ms.choirs.push(Membership {
+            server: "https://h.example".into(),
+            choir_id: "ch1".into(),
+            folder: Some("/tmp/old-extra".into()),
+            ..Default::default()
+        });
+        ms.choirs.push(Membership {
+            choir_id: "loc".into(),
+            folder: Some("/tmp/mappkoren".into()),
+            ..Default::default()
+        });
+        let p = d.join("memberships.json");
+        ms.save(&p).unwrap();
+        let ms = Memberships::load(&p);
+        assert_eq!(ms.get("ch1").unwrap().folder, None);
+        assert_eq!(
+            ms.get("loc").unwrap().folder.as_deref(),
+            Some("/tmp/mappkoren")
+        );
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

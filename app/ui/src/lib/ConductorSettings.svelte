@@ -341,15 +341,6 @@
   }
   const serverChoirs = $derived((info as ConductorInfo | null)?.choirs.filter((c) => !c.local) ?? [])
   const folderChoirs = $derived((info as ConductorInfo | null)?.choirs.filter((c) => c.local) ?? [])
-  const folderName = (f: string) => f.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || f
-  // A choir through ChoirBird that also had a folder (before peer-to-peer).
-  const stopFolder = (id: string) =>
-    run(async () => {
-      await api.conductorSetFolder(id, null)
-      folders[id] = ''
-      await load()
-      msg = t('cond.folderOff')
-    })
   const saveFolder = (id: string) =>
     run(async () => {
       const f = (folders[id] ?? '').trim()
@@ -599,14 +590,8 @@
         <div class="group server-choirs">
           {#each serverChoirs as c (c.choir_id)}
             <div class="item choirrow">
-              <span
-                ><b>{c.name}</b>
-                {#if c.folder}<span class="hint">{t('cfg.alsoFolder', { name: folderName(c.folder) })}</span>{/if}</span
-              >
+              <span><b>{c.name}</b></span>
               <span class="folderctl">
-                {#if c.folder}
-                  <button disabled={busy} onclick={() => stopFolder(c.choir_id)} aria-label={t('cfg.alsoFolderStop') + ': ' + c.name}>{t('cfg.alsoFolderStop')}</button>
-                {/if}
                 <button class="danger" disabled={busy} onclick={() => deleteChoir(c.choir_id, c.name, false)} aria-label={t('cfg.deleteOne', { choir: c.name })}
                   >{t('common.delete')}</button
                 >

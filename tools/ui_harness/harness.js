@@ -1687,11 +1687,11 @@ const H = Number(process.env.H || 1133)
       if (await page.locator('.settings .server-choirs input').count()) throw new Error('folder field on a ChoirBird choir')
       if (!(await page.locator('.settings .folder-choirs input[aria-label="Shared folder for Mappkören"]').count())) throw new Error('no folder field on the folder choir')
       if (await page.locator('.settings .folder-choirs >> text=Kammarkören').count()) throw new Error('ChoirBird choir among the folder choirs')
-      // An old extra folder on a ChoirBird choir is shown and can be stopped.
-      await page.waitForSelector('.settings .server-choirs >> text=Also written to the folder Gamla')
-      await page.click('.settings .server-choirs button:has-text("Stop writing to the folder")')
-      await page.waitForSelector('.settings [role=status] >> text=/folder/i')
-      if (await page.locator('.settings .server-choirs >> text=Also written').count()) throw new Error('extra folder still shown')
+      // COND-20: a ChoirBird choir never shows a folder, not even an old one;
+      // the app keeps its files itself.
+      if (await page.locator('.settings .server-choirs >> text=/Dropbox|Gamla$|folder/i').count()) throw new Error('a folder shown on a ChoirBird choir')
+      if (await page.locator('.settings .server-choirs button:has-text("Stop")').count()) throw new Error('a stop-folder button')
+      await page.waitForSelector('.settings .pane >> text=The app keeps the files itself, so there is no folder to choose.')
       // The transfer code for folder choirs lives with them.
       await page.waitForSelector('.settings .pane button:has-text("Copy transfer code")')
       // A new folder choir in the library folder is refused in words.
