@@ -4,6 +4,7 @@
   import { backedUp } from './backupNudge'
   import { api } from './api'
   import { confirmBox } from './prompts.svelte'
+  import { folderText } from './folderError'
 
   let syncName: string | null = $state(null)
   let syncMsg = $state('')
@@ -21,7 +22,7 @@
         await syncNow()
       }
     } catch (e) {
-      syncMsg = t('backup.failed', { e: String(e) })
+      syncMsg = folderText(e) ?? t('backup.failed', { e: String(e) })
     }
   }
 

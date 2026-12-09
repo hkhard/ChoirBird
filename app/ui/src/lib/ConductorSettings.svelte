@@ -3,14 +3,18 @@
   // settings: a searchable sidebar of panes on the left, grouped rows on the
   // right, and changes take effect at once (no Save button).
   // Panes: General (name, language, appearance, check code), Account (server
-  // connection and conductor plan, COND-04/09), Choirs (server and folder
-  // choirs, COND-04/07), Rehearsal code (interval and QR join, COND-10/11).
+  // connection and conductor plan, COND-04/09), Choirs (choirs through
+  // ChoirBird, and folder choirs with their own shared folders, COND-04/07),
+  // Library on your computers (the private library sync folder, COND-19;
+  // kept apart from the choirs' folders so the two are never mixed up),
+  // Rehearsal code (interval and QR join, COND-10/11).
   import { api, type ConductorDevice, type ConductorInfo, type ConductorSeats, type ConductorSettings } from './api'
   import Appearance from './Appearance.svelte'
   import { t, i18n, setLang } from './i18n.svelte'
+  import { folderText } from './folderError'
   import { ask, choose, confirmBox } from './prompts.svelte'
 
-  export type Pane = 'general' | 'account' | 'choirs' | 'code'
+  export type Pane = 'general' | 'account' | 'choirs' | 'library' | 'code'
   let {
     onclose,
     pane: start = 'general',
@@ -29,7 +33,7 @@
         msg = t('sync.done', { sent: r.sent, received: r.received })
         if (r.changed) await onsynced?.()
       } catch (e) {
-        msg = t('backup.failed', { e: String(e) })
+        msg = folderText(e) ?? t('backup.failed', { e: String(e) })
       }
     })
   const chooseSync = async () => {
@@ -40,7 +44,7 @@
         await syncNow()
       }
     } catch (e) {
-      msg = t('backup.failed', { e: String(e) })
+      msg = folderText(e) ?? t('backup.failed', { e: String(e) })
     }
   }
   // COND-19: folder choirs (no server) move with a one-time code.
@@ -86,7 +90,7 @@
     try {
       await f()
     } catch (e) {
-      msg = t('choir.failed', { e: String(e) })
+      msg = folderText(e) ?? t('choir.failed', { e: String(e) })
     }
     busy = false
   }
@@ -133,7 +137,8 @@
   const panes: { id: Pane; icon: string; words: string }[] = [
     { id: 'general', icon: '⚙︎', words: 'name language appearance theme check code namn språk utseende tema kontrollkod' },
     { id: 'account', icon: '☁︎', words: 'server account plan buy renew email konto köp förnya e-post anslut connect' },
-    { id: 'choirs', icon: '♫', words: 'choir choirs folder dropbox drive kör körer mapp' },
+    { id: 'choirs', icon: '♫', words: 'choir choirs folder choirs dropbox drive transfer kör körer mappkörer flytta' },
+    { id: 'library', icon: '⇄', words: 'library sync folder computers onedrive icloud bibliotek synka mapp datorer' },
     { id: 'code', icon: '⏱︎', words: 'rehearsal code qr interval seconds minutes join övningskod intervall sekunder minuter gå med' },
   ]
   const paneName = (p: Pane) => t(`cfg.pane.${p}` as Parameters<typeof t>[0])
@@ -334,6 +339,17 @@
       msg = t('choir.failed', { e: String(e) })
     }
   }
+  const serverChoirs = $derived((info as ConductorInfo | null)?.choirs.filter((c) => !c.local) ?? [])
+  const folderChoirs = $derived((info as ConductorInfo | null)?.choirs.filter((c) => c.local) ?? [])
+  const folderName = (f: string) => f.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || f
+  // A choir through ChoirBird that also had a folder (before peer-to-peer).
+  const stopFolder = (id: string) =>
+    run(async () => {
+      await api.conductorSetFolder(id, null)
+      folders[id] = ''
+      await load()
+      msg = t('cond.folderOff')
+    })
   const saveFolder = (id: string) =>
     run(async () => {
       const f = (folders[id] ?? '').trim()
@@ -438,24 +454,6 @@
         </div>
         <p class="foot">{t('cfg.keymapHint')}</p>
       {/if}
-      <h4>{t('sync.title')}</h4>
-      <div class="group">
-        <div class="item">
-          <span>{syncName ? t('sync.folder', { name: syncName }) : t('cfg.syncNone')}</span>
-          <button disabled={busy} onclick={chooseSync}>{t(syncName ? 'sync.change' : 'sync.choose')}</button>
-        </div>
-        {#if syncName}
-          <div class="item"><span></span><button disabled={busy} onclick={syncNow}>{t('sync.now')}</button></div>
-          <div class="item"><span></span><button disabled={busy} onclick={stopSync}>{t('sync.stop')}</button></div>
-        {/if}
-      </div>
-      <p class="foot">{t('cfg.syncHint')}</p>
-      <h4>{t('cfg.transferTitle')}</h4>
-      <div class="group">
-        <div class="item"><span>{t('cfg.transferFrom')}</span><button disabled={busy} onclick={copyTransfer}>{t('cfg.transferCopy')}</button></div>
-        <div class="item"><span>{t('cfg.transferTo')}</span><button disabled={busy} onclick={takeTransfer}>{t('cfg.transferPaste')}</button></div>
-      </div>
-      <p class="foot">{t('cfg.transferHint')}</p>
     {:else if pane === 'account'}
       {#if info.registered}
         <div class="group">
@@ -596,28 +594,31 @@
         </details>
       {/if}
     {:else if pane === 'choirs'}
-      {#if info.choirs.length}
-        <div class="group">
-          {#each info.choirs as c (c.choir_id)}
+      <h4>{t('cfg.serverChoirs')}</h4>
+      {#if serverChoirs.length}
+        <div class="group server-choirs">
+          {#each serverChoirs as c (c.choir_id)}
             <div class="item choirrow">
-              <span><b>{c.name}</b> <span class="hint">{c.local ? t('cfg.kindFolder') : t('cfg.kindServer')}</span></span>
+              <span
+                ><b>{c.name}</b>
+                {#if c.folder}<span class="hint">{t('cfg.alsoFolder', { name: folderName(c.folder) })}</span>{/if}</span
+              >
               <span class="folderctl">
-                <input bind:value={folders[c.choir_id]} placeholder="~/Dropbox/Kören" aria-label={t('cfg.folderFor', { choir: c.name })} />
-                <button disabled={busy} onclick={() => browseFolder(c.choir_id)} aria-label={t('cfg.browseFor', { choir: c.name })}>{t('cfg.browse')}</button>
-                <button disabled={busy} onclick={() => saveFolder(c.choir_id)}>{t('common.save')}</button>
-                <button class="danger" disabled={busy} onclick={() => deleteChoir(c.choir_id, c.name, c.local)} aria-label={t('cfg.deleteOne', { choir: c.name })}
+                {#if c.folder}
+                  <button disabled={busy} onclick={() => stopFolder(c.choir_id)} aria-label={t('cfg.alsoFolderStop') + ': ' + c.name}>{t('cfg.alsoFolderStop')}</button>
+                {/if}
+                <button class="danger" disabled={busy} onclick={() => deleteChoir(c.choir_id, c.name, false)} aria-label={t('cfg.deleteOne', { choir: c.name })}
                   >{t('common.delete')}</button
                 >
               </span>
             </div>
           {/each}
         </div>
-        <p class="foot">{t('cond.folderHint')}</p>
       {:else}
         <p class="foot">{t('cfg.noChoirs')}</p>
       {/if}
+      <p class="foot">{t('cfg.serverChoirsHint')}</p>
       {#if info.registered}
-        <h4>{t('cond.newChoir')}</h4>
         <div class="group">
           <label class="item"
             ><span>{t('cond.choirName')}</span><input bind:value={newChoir} placeholder={t('cond.newChoirPh')} aria-label={t('cond.newChoir')} /></label
@@ -625,6 +626,27 @@
         </div>
         <div class="actions"><button class="primary" disabled={busy || !newChoir.trim()} onclick={createChoir}>{t('cond.newChoir')}</button></div>
       {/if}
+      <h4>{t('cfg.folderChoirs')}</h4>
+      {#if folderChoirs.length}
+        <div class="group folder-choirs">
+          {#each folderChoirs as c (c.choir_id)}
+            <div class="item choirrow">
+              <span><b>{c.name}</b></span>
+              <span class="folderctl">
+                <input bind:value={folders[c.choir_id]} placeholder="~/Dropbox/Kören" aria-label={t('cfg.folderFor', { choir: c.name })} />
+                <button disabled={busy} onclick={() => browseFolder(c.choir_id)} aria-label={t('cfg.browseFor', { choir: c.name })}>{t('cfg.browse')}</button>
+                <button disabled={busy} onclick={() => saveFolder(c.choir_id)}>{t('common.save')}</button>
+                <button class="danger" disabled={busy} onclick={() => deleteChoir(c.choir_id, c.name, true)} aria-label={t('cfg.deleteOne', { choir: c.name })}
+                  >{t('common.delete')}</button
+                >
+              </span>
+            </div>
+          {/each}
+        </div>
+      {:else}
+        <p class="foot">{t('cfg.noFolderChoirs')}</p>
+      {/if}
+      <p class="foot">{t('cfg.folderChoirsHint')}</p>
       <h4>{t('cond.localTitle')}</h4>
       <p class="foot">{t('cond.localIntro')}</p>
       <div class="group">
@@ -634,6 +656,25 @@
       <div class="actions">
         <button disabled={busy || !local.name.trim() || !local.folder.trim() || !(info.name || name.trim())} onclick={createLocal}>{t('cond.localCreate')}</button>
       </div>
+      <h4>{t('cfg.transferTitle')}</h4>
+      <div class="group">
+        <div class="item"><span>{t('cfg.transferFrom')}</span><button disabled={busy} onclick={copyTransfer}>{t('cfg.transferCopy')}</button></div>
+        <div class="item"><span>{t('cfg.transferTo')}</span><button disabled={busy} onclick={takeTransfer}>{t('cfg.transferPaste')}</button></div>
+      </div>
+      <p class="foot">{t('cfg.transferHint')}</p>
+    {:else if pane === 'library'}
+      <p class="foot">{t('cfg.libraryIntro')}</p>
+      <div class="group">
+        <div class="item">
+          <span>{syncName ? t('sync.folder', { name: syncName }) : t('cfg.syncNone')}</span>
+          <button disabled={busy} onclick={chooseSync}>{t(syncName ? 'sync.change' : 'sync.choose')}</button>
+        </div>
+        {#if syncName}
+          <div class="item"><span></span><button disabled={busy} onclick={syncNow}>{t('sync.now')}</button></div>
+          <div class="item"><span></span><button disabled={busy} onclick={stopSync}>{t('sync.stop')}</button></div>
+        {/if}
+      </div>
+      <p class="foot">{t('cfg.syncHint')}</p>
     {:else if pane === 'code'}
       <div class="group">
         <div class="item">

@@ -159,6 +159,23 @@ const SCREENS = [
     await p.click('.choir button[aria-pressed]')
     await p.waitForSelector('.choir .bigcode')
   }],
+  // COND-19: Settings › Choirs (ChoirBird and folder choirs) and the library pane.
+  ['conductor-settings-choirs', async (p) => {
+    await p.evaluate(() => {
+      window.__store.conductor = { registered: true, server: 'https://ch.example', name: 'Hans', email: 'h@example.org', account_email: 'h@example.org', role: 'owner', public_key: 'PK', fingerprint: 'K7QM-2XPA', choirs: [
+        { choir_id: 'ch1', name: 'Kören', folder: '/Users/h/Dropbox/Gamla', local: false },
+        { choir_id: 'local-1', name: 'Mappkören', folder: '/Users/h/Dropbox/Mappkören', local: true },
+      ] }
+      window.__emit('open-settings', null)
+    })
+    await p.click('.settings nav button:has-text("Choirs"), .settings nav button:has-text("Körer")')
+    await p.waitForSelector('.settings .folder-choirs')
+  }],
+  ['conductor-settings-library', async (p) => {
+    await p.evaluate(() => window.__emit('open-settings', null))
+    await p.click('.settings nav button:has-text("Library on your computers"), .settings nav button:has-text("Bibliotek på dina datorer")')
+    await p.waitForSelector('.settings h3 >> text=/Library on your computers|Bibliotek på dina datorer/')
+  }],
   // COND-22: ConductorBird's note editor (row, palette, keys, bar check) and
   // the conductor row on a setlist.
   ['conductor-edit', async (p) => {

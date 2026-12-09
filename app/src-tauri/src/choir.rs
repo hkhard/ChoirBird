@@ -571,6 +571,7 @@ pub fn choir_join_folder(
     }
     let dir =
         resolve_folder(&folder).ok_or("the folder can no longer be opened; choose it again")?;
+    apart_from_library(&paths, &dir)?;
     let card = cantor_choir::read_choir_card(&dir)?;
     // Desktop paths are kept expanded; iOS keeps the bookmark.
     let folder = if folder.starts_with(BOOKMARK) {
@@ -592,6 +593,40 @@ pub fn choir_join_folder(
         .into_iter()
         .find(|v| v.choir_id == choir)
         .ok_or_else(|| "joined, but not saved".into())
+}
+
+/// COND-19: a choir's shared folder must not be, hold or sit inside the
+/// library sync folder (the library is private; the choir folder is read
+/// by every member). The refusal is a code the UI words (`folderError.ts`).
+pub fn apart_from_library(paths: &Paths, folder: &std::path::Path) -> Result<(), String> {
+    match crate::sync_folder(paths) {
+        Some(lib) if cantor_sync::folders_overlap(&lib, folder) => {
+            Err("folder-overlap:library".into())
+        }
+        _ => Ok(()),
+    }
+}
+
+/// COND-19: the library sync folder must not overlap any choir's folder
+/// (the conductor's choirs and the choirs joined through a folder).
+pub fn apart_from_choirs(paths: &Paths, folder: &std::path::Path) -> Result<(), String> {
+    let st = load_conductor(&conductor_path(paths));
+    let mine = st.folders.iter().map(|(id, f)| {
+        let name = st.choir(id).map(|c| c.name.clone()).unwrap_or_default();
+        (name, f.clone())
+    });
+    let joined = Memberships::load(&memberships_path(paths))
+        .choirs
+        .into_iter()
+        .filter_map(|m| m.folder.map(|f| (m.choir_name, f)));
+    for (name, f) in mine.chain(joined) {
+        if let Some(dir) = resolve_folder(&f) {
+            if cantor_sync::folders_overlap(&dir, folder) {
+                return Err(format!("folder-overlap:choir:{name}"));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// `~/Dropbox/Kören` → `/Users/me/Dropbox/Kören` (desktop).
@@ -636,6 +671,13 @@ pub fn choir_set_folder(
     let m = ms.get_mut(&choir).ok_or("not a member of this choir")?;
     if m.server.is_empty() && folder.as_deref().is_none_or(|f| f.trim().is_empty()) {
         return Err("this choir is shared only through its folder".into());
+    }
+    if let Some(dir) = folder
+        .as_deref()
+        .filter(|f| !f.trim().is_empty())
+        .and_then(|f| resolve_folder(f.trim()))
+    {
+        apart_from_library(&paths, &dir)?;
     }
     m.folder = folder.filter(|f| !f.trim().is_empty()).map(|f| {
         let f = f.trim();
@@ -1460,7 +1502,9 @@ pub fn conductor_create_local_choir(
     if st.name.trim().is_empty() {
         return Err("write your name first".into());
     }
-    let c = st.create_local_choir(&name, &expand_home(folder.trim()))?;
+    let folder = expand_home(folder.trim());
+    apart_from_library(&paths, std::path::Path::new(&folder))?;
+    let c = st.create_local_choir(&name, &folder)?;
     save_conductor(&st, &p)?;
     Ok(ChoirView {
         folder: st.folders.get(&c.choir_id).cloned(),
@@ -1764,7 +1808,9 @@ pub fn conductor_set_folder(
     let local = st.choir(&choir).ok_or("unknown choir")?.local;
     match folder.filter(|f| !f.trim().is_empty()) {
         Some(f) => {
-            st.folders.insert(choir.clone(), expand_home(f.trim()));
+            let f = expand_home(f.trim());
+            apart_from_library(&paths, std::path::Path::new(&f))?;
+            st.folders.insert(choir.clone(), f);
             st.write_card(&choir)?;
         }
         None if local => return Err("this choir is shared only through its folder".into()),
@@ -2789,6 +2835,51 @@ mod cond_e2e {
         member.free.set(Some(1 << 40));
         let r = choir_sync_peers(&mp, &server, &member);
         assert_eq!(r.imported, vec!["Luciakonsert"], "{:?}", r.errors);
+    }
+
+    #[test]
+    fn cond_19_the_library_sync_folder_and_choir_folders_are_kept_apart() {
+        let p = paths("apart");
+        let dropbox = p.user.join("Dropbox");
+        let koren = dropbox.join("Kören");
+        std::fs::create_dir_all(&koren).unwrap();
+        let mut st = ConductorState {
+            name: "Hans".into(),
+            ..Default::default()
+        };
+        st.create_local_choir("Kammarkören", koren.to_str().unwrap())
+            .unwrap();
+        save_conductor(&st, &conductor_path(&p)).unwrap();
+        // The library may not go into, onto or around the choir's folder.
+        for lib in [&koren, &dropbox, &koren.join("Noter")] {
+            assert_eq!(
+                apart_from_choirs(&p, lib),
+                Err("folder-overlap:choir:Kammarkören".into()),
+                "{lib:?}"
+            );
+        }
+        let own = p.user.join("OneDrive/Noter");
+        assert_eq!(apart_from_choirs(&p, &own), Ok(()));
+        // With the library syncing there, a choir folder may not go there.
+        let bp = crate::folder::bookmark_path(&p.user);
+        std::fs::create_dir_all(bp.parent().unwrap()).unwrap();
+        std::fs::write(&bp, own.to_str().unwrap()).unwrap();
+        assert_eq!(
+            apart_from_library(&p, &own.join("Kör")),
+            Err("folder-overlap:library".into())
+        );
+        assert_eq!(apart_from_library(&p, &koren), Ok(()));
+        // A member's folder choir counts too.
+        let mut ms = Memberships::default();
+        ms.add_folder(
+            cantor_choir::read_choir_card(&koren).unwrap(),
+            koren.to_str().unwrap(),
+            "Anna",
+            "Alt",
+        );
+        ms.save(&memberships_path(&p)).unwrap();
+        save_conductor(&ConductorState::default(), &conductor_path(&p)).unwrap();
+        assert!(apart_from_choirs(&p, &koren).is_err());
     }
 
     #[test]

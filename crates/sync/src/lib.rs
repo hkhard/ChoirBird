@@ -1186,3 +1186,77 @@ mod pairs {
         Ok(Vec::<(Key, Value)>::deserialize(d)?.into_iter().collect())
     }
 }
+
+/// COND-19: true when one folder is the other or inside it. The library
+/// sync folder (private to the user) and a choir's shared folder (readable
+/// by every member) must never overlap, or the whole library would be
+/// shared with the choir, or the choir's files mixed into the library.
+/// Paths are compared after resolving links where they exist, and without
+/// regard to case (macOS and Windows disks ignore it), so a false alarm is
+/// possible only for two folders that differ in case alone.
+pub fn folders_overlap(a: &Path, b: &Path) -> bool {
+    let norm = |p: &Path| -> Vec<String> {
+        let p = std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+        let mut out: Vec<String> = Vec::new();
+        for c in p.components() {
+            match c {
+                Component::CurDir => {}
+                Component::ParentDir => {
+                    out.pop();
+                }
+                c => out.push(c.as_os_str().to_string_lossy().to_lowercase()),
+            }
+        }
+        out
+    };
+    let (a, b) = (norm(a), norm(b));
+    let n = a.len().min(b.len());
+    n > 0 && a[..n] == b[..n]
+}
+
+#[cfg(test)]
+mod overlap_tests {
+    use super::folders_overlap;
+    use std::path::Path;
+
+    #[test]
+    fn cond_19_the_library_folder_and_a_choir_folder_must_not_overlap() {
+        let o = |a: &str, b: &str| folders_overlap(Path::new(a), Path::new(b));
+        assert!(o("/u/Dropbox/Kören", "/u/Dropbox/Kören"));
+        assert!(
+            o("/u/Dropbox", "/u/Dropbox/Kören"),
+            "a choir folder inside the library folder"
+        );
+        assert!(
+            o("/u/Dropbox/Kören/lib", "/u/Dropbox/Kören"),
+            "the library inside a choir folder"
+        );
+        assert!(
+            o("/u/Dropbox/kören/", "/u/Dropbox/Kören"),
+            "case and a trailing slash"
+        );
+        assert!(o("/u/Dropbox/x/../Kören", "/u/Dropbox/Kören"));
+        assert!(!o("/u/Dropbox/Kören", "/u/Dropbox/Körer"));
+        assert!(
+            !o("/u/Dropbox/Kör", "/u/Dropbox/Kören"),
+            "a name that only starts the same"
+        );
+        assert!(!o("/u/OneDrive/Noter", "/u/Dropbox/Kören"));
+    }
+
+    #[test]
+    fn cond_19_a_link_to_the_library_folder_is_the_same_folder() {
+        let d = std::env::temp_dir().join(format!("cond19-{}", std::process::id()));
+        let lib = d.join("Bibliotek");
+        std::fs::create_dir_all(&lib).unwrap();
+        #[cfg(unix)]
+        {
+            let link = d.join("Länk");
+            let _ = std::fs::remove_file(&link);
+            std::os::unix::fs::symlink(&lib, &link).unwrap();
+            assert!(folders_overlap(&link, &lib.join("Kören")));
+        }
+        assert!(!folders_overlap(&lib, &d.join("Annat")));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}

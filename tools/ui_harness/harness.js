@@ -1614,7 +1614,8 @@ const H = Number(process.env.H || 1133)
     await page.fill('.settings input[aria-label="Folder of the folder choir"]', '~/Dropbox/Kören')
     await create.click()
     await page.waitForSelector('.settings [role=status] >> text=Kammarkören is created')
-    await page.waitForSelector('.settings .group >> text=shared folder')
+    await page.waitForSelector('.settings .folder-choirs >> text=Kammarkören')
+    if (await page.locator('.settings .server-choirs >> text=Kammarkören').count()) throw new Error('folder choir listed with the ChoirBird choirs')
     await page.click('.settings button.close')
     await page.waitForSelector('.choir >> text=Hans · no server')
     await page.waitForSelector('.choir .fp >> text=K7QM-2XPA')
@@ -1647,6 +1648,67 @@ const H = Number(process.env.H || 1133)
       const v = window.__store.setlists.find((s) => s.name === 'Vårkonsert')
       delete v.origin
     })
+  })
+
+  await step('cond_19 the library folder has its own Settings pane, apart from the choirs\' shared folders, and the two cannot overlap', async () => {
+    await setEdition('conductor')
+    await page.evaluate(() => {
+      window.__store.conductor = { registered: true, server: 'https://ch.example', name: 'Hans', email: 'h@example.org', account_email: 'h@example.org', role: 'owner', public_key: 'PK', fingerprint: 'K7QM-2XPA', choirs: [
+        { choir_id: 'ch1', name: 'Kammarkören', folder: null, local: false },
+        { choir_id: 'ch2', name: 'Gamla kören', folder: '/Users/h/Dropbox/Gamla', local: false },
+        { choir_id: 'local-1', name: 'Mappkören', folder: '/Users/h/Dropbox/Mappkören', local: true },
+      ] }
+      window.__emit('open-settings', null)
+    })
+    await page.waitForSelector('.settings h3 >> text=General')
+    try {
+      // General no longer holds any folder.
+      for (const w of ['Sync between devices', 'Choose folder', 'transfer code']) {
+        if (await page.locator('.settings .pane >> text=' + w).count()) throw new Error('General still shows ' + w)
+      }
+      // Library on your computers: only the private library folder.
+      await page.click('.settings nav button:has-text("Library on your computers")')
+      await page.waitForSelector('.settings h3 >> text=Library on your computers')
+      await page.waitForSelector('.settings .pane >> text=Members never see this folder')
+      if (await page.locator('.settings .pane >> text=/Kammarkören|Mappkören|transfer/').count()) throw new Error('choir things in the library pane')
+      // Choosing a choir's folder for the library is refused in words.
+      await page.evaluate(() => { window.__store.pickSyncOverlap = 'Mappkören' })
+      await page.click('.settings .pane button:has-text("Choose folder")')
+      await page.waitForSelector('.settings [role=status] >> text=This folder is the shared folder of Mappkören')
+      await page.evaluate(() => { window.__store.pickSyncOverlap = null })
+      // Search finds it by "icloud".
+      await page.fill('.settings input[type=search]', 'icloud')
+      if ((await page.locator('.settings nav li').count()) !== 1) throw new Error('search for icloud')
+      await page.fill('.settings input[type=search]', '')
+      // Choirs: ChoirBird choirs (no folder field) apart from folder choirs.
+      await page.click('.settings nav button:has-text("Choirs")')
+      await page.waitForSelector('.settings h4 >> text=Choirs through ChoirBird')
+      await page.waitForSelector('.settings h4 >> text=Folder choirs (without an account)')
+      if (await page.locator('.settings .server-choirs input').count()) throw new Error('folder field on a ChoirBird choir')
+      if (!(await page.locator('.settings .folder-choirs input[aria-label="Shared folder for Mappkören"]').count())) throw new Error('no folder field on the folder choir')
+      if (await page.locator('.settings .folder-choirs >> text=Kammarkören').count()) throw new Error('ChoirBird choir among the folder choirs')
+      // An old extra folder on a ChoirBird choir is shown and can be stopped.
+      await page.waitForSelector('.settings .server-choirs >> text=Also written to the folder Gamla')
+      await page.click('.settings .server-choirs button:has-text("Stop writing to the folder")')
+      await page.waitForSelector('.settings [role=status] >> text=/folder/i')
+      if (await page.locator('.settings .server-choirs >> text=Also written').count()) throw new Error('extra folder still shown')
+      // The transfer code for folder choirs lives with them.
+      await page.waitForSelector('.settings .pane button:has-text("Copy transfer code")')
+      // A new folder choir in the library folder is refused in words.
+      await page.evaluate(() => { window.__store.libraryFolderPath = '/Users/h/OneDrive/Noter' })
+      await page.fill('.settings input[aria-label="Name of the folder choir"]', 'Ny kör')
+      await page.fill('.settings input[aria-label="Folder of the folder choir"]', '/Users/h/OneDrive/Noter/Kör')
+      await page.click('.settings button:has-text("Create the choir")')
+      await page.waitForSelector('.settings [role=status] >> text=This folder is your library folder')
+      await shot('88-settings-choirs-apart')
+    } finally {
+      await page.evaluate(() => {
+        window.__store.libraryFolderPath = null
+        window.__store.pickSyncOverlap = null
+        delete window.__store.conductor
+      })
+      if (await page.locator('.settings button.close').count()) await page.click('.settings button.close')
+    }
   })
 
   await step('cond_01 cond_09 cond_10 cond_12 cond_13 cond_14 cond_15 ConductorBird connects in Settings with a free trial, subscribes through Stripe, sets a 3-minute code with QR, writes rehearsal notes, invites a member and publishes the set', async () => {

@@ -186,13 +186,17 @@ Mac and Windows alike. Do this once per extra computer:
 1. **Sign in** with the same email (Settings > Account). The account's
    server choirs, members, invitations and published sets are there at
    once. A sign-in uses one of the account's 3 seats.
-2. **Library**: Settings > General > Sync between devices > Choose folder,
+2. **Library**: Settings > Library on your computers > Choose folder,
    the same folder in OneDrive, Dropbox, Google Drive or iCloud Drive on
    every computer (DATA-02). Scores, setlists, rehearsal notes and
    instructions then converge; sync runs at start and with Sync now.
+   This folder is private. It has its own Settings pane, apart from the
+   choirs, and it may not be, hold or sit inside a choir's shared folder
+   (the app refuses both ways), since every member can read a choir's
+   folder.
 3. **Folder choirs** (no server) only: on the old computer, Settings >
-   General > Copy transfer code; on the new one, Paste transfer code, then
-   choose each choir's folder under Choirs. The code carries the key the
+   Choirs > Folder choirs > Copy transfer code; on the new one, Paste
+   transfer code, then choose each choir's folder there. The code carries the key the
    choir card holds, so members notice nothing. It is secret: move it by
    hand (USB stick), not by email.
 

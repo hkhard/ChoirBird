@@ -2641,7 +2641,7 @@ pub(crate) async fn pick_folder(app: &tauri::AppHandle) -> Option<String> {
 }
 
 /// The chosen sync folder, if any (resolved from its bookmark).
-fn sync_folder(paths: &Paths) -> Option<PathBuf> {
+pub(crate) fn sync_folder(paths: &Paths) -> Option<PathBuf> {
     let b = std::fs::read(folder::bookmark_path(&paths.user)).ok()?;
     folder::resolve(&b)
 }
@@ -2728,6 +2728,10 @@ async fn choose_sync_folder(
     let Some(b) = bookmark else {
         return Ok(None);
     };
+    // COND-19: never a choir's shared folder, nor one holding it or in it.
+    if let Some(dir) = folder::resolve(&b) {
+        choir::apart_from_choirs(&paths, &dir)?;
+    }
     let bp = folder::bookmark_path(&paths.user);
     std::fs::create_dir_all(bp.parent().unwrap_or(&paths.user)).map_err(|e| e.to_string())?;
     std::fs::write(&bp, &b).map_err(|e| e.to_string())?;

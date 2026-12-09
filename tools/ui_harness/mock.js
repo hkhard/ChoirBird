@@ -138,6 +138,8 @@ exports.setup = async function setup(page, dir) {
           return store.conductor
         },
         conductor_create_local_choir: ({ name, folder }) => {
+          // COND-19: never in, on or around the library sync folder.
+          if (store.libraryFolderPath && (folder + '/').startsWith(store.libraryFolderPath + '/')) throw 'folder-overlap:library'
           const info = handlers.conductor_info()
           if (!info.name) throw 'write your name first'
           const c = { choir_id: 'local-' + (info.choirs.length + 1), name, folder, local: true }
@@ -730,6 +732,8 @@ exports.setup = async function setup(page, dir) {
         },
         sync_folder_name: () => store.syncFolder ?? null,
         choose_sync_folder: () => {
+          // COND-19: the picked folder is a choir's shared folder.
+          if (store.pickSyncOverlap) throw 'folder-overlap:choir:' + store.pickSyncOverlap
           store.syncFolder = 'ChoirBird (iCloud)'
           return store.syncFolder
         },
