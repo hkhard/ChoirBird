@@ -97,12 +97,10 @@ For Android phones and tablets (Android 8 and later), in English and Swedish.
 **Release notes** (500):
 
 ```
-• Scanning with the camera works again (it stopped with an error in 1.0.0).
-• Back up your library to Google Drive or Downloads; a reminder tells you when.
-• Join your choir: type the invitation code, or open the invitation link.
-• Reading notes from a PDF or scan is more accurate, and the bars come out the right length.
-• Tell ChoirBird what each staff is (voice, piano, guitar…) after reading.
-• Fits better on screen on new phones and tablets.
+• New: Help in the app (the Help button in the library), searchable, with how to keep your library on all your devices.
+• New: a short introduction the first time you open ChoirBird. Start it again from Help.
+• A setlist from your choir that does not fit on the phone is not half-downloaded; ChoirBird says how much space it needs.
+• Scores the conductor corrects replace your copy in place, and removed choir setlists no longer take up space.
 ```
 
 ### Swedish (sv-SE)
@@ -172,12 +170,10 @@ För Android-telefoner och surfplattor (Android 8 och senare), på svenska och e
 **Release notes** (500):
 
 ```
-• Skanning med kameran fungerar igen (den stannade med ett fel i 1.0.0).
-• Säkerhetskopiera biblioteket till Google Drive eller Nedladdningar; en påminnelse säger till.
-• Gå med i din kör: skriv inbjudningskoden eller öppna inbjudningslänken.
-• Notläsning ur PDF eller skanning blir säkrare, och takterna får rätt längd.
-• Ange vad varje notsystem är (stämma, piano, gitarr …) efter inläsningen.
-• Passar skärmen bättre på nya telefoner och surfplattor.
+• Nytt: Hjälp i appen (knappen Hjälp i biblioteket), sökbar, med hur du har biblioteket på alla dina enheter.
+• Nytt: en kort introduktion första gången du öppnar ChoirBird. Starta den igen från Hjälp.
+• En lista från kören som inte får plats på telefonen laddas inte ner till hälften; ChoirBird säger hur mycket plats som behövs.
+• Noter som dirigenten rättar ersätter din kopia, och borttagna körlistor tar inte längre plats.
 ```
 
 ## App content (Policy › App content)

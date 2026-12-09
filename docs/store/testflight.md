@@ -80,6 +80,24 @@ Mozart's Lacrymosa is included so you can try it straight away.
 
 ChoirBird is free software (GNU AGPL-3.0). The source is linked in About ChoirBird › Licence.
 
+## What to Test (build 1.2.6)
+
+Svenska:
+• Nytt: Hjälp i appen. Tryck "Hjälp" i biblioteket: ämnen att söka i, bland annat hur du har ditt bibliotek på alla dina enheter (iCloud Drive, Dropbox, Google Drive).
+• Nytt: en kort introduktion i fem steg första gången du öppnar appen. Starta den igen från Hjälp, "Visa introduktionen".
+• Nytt: en lista från kören som inte får plats på enheten laddas inte ner till hälften. ChoirBird säger hur mycket plats som behövs.
+• Noter som dirigenten rättar ersätter din kopia, och borttagna körlistor tar inte längre plats.
+• Prova: öppna Hjälp och läs "Ditt bibliotek på alla dina enheter". Stämmer det, och går det att följa?
+• Berätta vad som var svårt, gick fel eller saknas (skärmbild i TestFlight).
+
+English:
+• New: Help in the app. Tap "Help" in the library: searchable topics, including how to keep your library on all your devices (iCloud Drive, Dropbox, Google Drive).
+• New: a short five-step introduction the first time you open the app. Start it again from Help, "Show the introduction".
+• New: a setlist from your choir that does not fit on the device is not half-downloaded. ChoirBird says how much space it needs.
+• Scores the conductor corrects replace your copy in place, and removed choir setlists no longer take up space.
+• Try: open Help and read "Your library on all your devices". Is it right, and can you follow it?
+• Tell us what was hard, went wrong or is missing (screenshot in TestFlight).
+
 ## What to Test (build 1.2.5)
 
 Svenska:
