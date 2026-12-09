@@ -264,3 +264,11 @@ upload with the App Store Connect API key instead: write the key from
 Run the release build with `nohup` and a log file: it takes over a minute
 even when cached and must not die with the shell. Processing and TestFlight availability are checked in
 App Store Connect.
+If the build itself fails with "No Accounts" and "Provisioning profile ...
+doesn't include the Push Notifications capability", give `tauri ios build`
+the API key: `APPLE_API_KEY=<key id> APPLE_API_ISSUER=<issuer>
+APPLE_API_KEY_PATH=~/.appstoreconnect/AuthKey_<key id>.p8`; the export
+options then also need `signingStyle = automatic`. Used for 1.2.6 (340).
+Android on this Mac: the SDK and NDK are Homebrew's
+(`ANDROID_HOME=/opt/homebrew/share/android-commandlinetools`, `NDK_HOME`
+below it), not `~/Library/Android/sdk`.
