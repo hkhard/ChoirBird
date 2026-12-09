@@ -398,18 +398,21 @@
   const splitEdit = $derived(fullEditor && !!(opened as Opened | null)?.pdf_url && !phone)
   // The divider between the scan and the notes: drag it (or use the arrow
   // keys on it) to give the notes more room, all the way until the scan is
-  // gone; the divider stays at the edge to bring the scan back. While
-  // dragging only the divider moves (a transform); the panes take the new
-  // size on release, so the notes are engraved once, not on every move.
+  // gone; the divider stays at the edge to bring the scan back. The panes
+  // follow the pointer live (one update per frame); the notes re-engrave
+  // when the pointer rests (scheduleRelayout), the scan redraws at its size.
   const SPLIT_MAX = 0.85
   const savedSplit = Number(localStorage.getItem('choirbird.splitPdf'))
   let pdfShare = $state(Number.isFinite(savedSplit) && localStorage.getItem('choirbird.splitPdf') !== null ? Math.min(SPLIT_MAX, Math.max(0, savedSplit)) : 0.5)
   let lastShare = pdfShare || 0.5
-  let splitDx = $state(0)
+  let splitDragging = $state(false)
   let splitDrag: { x: number; total: number; from: number } | null = null
+  let splitFrame = 0
+  let splitWant = 0
   let pdfPane: HTMLDivElement | undefined = $state()
+  const snapShare = (v: number) => (v < 0.06 ? 0 : Math.min(SPLIT_MAX, v))
   function setShare(v: number) {
-    const share = v < 0.06 ? 0 : Math.min(SPLIT_MAX, v)
+    const share = snapShare(v)
     if (share > 0) lastShare = share
     pdfShare = share
     localStorage.setItem('choirbird.splitPdf', String(share))
@@ -419,21 +422,28 @@
     const notes = scoreEl?.getBoundingClientRect().width ?? 0
     const scan = pdfShare > 0 ? (pdfPane?.getBoundingClientRect().width ?? 0) : 0
     splitDrag = { x: e.clientX, total: Math.max(1, notes + scan), from: pdfShare }
+    splitWant = pdfShare
+    splitDragging = true
     ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
   }
   function splitMove(e: PointerEvent) {
     if (!splitDrag) return
     const { x, total, from } = splitDrag
-    const dx = e.clientX - x
-    // Clamp to the allowed range, in pixels.
-    splitDx = Math.max(-from * total, Math.min((SPLIT_MAX - from) * total, dx))
+    splitWant = snapShare(Math.max(0, from + (e.clientX - x) / total))
+    // At most one layout change per frame, however fast the pointer moves.
+    if (!splitFrame)
+      splitFrame = requestAnimationFrame(() => {
+        splitFrame = 0
+        if (splitDrag) pdfShare = splitWant
+      })
   }
   function splitUp() {
     if (!splitDrag) return
-    const { total, from } = splitDrag
     splitDrag = null
-    setShare(from + splitDx / total)
-    splitDx = 0
+    splitDragging = false
+    cancelAnimationFrame(splitFrame)
+    splitFrame = 0
+    setShare(splitWant)
   }
   function splitKey(e: KeyboardEvent) {
     const step = e.shiftKey ? 0.2 : 0.05
@@ -1773,7 +1783,7 @@
         <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions (a focusable separator is the ARIA window splitter pattern) -->
         <div
           class="splitter"
-          class:dragging={splitDx !== 0}
+          class:dragging={splitDragging}
           role="separator"
           aria-orientation="vertical"
           aria-label={t('edit.split')}
@@ -1783,7 +1793,6 @@
           aria-valuetext={pdfShare === 0 ? t('edit.splitHidden') : t('edit.splitPct', { n: Math.round(pdfShare * 100) })}
           title={t('edit.splitTip')}
           tabindex="0"
-          style:transform={splitDx ? `translateX(${splitDx}px)` : null}
           onpointerdown={splitDown}
           onpointermove={splitMove}
           onpointerup={splitUp}

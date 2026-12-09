@@ -265,10 +265,12 @@ small to medium, and phase 3 is medium.
   a window splitter (`role=separator`) that can be dragged until the scan
   is gone; it stays at the edge to bring it back. Arrow keys on it (Shift:
   larger steps), Home hides the scan, End gives it 85%, Enter or a double
-  click hides and shows it. Only the divider moves while dragging (a
-  transform); the panes take the size on release, so the notes are
-  engraved once. Remembered in `choirbird.splitPdf`. Harness: drag to
-  hidden (panes unchanged during the drag, divider still visible), keys
+  click hides and shows it. The panes follow the pointer live (one layout
+  change per frame); the notation SVG scales with its pane and is
+  re-engraved when the pointer rests, the scan redraws at its new size
+  (owner, 2026-12-09: a handle-only drag felt wrong). Remembered in
+  `choirbird.splitPdf`. Harness: drag to hidden (the scan pane shrinks
+  during the drag, divider still visible), keys
   do not move the selected note, Enter/End/double click.
 
 Not verified: on the Mac app itself (menu bar, real files, real Verovio

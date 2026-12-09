@@ -2258,7 +2258,6 @@ const H = Number(process.env.H || 1133)
     await shot('cond-22-edit-notes')
     await page.click('.editbar button:has-text("Keys")')
     // The divider: drag it until the scan is gone; it stays to bring it back.
-    // While dragging only the divider moves (the panes resize on release).
     const sp = page.locator('.splitter[role=separator]')
     if ((await sp.getAttribute('aria-valuenow')) !== '50') throw new Error('split not 50/50: ' + (await sp.getAttribute('aria-valuenow')))
     const pdfW0 = (await page.locator('.score.pdf.side').boundingBox()).width
@@ -2266,7 +2265,11 @@ const H = Number(process.env.H || 1133)
     await page.mouse.move(sb.x + sb.width / 2, sb.y + sb.height / 2)
     await page.mouse.down()
     await page.mouse.move(sb.x - pdfW0 / 2, sb.y + sb.height / 2, { steps: 4 })
-    if ((await page.locator('.score.pdf.side').boundingBox()).width !== pdfW0) throw new Error('the panes resized during the drag')
+    // The panes follow the pointer while dragging, not only on release.
+    await page.waitForFunction((w) => {
+      const r = document.querySelector('.score.pdf.side')?.getBoundingClientRect()
+      return r && r.width < w * 0.75 && r.width > w * 0.25
+    }, pdfW0)
     await page.mouse.move(sb.x - pdfW0 - 200, sb.y + sb.height / 2, { steps: 4 })
     await page.mouse.up()
     await page.waitForSelector('.score.pdf.side.gone', { state: 'attached' })
