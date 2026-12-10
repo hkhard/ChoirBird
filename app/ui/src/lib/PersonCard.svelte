@@ -76,17 +76,17 @@
 
   // ---- moving
   let start = { x: 0, y: 0, dx: 0, dy: 0, minX: 0, maxX: 0, minY: 0, maxY: 0 }
-  /** The one layout read: how far the card may go inside the register. */
+  /** The one layout read: how far the card may go. The card is on top of
+   * everything and free of the register; only the window bounds it, and at
+   * least its title bar stays in the window. */
   function bounds() {
-    const box = cardEl?.offsetParent?.getBoundingClientRect()
     const r = cardEl?.getBoundingClientRect()
-    if (!box || !r) return { minX: -1e9, maxX: 1e9, minY: -1e9, maxY: 1e9 }
-    // Keep at least the title bar inside.
+    if (!r) return { minX: -1e9, maxX: 1e9, minY: -1e9, maxY: 1e9 }
     return {
-      minX: dx - (r.left - box.left) - r.width + 96,
-      maxX: dx + (box.right - r.right) + r.width - 96,
-      minY: dy - (r.top - box.top),
-      maxY: dy + (box.bottom - r.top) - 56,
+      minX: dx - r.left - r.width + 96,
+      maxX: dx + (window.innerWidth - r.right) + r.width - 96,
+      minY: dy - r.top,
+      maxY: dy + (window.innerHeight - r.top) - 56,
     }
   }
   const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
@@ -212,13 +212,14 @@
 </section>
 
 <style>
+  /* Fixed to the window, not the register: free to go anywhere on top. */
   .pcard {
-    position: absolute;
-    /* Below the register's title and its Members | Groups switch. */
-    top: calc(7.5rem + var(--off));
-    left: calc(50% - min(24rem, 48%) + var(--off));
-    width: min(48rem, 96%);
-    max-height: calc(100% - 9rem);
+    position: fixed;
+    /* Starts below the register's title and its Members | Groups switch. */
+    top: calc(4vh + 7.5rem + var(--off));
+    left: calc(50vw - min(24rem, 48vw) + var(--off));
+    width: min(48rem, 96vw);
+    max-height: calc(100vh - 4vh - 9rem);
     display: flex;
     flex-direction: column;
     border-radius: 1rem;
