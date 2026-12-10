@@ -11,6 +11,8 @@
 
   const PARTS = ['S1', 'S2', 'A1', 'A2', 'T1', 'T2', 'B1', 'B2']
   const NO_CHOIR = '-'
+  /** The part filter for people with no part (`part` '' means all parts). */
+  const NO_PART = '\u0000'
 
   let people: Person[] = $state([])
   let info: ConductorInfo | null = $state(null)
@@ -83,7 +85,7 @@
     const q = query.trim().toLowerCase()
     const qd = q.replace(/\D/g, '')
     return active.filter((p) => {
-      if (part && p.part !== part) return false
+      if (part && p.part !== (part === NO_PART ? '' : part)) return false
       if (!q) return true
       const hay = [p.name, p.email, p.city, p.street, p.part, p.notes].join(' ').toLowerCase()
       return hay.includes(q) || (qd.length >= 3 && p.phone.replace(/\D/g, '').includes(qd))
@@ -109,7 +111,7 @@
       id: '',
       choir: choir && choir !== NO_CHOIR ? choir : (info?.choirs[0]?.choir_id ?? ''),
       name: '',
-      part: part,
+      part: part === NO_PART ? '' : part,
       phone: '',
       email: '',
       street: '',
@@ -271,7 +273,8 @@
   <div class="parts" role="group" aria-label={t('reg.colPart')}>
     <button class="chip" class:on={!part} aria-pressed={!part} onclick={() => (part = '')}>{t('reg.allParts')} · {inChoir.filter((p) => p.status === 'active').length}</button>
     {#each counts as [p, n] (p)}
-      <button class="chip" class:on={part === p} aria-pressed={part === p} onclick={() => (part = part === p ? '' : p)}
+      {@const k = p || NO_PART}
+      <button class="chip" class:on={part === k} aria-pressed={part === k} onclick={() => (part = part === k ? '' : k)}
         >{t('reg.partCount', { part: p || t('reg.noPart'), n })}</button
       >
     {/each}

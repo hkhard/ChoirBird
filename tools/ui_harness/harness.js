@@ -2026,6 +2026,7 @@ const H = Number(process.env.H || 1133)
         { member_id: 'm1', name: 'Testare Ett', part: 'S1', device_name: 'iPhone', joined: '2026-12-01', revoked: false },
         { member_id: 'm2', name: 'Testare Två', part: 'B2', device_name: 'Galaxy S10', joined: '2026-12-02', revoked: false },
         { member_id: 'm3', name: 'Borta', part: 'T1', device_name: 'iPad', joined: '2026-12-02', revoked: true },
+        { member_id: 'm4', name: 'Testare Tre', part: '', device_name: 'Mac', joined: '2026-12-03', revoked: false },
       ], invites: [] }
       window.__store.register = []
       const it = { kind: 'score', score: '1:Lacrymosa', start_page: null, note: '' }
@@ -2041,8 +2042,14 @@ const H = Number(process.env.H || 1133)
     await reg.locator('button:has-text("Excel template")').click()
     await reg.locator('[role=status] >> text=Template saved: /Users/h/Member template.xlsx').waitFor()
     // Those who joined in ChoirBird (not the removed one), in one click, once.
-    await reg.locator('button:has-text("Add the 2 who have the app")').click()
-    await reg.locator('[role=status] >> text=2 added from the app.').waitFor()
+    await reg.locator('button:has-text("Add the 3 who have the app")').click()
+    await reg.locator('[role=status] >> text=3 added from the app.').waitFor()
+    // Someone with no part: a chip of their own, not pressed until chosen.
+    const nopart = reg.locator('.parts button:has-text("No part: 1")')
+    if ((await nopart.getAttribute('aria-pressed')) !== 'false') throw new Error('"No part" looks chosen')
+    await nopart.click()
+    if ((await reg.locator('tbody button.name').allInnerTexts()).join() !== 'Testare Tre') throw new Error('no-part filter')
+    await reg.locator('.parts button:has-text("All parts")').click()
     for (const n of ['Testare Ett', 'Testare Två']) await reg.locator(`tbody tr:has-text("${n}") .app`).waitFor()
     await reg.locator('tr.group >> text=B2 · 1').waitFor()
     if (await reg.locator('button:has-text("who have the app")').count()) throw new Error('the app button stays after adding everyone')
