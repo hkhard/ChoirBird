@@ -114,7 +114,7 @@ pub async fn register_open_window(
             let _ = w.show();
             return w.set_focus().map_err(|e| e.to_string());
         }
-        tauri::WebviewWindowBuilder::new(
+        let w = tauri::WebviewWindowBuilder::new(
             &app,
             label,
             tauri::WebviewUrl::App(person_window_url(&id, &choir).into()),
@@ -124,8 +124,14 @@ pub async fn register_open_window(
         .min_inner_size(420.0, 360.0)
         .resizable(true)
         .build()
-        .map(|_| ())
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+        // Windows and Linux give every new window the app's menu bar; a
+        // person window is a form, with no File or Conductor menu of its
+        // own (on a Mac the menu bar is the app's, at the top).
+        #[cfg(not(target_os = "macos"))]
+        w.remove_menu().map_err(|e| e.to_string())?;
+        let _ = w;
+        Ok(())
     }
     #[cfg(mobile)]
     {

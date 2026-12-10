@@ -3,7 +3,7 @@
 // end up here; the page that is showing (the reader or the library) acts on
 // the command it can do.
 import { untrack } from 'svelte'
-import { listen } from '@tauri-apps/api/event'
+import { emit, listen } from '@tauri-apps/api/event'
 import { invoke } from '@tauri-apps/api/core'
 import { isConductor } from './edition.svelte'
 import { api, type Setlist } from './api'
@@ -49,18 +49,71 @@ export function onConductor(handle: (a: ConductorAction) => void) {
 }
 
 let last = ''
+let enabledNow: ConductorAction[] = []
 /** Grey out the menu items that do not apply where the user is. */
 export function conductorMenu(enabled: ConductorAction[]) {
   if (!isConductor()) return
+  enabledNow = enabled
   const key = enabled.join(',')
   if (key === last) return
   last = key
   invoke('conductor_menu', { enabled }).catch(() => {})
 }
 
+// COND-18: the Conductor menu's shortcuts (lib.rs CONDUCTOR_MENU). On
+// Windows the native menu does not see keys typed into the web view, so the
+// page answers them itself, for the items the menu has enabled.
+const MENU_KEYS: [string, ConductorAction][] = [
+  ['ctrl+e', 'edit-notes'],
+  ['ctrl+i', 'instructions'],
+  ['ctrl+shift+k', 'choir'],
+  ['ctrl+shift+m', 'members'],
+  ['ctrl+shift+s', 'publish'],
+]
+let fromKeys = 0
+
+/** What a key press is, as the menu writes it (`ctrl+shift+m`, `f1`). */
+export function chord(e: KeyboardEvent): string {
+  const k = e.code.startsWith('Key') ? e.code.slice(3).toLowerCase() : e.key.toLowerCase()
+  return [e.ctrlKey && 'ctrl', e.altKey && 'alt', e.shiftKey && 'shift', k].filter(Boolean).join('+')
+}
+
+/** The menu shortcut `e` stands for, if the menu would take it now. */
+export function menuKey(e: KeyboardEvent): ConductorAction | 'help' | null {
+  const c = chord(e)
+  if (c === 'f1') return 'help'
+  const hit = MENU_KEYS.find(([k]) => k === c)
+  return hit && enabledNow.includes(hit[1]) ? hit[1] : null
+}
+
+function windowsMenuKeys() {
+  if (!/Windows/.test(navigator.userAgent)) return
+  window.addEventListener(
+    'keydown',
+    (e) => {
+      if (!isConductor() || e.repeat) return
+      const a = menuKey(e)
+      if (!a) return
+      e.preventDefault()
+      e.stopPropagation()
+      if (a === 'help') {
+        emit('open-help').catch(() => {})
+        return
+      }
+      fromKeys = Date.now()
+      runConductor(a)
+    },
+    true,
+  )
+}
+
 /** Route the native menu's items into `runConductor` (once, at start). */
 export function listenConductorMenu() {
-  listen<string>('conductor-action', (e) => runConductor(e.payload as ConductorAction)).catch(() => {})
+  // Should the native menu see the same key too, it does not run twice.
+  listen<string>('conductor-action', (e) => {
+    if (Date.now() - fromKeys > 500) runConductor(e.payload as ConductorAction)
+  }).catch(() => {})
+  windowsMenuKeys()
 }
 
 /**

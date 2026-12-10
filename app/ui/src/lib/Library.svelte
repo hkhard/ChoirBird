@@ -1365,12 +1365,12 @@
 
   {#if gettingStarted && (layout === 'columns' || (layout === 'tabs' && !current) || (layout === 'lists' && drill === null))}
     <section class="welcome glass" aria-labelledby="welcome-title">
-      <h2 id="welcome-title">{t('first.title')}</h2>
+      <h2 id="welcome-title">{t('first.title', { app: appName() })}</h2>
       <p>{t('first.body')}</p>
       <ul class="how">
         <li><button class="linklike" onclick={() => fileInput?.click()}>{t('first.import')}</button></li>
-        <li>{t('first.share')}</li>
-        <li>{t('first.files', { device: phoneSize ? 'iPhone' : 'iPad' })}</li>
+        {#if t('first.share')}<li>{t('first.share')}</li>{/if}
+        {#if t('first.files')}<li>{t('first.files', { device: phoneSize ? 'iPhone' : 'iPad' })}</li>{/if}
       </ul>
       {#if demo}
         <button class="trycard" onclick={() => demo && onopen(demo)}>

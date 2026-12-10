@@ -2165,7 +2165,7 @@ const H = Number(process.env.H || 1133)
     // Delete a group: asks, and takes its people out (they stay).
     await reg.locator('.views button:has-text("Groups")').click()
     await gv.locator('button[aria-label="Delete the group Party committee"]').click()
-    await page.locator('.dlg >> text=The 1 people in it stay in the register').waitFor()
+    await page.locator('.dlg >> text=The person in it stays in the register').waitFor()
     await page.click('.dlg button.primary')
     await reg.locator('[role=status] >> text=Party committee removed.').waitFor()
     const anna = await page.evaluate(() => window.__store.register.find((p) => p.name === 'Anna Ek'))
@@ -3063,6 +3063,72 @@ const H = Number(process.env.H || 1133)
       if (JSON.stringify(iosFmts) !== '["m4a","wav"]') throw new Error('iOS export formats: ' + JSON.stringify(iosFmts))
     } finally {
       await ctx6.close()
+    }
+  })
+
+  await step('cond_18 Windows and Mac say Click, never AirDrop or the Files app, in Getting started', async () => {
+    const ctx7 = await browser.newContext({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 1, hasTouch: false })
+    const p7 = await ctx7.newPage()
+    await p7.addInitScript(() => {
+      Object.defineProperty(navigator, 'userAgent', { get: () => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Edg/131.0 Harness' })
+    })
+    await require('./mock.js').setup(p7, DIR)
+    const apple = /iPhone|iPad|AirDrop|iCloud|Files app|appen Filer|På min|On My|Tap |Tryck /
+    try {
+      for (const [lang, word] of [['en', 'Click Import'], ['sv', 'Klicka på Importera']]) {
+        await p7.goto(process.env.CANTOR_UI_URL || 'http://localhost:5173/')
+        await p7.evaluate((l) => {
+          localStorage.setItem('cantor.lang', l)
+          window.__store.hints = ['tour']
+        }, lang)
+        await p7.reload()
+        await p7.waitForSelector('.splash', { state: 'detached' })
+        await p7.waitForSelector('.welcome')
+        const welcome = await p7.locator('.welcome').innerText()
+        if (apple.test(welcome)) throw new Error(`${lang} Getting started: ${welcome.match(apple)[0]}`)
+        if (!welcome.includes(word)) throw new Error(`${lang} Getting started lacks "${word}": ${welcome}`)
+        if ((await p7.locator('.welcome ul.how > li').count()) !== 1) throw new Error('empty list items left in Getting started')
+      }
+      // iPad keeps its words (main page: Macintosh with touch).
+      const ios = await page.evaluate(async () => (await import('/src/lib/i18n.svelte.ts')).t('first.import'))
+      if (!/^Tap|^Tryck/.test(ios)) throw new Error('iPad lost Tap: ' + ios)
+    } finally {
+      await ctx7.close()
+    }
+  })
+
+  await step('cond_18 on Windows the Conductor menu shortcuts work from the page: Ctrl+Shift+M opens the register, F1 the help', async () => {
+    const ctx8 = await browser.newContext({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 1, hasTouch: false })
+    const p8 = await ctx8.newPage()
+    await p8.addInitScript(() => {
+      Object.defineProperty(navigator, 'userAgent', { get: () => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Edg/131.0 Harness' })
+      sessionStorage.setItem('__edition', 'conductor')
+    })
+    await require('./mock.js').setup(p8, DIR)
+    try {
+      await p8.goto(process.env.CANTOR_UI_URL || 'http://localhost:5173/')
+      await p8.evaluate(() => {
+        localStorage.setItem('cantor.lang', 'en')
+        window.__store.hints = ['tour']
+        window.__store.conductor = { registered: true, server: 'https://ch.example', name: 'Hans', email: 'h@example.org', account_email: 'h@example.org', role: 'owner', public_key: 'PK', fingerprint: 'K7QM-2XPA', choirs: [{ choir_id: 'ch1', name: 'Kammarkören', folder: null, local: false }] }
+        window.__store.register = []
+      })
+      await p8.reload()
+      await p8.waitForSelector('.splash', { state: 'detached' })
+      await p8.waitForFunction(() => (window.__store.menu ?? []).includes('members'))
+      await p8.locator('body').click({ position: { x: 5, y: 5 } })
+      await p8.keyboard.press('Control+Shift+M')
+      await p8.locator('.register[role=dialog]').waitFor()
+      await p8.locator('.register button:has-text("Close")').first().click()
+      await p8.locator('.register[role=dialog]').waitFor({ state: 'detached' })
+      // Typing in a field: the shortcut still works, plain letters do not.
+      await p8.fill('input[type=search], input[placeholder^="Search"]', 'm')
+      if (await p8.locator('.register[role=dialog]').count()) throw new Error('a letter opened the register')
+      await p8.keyboard.press('F1')
+      await p8.waitForFunction(() => (window.__store.emitted ?? []).includes('open-help'))
+      await p8.locator('[role=dialog]:has-text("Help")').first().waitFor()
+    } finally {
+      await ctx8.close()
     }
   })
 

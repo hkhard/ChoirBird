@@ -532,6 +532,11 @@ exports.setup = async function setup(page, dir) {
           ;(window.__listeners[event] ??= []).push(handler)
           return handler
         },
+        // The page's own emit (COND-18: a menu shortcut on Windows).
+        'plugin:event|emit': ({ event, payload }) => {
+          store.emitted = [...(store.emitted ?? []), event]
+          window.__emit(event, payload)
+        },
         // LIB-10: on-device note reading (the harness drives the events).
         convert_status: () => [true, []],
         // NFR-03 device self-test: off unless a test sets __perfSelftest.

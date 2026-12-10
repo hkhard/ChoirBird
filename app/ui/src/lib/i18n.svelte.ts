@@ -736,7 +736,7 @@ const sv = {
   'lang.sv': 'Svenska',
   'lang.en': 'English',
   'meta.keyHint': 'F-dur',
-  'first.title': 'Kom igång med ChoirBird',
+  'first.title': 'Kom igång med {app}',
   'first.body': 'Här samlar du dina noter. Så lägger du till dem:',
   'first.import': 'Tryck på Importera och välj MusicXML-, MXL- eller PDF-filer.',
   'first.share': 'Skicka en fil med AirDrop, eller välj ”Öppna i ChoirBird” i en annan app.',
@@ -744,6 +744,10 @@ const sv = {
   // Android wording for the same texts (t() picks the .android key there).
   'first.share.android': 'I Importera › Från filer kan du också välja filer direkt från Google Drive.',
   'first.files.android': 'Ladda ner noterna till telefonen och tryck på Importera › Från filer, där du hittar dem under Nedladdningar.',
+  // Mac and Windows: no AirDrop, no Files app, a mouse (t() picks .desktop).
+  'first.import.desktop': 'Klicka på Importera och välj MusicXML-, MXL- eller PDF-filer, eller ett forScore-bibliotek.',
+  'first.share.desktop': '',
+  'first.files.desktop': '',
   'backup.hint.android': 'Allt i ditt bibliotek i en fil: noter, PDF:er, anteckningar, listor och mixar. Spara den i Google Drive eller på en dator.',
   'sync.hint.android': 'Välj en mapp i Google Drive eller OneDrive. Noter, anteckningar, listor och mixar hålls lika på alla dina enheter som använder samma mapp.',
   'tr.exported.android': 'Klart: {n} fil(er) sparade i ChoirBird.',
@@ -798,6 +802,7 @@ const sv = {
   'reg.empty': 'Registret är tomt. Lägg till personer eller importera din lista från Excel, eller lägg till de som har appen.',
   'reg.noHits': 'Ingen matchar.',
   'reg.count': '{n} personer',
+  'reg.countOne': '1 person',
   'reg.colName': 'Namn',
   'reg.colPart': 'Stämma',
   'reg.colPhone': 'Telefon',
@@ -844,6 +849,7 @@ const sv = {
   'reg.groupDeleted': '{name} borttagen.',
   'reg.groupDeleteAsk': 'Ta bort gruppen {name}?',
   'reg.groupDeleteAskN': 'Ta bort gruppen {name}? De {n} personerna i den finns kvar i registret, men inte i gruppen.',
+  'reg.groupDeleteAskOne': 'Ta bort gruppen {name}? Personen i den finns kvar i registret, men inte i gruppen.',
   'reg.groupsAdded': '{n} grupper tillagda.',
   'reg.newGroup': '+ Ny grupp',
   'reg.suggested': 'Lägg till vanliga grupper',
@@ -1657,13 +1663,16 @@ const en: Record<Key, string> = {
   'lang.sv': 'Svenska',
   'lang.en': 'English',
   'meta.keyHint': 'F major',
-  'first.title': 'Getting started with ChoirBird',
+  'first.title': 'Getting started with {app}',
   'first.body': 'This is where your scores live. To add some:',
   'first.import': 'Tap Import and pick MusicXML, MXL or PDF files.',
   'first.share': 'Send a file with AirDrop, or choose “Open in ChoirBird” in another app.',
   'first.files': 'Put files in the Files app under On My {device} › ChoirBird.',
   'first.share.android': 'In Import › From files you can also pick files straight from Google Drive.',
   'first.files.android': 'Download the music to your phone, then tap Import › From files and find it under Downloads.',
+  'first.import.desktop': 'Click Import and pick MusicXML, MXL or PDF files, or a forScore library.',
+  'first.share.desktop': '',
+  'first.files.desktop': '',
   'backup.hint.android': 'Everything in your library in one file: scores, PDFs, notes, setlists and mixes. Save it to Google Drive or a computer.',
   'sync.hint.android': 'Choose a folder in Google Drive or OneDrive. Scores, notes, setlists and mixes stay the same on every device using that folder.',
   'tr.exported.android': 'Done: {n} file(s) saved in ChoirBird.',
@@ -1718,6 +1727,7 @@ const en: Record<Key, string> = {
   'reg.empty': 'The register is empty. Add people or import your list from Excel, or add the ones who have the app.',
   'reg.noHits': 'Nobody matches.',
   'reg.count': '{n} people',
+  'reg.countOne': '1 person',
   'reg.colName': 'Name',
   'reg.colPart': 'Part',
   'reg.colPhone': 'Phone',
@@ -1764,6 +1774,7 @@ const en: Record<Key, string> = {
   'reg.groupDeleted': '{name} removed.',
   'reg.groupDeleteAsk': 'Remove the group {name}?',
   'reg.groupDeleteAskN': 'Remove the group {name}? The {n} people in it stay in the register, but not in the group.',
+  'reg.groupDeleteAskOne': 'Remove the group {name}? The person in it stays in the register, but not in the group.',
   'reg.groupsAdded': '{n} groups added.',
   'reg.newGroup': '+ New group',
   'reg.suggested': 'Add the usual groups',
@@ -1861,6 +1872,12 @@ export type { Topic, TourStep, Block, Ctx as HelpCtx } from './helpText'
 
 export const android = typeof navigator !== 'undefined' && /Android/.test(navigator.userAgent)
 
+/** A Mac or Windows computer, not an iPad (which says Macintosh with touch). */
+export const desktop =
+  typeof navigator !== 'undefined' &&
+  !android &&
+  (/Windows/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints <= 1))
+
 /** A file input's `accept` list. Android's picker filters by MIME type and
  *  greys out files it has no type for (.mxl, .musicxml, .cantorbackup), so
  *  there every file can be picked and the import says if one is wrong. */
@@ -1885,6 +1902,10 @@ export function t(key: Key, vars?: Record<string, string | number>): string {
   // Apple names (iPhone, AirDrop, iCloud, the Files app) never show there.
   if (android) {
     const alt = `${key}.android` as Key
+    if (alt in sv) key = alt
+  } else if (desktop) {
+    // Mac and Windows: "<key>.desktop" wins the same way (Click, not Tap).
+    const alt = `${key}.desktop` as Key
     if (alt in sv) key = alt
   }
   let s = dicts[i18n.lang][key] ?? sv[key] ?? key

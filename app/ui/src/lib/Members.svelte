@@ -370,7 +370,7 @@
     <button onclick={saveTemplate}>{t('reg.template')}</button>
     <button onclick={exportCsv} disabled={!people.length}>{t('reg.export')}</button>
     <button onclick={mailShown} disabled={!shown.length}>{t('reg.mail', { n: shown.length })}</button>
-    <span class="count">{t('reg.count', { n: shown.length })}</span>
+    <span class="count">{t(shown.length === 1 ? 'reg.countOne' : 'reg.count', { n: shown.length })}</span>
   </div>
   {/if}
 

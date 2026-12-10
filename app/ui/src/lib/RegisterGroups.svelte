@@ -87,7 +87,7 @@
 
   async function removeGroup(g: Group) {
     const n = inGroup(g).length
-    if (!(await confirmBox(t(n ? 'reg.groupDeleteAskN' : 'reg.groupDeleteAsk', { name: g.name, n })))) return
+    if (!(await confirmBox(t(n === 1 ? 'reg.groupDeleteAskOne' : n ? 'reg.groupDeleteAskN' : 'reg.groupDeleteAsk', { name: g.name, n })))) return
     try {
       await api.registerDeleteGroup(g.id)
       await reload()
