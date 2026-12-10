@@ -402,6 +402,11 @@ export const api = {
   registerTemplate: (lang: string, path: string | null = null) => invoke<string | null>('register_template', { lang, path }),
   /** COND-23: put the choir's ChoirBird members into the register. */
   registerGroups: () => invoke<Group[]>('register_groups'),
+  /** COND-23: a person in a window of their own ('' id: a new person in `choir`). */
+  registerOpenWindow: (id: string, choir: string, title: string) => invoke<void>('register_open_window', { id, choir, title }),
+  /** COND-23: close this person window. */
+  registerCloseWindow: () => invoke<void>('register_close_window'),
+  registerWindowTitle: (title: string) => invoke<void>('register_window_title', { title }),
   registerSaveGroup: (group: Group) => invoke<Group>('register_save_group', { group }),
   registerDeleteGroup: (id: string) => invoke<number>('register_delete_group', { id }),
   registerAddSuggestedGroups: (choir: string, lang: string) => invoke<Group[]>('register_add_suggested_groups', { choir, lang }),

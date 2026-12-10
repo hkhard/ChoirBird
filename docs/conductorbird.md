@@ -249,11 +249,14 @@ role; "Email those shown" then mails just them. The Excel column "Groups
 and roles" ("Styrelse (Ordförande), Festkommitté") is exported and, on
 import, makes missing groups and roles.
 
-A person opens in a card of their own over the register (two columns:
-details beside groups, notes and dates). Several cards can be open; each
-is dragged by its title bar, or moved with its handle and the arrow keys,
-comes to the front when touched, and Escape closes the front one. On a
-narrow window the card fills the register.
+A person opens in a native window of their own (`register_open_window`,
+label `person-<id>`, the app at `index.html?person=<id>`), free of the main
+window: several side by side, or on another screen. Two columns: details
+beside groups, notes and dates. Opening someone already open brings their
+window forward. Save, Delete, Cancel or Escape closes it; every save or
+delete emits `register-changed`, and the register (and other person
+windows' group lists) reload. Where there is only one window (iPad), the
+person opens in a movable card over the register instead.
 
 The register has two views (switch at the top, or Conductor > Groups and
 Roles… opens it at Groups):

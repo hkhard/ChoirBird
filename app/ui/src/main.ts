@@ -1,6 +1,7 @@
 import { mount } from 'svelte'
 import './app.css'
 import App from './App.svelte'
+import PersonWindow from './lib/PersonWindow.svelte'
 import { initSkins } from './lib/skins'
 import { applyTextSize } from './lib/i18n.svelte'
 import { initInsets } from './lib/insets'
@@ -18,8 +19,12 @@ applyTextSize()
 // Dynamic Type changes while the app runs arrive as a resize/visibility change.
 document.addEventListener('visibilitychange', applyTextSize)
 
-const app = mount(App, {
-  target: document.getElementById('app')!,
-})
+// COND-23: a person of the member register in a window of their own.
+const person = new URLSearchParams(location.search).get('person')
+const app = person
+  ? mount(PersonWindow, { target: document.getElementById('app')!, props: { id: person === 'new' ? '' : person, choir: new URLSearchParams(location.search).get('choir') ?? '' } })
+  : mount(App, {
+      target: document.getElementById('app')!,
+    })
 
 export default app

@@ -21,6 +21,7 @@
     onclose,
     onfront,
     onmissingname,
+    windowed = false,
   }: {
     person: Person
     groups: Group[]
@@ -35,6 +36,8 @@
     onclose: () => void
     onfront: () => void
     onmissingname: () => void
+    /** In a window of its own: fills it, and the window is what moves. */
+    windowed?: boolean
   } = $props()
 
   const PARTS = ['S1', 'S2', 'A1', 'A2', 'T1', 'T2', 'B1', 'B2']
@@ -125,16 +128,17 @@
   bind:this={cardEl}
   class="pcard glass"
   class:dragging
-  role="dialog"
+  class:windowed
+  role={windowed ? undefined : 'dialog'}
   aria-labelledby="pc-title-{uid}"
   style="z-index: {z}; --off: {offset}rem; transform: translate({dx}px, {dy}px)"
   onpointerdowncapture={onfront}
   onfocusin={onfront}
 >
-  <div class="titlebar" role="presentation" onpointerdown={down} onpointermove={move} onpointerup={up} onpointercancel={up}>
-    <button type="button" class="grip" aria-label={t('reg.moveCard', { name: title })} title={t('reg.moveCardHint')} onkeydown={arrows}>⠿</button>
+  <div class="titlebar" role="presentation" onpointerdown={windowed ? undefined : down} onpointermove={move} onpointerup={up} onpointercancel={up}>
+    {#if !windowed}<button type="button" class="grip" aria-label={t('reg.moveCard', { name: title })} title={t('reg.moveCardHint')} onkeydown={arrows}>⠿</button>{/if}
     <h3 id="pc-title-{uid}">{title}</h3>
-    <button type="button" class="x" onclick={onclose} aria-label={t('reg.closeCard', { name: title })}>×</button>
+    {#if !windowed}<button type="button" class="x" onclick={onclose} aria-label={t('reg.closeCard', { name: title })}>×</button>{/if}
   </div>
   <form class="form" onsubmit={submit} aria-label={person.id ? t('reg.edit', { name: person.name }) : t('reg.new')}>
     <div class="cols">
@@ -353,9 +357,26 @@
     background: var(--accent);
     color: var(--accent-ink);
   }
+  /* In a window of its own: the window is the card. */
+  .pcard.windowed {
+    position: static;
+    width: auto;
+    max-height: none;
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
+    transform: none !important;
+  }
+  .windowed .titlebar {
+    cursor: default;
+    padding: 0.75rem 1rem 0.5rem;
+  }
+  .windowed h3 {
+    font-size: 1.375rem;
+  }
   /* Narrow window: the card fills the register and stays put. */
   @media (max-width: 52rem) {
-    .pcard {
+    .pcard:not(.windowed) {
       inset: 0.5rem;
       top: 0.5rem;
       left: 0.5rem;

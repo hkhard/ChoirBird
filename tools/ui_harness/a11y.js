@@ -182,6 +182,18 @@ const SCREENS = [
     }
     await p.waitForSelector('.register form fieldset.grps')
   }],
+  // COND-23: a person in a window of their own (the app at ?person=<id>).
+  ['conductor-person-window', async (p) => {
+    await p.evaluate(() => {
+      window.__store.conductor = { registered: true, server: 'https://ch.example', name: 'Hans', email: 'h@example.org', public_key: 'PK', choirs: [{ choir_id: 'ch1', name: 'Kören', folder: null }] }
+      window.__store.register = [{ id: '00000000000000a1', choir: 'ch1', name: 'Anna Ek', part: 'S1', phone: '', email: 'anna@example.se', street: '', postcode: '', city: '', birthday: '', since: '', status: 'active', notes: '', member_id: '', groups: [{ group: '00000000000000g1', role: 'Ordförande' }], updated: 1 }]
+      window.__store.groups = [{ id: '00000000000000g1', choir: 'ch1', name: 'Styrelse', roles: ['Ordförande', 'Sekreterare'], updated: 1 }]
+    })
+    const url = new URL(p.url())
+    url.search = '?person=00000000000000a1'
+    await p.goto(url.href)
+    await p.waitForSelector('main.pwin fieldset.grps')
+  }],
   // COND-23: the register's groups and roles (board, committees).
   ['conductor-register-groups', async (p) => {
     await p.evaluate(() => {

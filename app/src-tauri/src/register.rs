@@ -6,7 +6,13 @@
 use crate::Paths;
 use cantor_choir::register::{self, Group, Person};
 use serde::Serialize;
-use tauri::State;
+use tauri::{AppHandle, Emitter, State};
+
+/// Tells every window (the register and any person windows) that the
+/// register changed, so each shows the files as they are now.
+fn changed(app: &AppHandle) {
+    let _ = app.emit("register-changed", ());
+}
 
 fn need_conductor() -> Result<(), String> {
     if crate::choir::is_conductor() {
@@ -30,15 +36,134 @@ pub fn register_list(paths: State<'_, Paths>) -> Result<Vec<Person>, String> {
 }
 
 #[tauri::command]
-pub fn register_save(person: Person, paths: State<'_, Paths>) -> Result<Person, String> {
+pub fn register_save(
+    person: Person,
+    paths: State<'_, Paths>,
+    app: AppHandle,
+) -> Result<Person, String> {
     need_conductor()?;
-    register::save(&paths.user, person, now())
+    let saved = register::save(&paths.user, person, now())?;
+    changed(&app);
+    Ok(saved)
 }
 
 #[tauri::command]
-pub fn register_delete(id: String, paths: State<'_, Paths>) -> Result<(), String> {
+pub fn register_delete(id: String, paths: State<'_, Paths>, app: AppHandle) -> Result<(), String> {
     need_conductor()?;
-    register::delete(&paths.user, &id)
+    register::delete(&paths.user, &id)?;
+    changed(&app);
+    Ok(())
+}
+
+/// The window label for a person: `person-<id>`, or a fresh one for a new
+/// person. Ids are hex, so the label is always a valid window label.
+pub fn person_window_label(id: &str, nonce: u64) -> String {
+    if id.is_empty() {
+        format!("person-new-{nonce}")
+    } else {
+        format!(
+            "person-{}",
+            id.chars()
+                .filter(|c| c.is_ascii_alphanumeric())
+                .collect::<String>()
+        )
+    }
+}
+
+/// The page a person window loads: the app with `?person=` (and the choir
+/// a new person starts in).
+pub fn person_window_url(id: &str, choir: &str) -> String {
+    let enc = |s: &str| {
+        s.bytes()
+            .map(|b| {
+                if b.is_ascii_alphanumeric() || b == b'-' || b == b'_' {
+                    (b as char).to_string()
+                } else {
+                    format!("%{b:02X}")
+                }
+            })
+            .collect::<String>()
+    };
+    if id.is_empty() {
+        format!("index.html?person=new&choir={}", enc(choir))
+    } else {
+        format!("index.html?person={}", enc(id))
+    }
+}
+
+/// Opens a person in a window of their own, independent of the main
+/// window: it can be moved anywhere, beside other people, onto another
+/// screen. Opening someone already open brings their window to the front.
+/// `id` '' is a new person, in choir `choir`. Async: building a window
+/// inside a synchronous command waits on the main thread, which is busy
+/// running the command (a deadlock).
+#[tauri::command]
+pub async fn register_open_window(
+    id: String,
+    choir: String,
+    title: String,
+    app: AppHandle,
+) -> Result<(), String> {
+    need_conductor()?;
+    #[cfg(desktop)]
+    {
+        use tauri::Manager;
+        let label = person_window_label(&id, now_nanos());
+        if let Some(w) = app.get_webview_window(&label) {
+            let _ = w.unminimize();
+            let _ = w.show();
+            return w.set_focus().map_err(|e| e.to_string());
+        }
+        tauri::WebviewWindowBuilder::new(
+            &app,
+            label,
+            tauri::WebviewUrl::App(person_window_url(&id, &choir).into()),
+        )
+        .title(title)
+        .inner_size(860.0, 720.0)
+        .min_inner_size(420.0, 360.0)
+        .resizable(true)
+        .build()
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+    }
+    #[cfg(mobile)]
+    {
+        let _ = (id, choir, title, app);
+        Err("one window only on this device".into())
+    }
+}
+
+#[cfg(desktop)]
+fn now_nanos() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0)
+}
+
+/// Closes the person window that asks (after Save, Cancel or Delete).
+#[tauri::command]
+pub fn register_close_window(window: tauri::WebviewWindow) -> Result<(), String> {
+    if !window.label().starts_with("person-") {
+        return Err("not a person window".into());
+    }
+    window.destroy().map_err(|e| e.to_string())
+}
+
+/// Sets a person window's title (their name, as it is typed).
+#[tauri::command]
+pub fn register_window_title(title: String, window: tauri::WebviewWindow) -> Result<(), String> {
+    if !window.label().starts_with("person-") {
+        return Ok(());
+    }
+    #[cfg(desktop)]
+    return window.set_title(&title).map_err(|e| e.to_string());
+    #[cfg(mobile)]
+    {
+        let _ = title;
+        Ok(())
+    }
 }
 
 /// What an import did.
@@ -252,16 +377,28 @@ pub fn register_groups(paths: State<'_, Paths>) -> Result<Vec<Group>, String> {
 }
 
 #[tauri::command]
-pub fn register_save_group(group: Group, paths: State<'_, Paths>) -> Result<Group, String> {
+pub fn register_save_group(
+    group: Group,
+    paths: State<'_, Paths>,
+    app: AppHandle,
+) -> Result<Group, String> {
     need_conductor()?;
-    register::save_group(&paths.user, group, now())
+    let g = register::save_group(&paths.user, group, now())?;
+    changed(&app);
+    Ok(g)
 }
 
 /// Remove a group and everyone's place in it; how many people were in it.
 #[tauri::command]
-pub fn register_delete_group(id: String, paths: State<'_, Paths>) -> Result<usize, String> {
+pub fn register_delete_group(
+    id: String,
+    paths: State<'_, Paths>,
+    app: AppHandle,
+) -> Result<usize, String> {
     need_conductor()?;
-    register::delete_group(&paths.user, &id, now())
+    let n = register::delete_group(&paths.user, &id, now())?;
+    changed(&app);
+    Ok(n)
 }
 
 /// Add the usual groups (board, committees ...) that choir `choir` does
@@ -460,5 +597,31 @@ mod cond_23_from_app {
             .all(|p| p.choir == "sune" && !p.member_id.is_empty()));
         assert_eq!(people[1].part, "B2");
         std::fs::remove_dir_all(lib).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cond_23_a_person_window_is_labelled_by_the_person_and_loads_them() {
+        assert_eq!(
+            person_window_label("00000000000000a1", 7),
+            "person-00000000000000a1"
+        );
+        // Anything that is not a letter or digit is left out of a label.
+        assert_eq!(person_window_label("ab/../c d", 7), "person-abcd");
+        // A new person gets a window of their own each time.
+        assert_eq!(person_window_label("", 7), "person-new-7");
+        assert_ne!(person_window_label("", 7), person_window_label("", 8));
+        assert_eq!(
+            person_window_url("00000000000000a1", "ch1"),
+            "index.html?person=00000000000000a1"
+        );
+        assert_eq!(
+            person_window_url("", "Kör & co"),
+            "index.html?person=new&choir=K%C3%B6r%20%26%20co"
+        );
     }
 }

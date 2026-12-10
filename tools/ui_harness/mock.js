@@ -383,6 +383,19 @@ exports.setup = async function setup(page, dir) {
           store.register = [...(store.register ?? []).filter((x) => x.id !== p.id), p]
           return p
         },
+        // COND-23: a person in a window of their own. Recorded when a test
+        // sets store.personWindows; otherwise "no windows here" (iPad), and
+        // the register opens a card instead.
+        register_open_window: ({ id, choir, title }) => {
+          if (!store.personWindows) throw 'one window only on this device'
+          store.personWindows.push({ id, choir, title })
+        },
+        register_close_window: () => {
+          store.personWindowClosed = (store.personWindowClosed ?? 0) + 1
+        },
+        register_window_title: ({ title }) => {
+          store.personWindowTitle = title
+        },
         register_delete: ({ id }) => {
           store.register = (store.register ?? []).filter((x) => x.id !== id)
         },

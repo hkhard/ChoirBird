@@ -2185,6 +2185,71 @@ const H = Number(process.env.H || 1133)
     })
   })
 
+  await step('cond_23 a person opens in a window of their own, free of the main window, so two people can be side by side', async () => {
+    await setEdition('conductor')
+    await page.evaluate(() => {
+      window.__store.conductor = { registered: true, server: 'https://ch.example', name: 'Hans', email: 'h@example.org', account_email: 'h@example.org', role: 'owner', public_key: 'PK', fingerprint: 'K7QM-2XPA', choirs: [{ choir_id: 'ch1', name: 'Sune', folder: null, local: false }] }
+      window.__store.roster = { members: [], invites: [] }
+      const base = { choir: 'ch1', phone: '', email: '', street: '', postcode: '', city: '', birthday: '', since: '', status: 'active', notes: '', member_id: '', updated: 1 }
+      window.__store.register = [
+        { ...base, id: '00000000000000a1', name: 'Anna Ek', part: 'S1', groups: [{ group: '00000000000000g1', role: 'Chairman' }] },
+        { ...base, id: '00000000000000b2', name: 'Bo Ström', part: 'B2', groups: [] },
+      ]
+      window.__store.groups = [{ id: '00000000000000g1', choir: 'ch1', name: 'Board', roles: ['Chairman', 'Secretary'], updated: 1 }]
+      window.__store.personWindows = []
+      window.__store.personWindowClosed = 0
+    })
+    await page.reload()
+    await page.waitForSelector('.splash', { state: 'detached' })
+    await menu('members')
+    const reg = page.locator('.register[role=dialog]')
+    await reg.locator('button.name >> text=Anna Ek').click()
+    await reg.locator('button.name >> text=Bo Ström').click()
+    await reg.locator('button:has-text("+ Add person")').click()
+    const wins = await page.evaluate(() => window.__store.personWindows)
+    if (JSON.stringify(wins.map((w) => [w.id, w.choir, w.title])) !== JSON.stringify([['00000000000000a1', 'ch1', 'Anna Ek'], ['00000000000000b2', 'ch1', 'Bo Ström'], ['', 'ch1', 'New person']])) throw new Error('windows ' + JSON.stringify(wins))
+    if (await reg.locator('.pcard').count()) throw new Error('a card opened in the main window too')
+    // The person window: the app at ?person=<id>, the whole window is the person.
+    const url = new URL(process.env.CANTOR_UI_URL || 'http://localhost:5173/')
+    url.search = '?person=00000000000000a1'
+    await page.goto(url.href)
+    const win = page.locator('main.pwin')
+    await win.locator('form.form').waitFor()
+    if ((await win.locator('label:has-text("Name") input').inputValue()) !== 'Anna Ek') throw new Error('not Anna')
+    if ((await win.locator('fieldset.grps label:has-text("Board") select').inputValue()) !== 'Chairman') throw new Error('role')
+    if (await win.locator('button.grip').count()) throw new Error('a move handle in a window')
+    if ((await page.evaluate(() => window.__store.personWindowTitle)) !== 'Anna Ek') throw new Error('window title')
+    await shot('96-person-window')
+    await win.locator('label:has-text("City") input').fill('Malmö')
+    await win.locator('button[type=submit]').click()
+    await page.waitForFunction(() => window.__store.personWindowClosed === 1)
+    if ((await page.evaluate(() => window.__store.register.find((p) => p.id === '00000000000000a1').city)) !== 'Malmö') throw new Error('not saved')
+    // A new person's window starts in the choir it was opened from.
+    url.search = '?person=new&choir=ch1'
+    await page.goto(url.href)
+    await win.locator('button[type=submit]').click()
+    await win.locator('[role=status] >> text=Type a name.').waitFor()
+    await win.locator('label:has-text("Name") input').fill('Dan Ny')
+    await win.locator('button[type=submit]').click()
+    await page.waitForFunction(() => window.__store.personWindowClosed === 2)
+    const dan = await page.evaluate(() => window.__store.register.find((p) => p.name === 'Dan Ny'))
+    if (!dan || dan.choir !== 'ch1') throw new Error('new person ' + JSON.stringify(dan))
+    // Escape closes the window.
+    url.search = '?person=00000000000000b2'
+    await page.goto(url.href)
+    await win.locator('form.form').waitFor()
+    await page.keyboard.press('Escape')
+    await page.waitForFunction(() => window.__store.personWindowClosed === 3)
+    await page.evaluate(() => {
+      delete window.__store.personWindows
+      window.__store.register = []
+      window.__store.groups = []
+    })
+    url.search = ''
+    await page.goto(url.href)
+    await page.waitForSelector('.splash', { state: 'detached' })
+  })
+
   await step('cond_23 the register: an Excel template, the choir\'s app members in one click, and setlists under the choir they belong to', async () => {
     await setEdition('conductor')
     await page.evaluate(() => {

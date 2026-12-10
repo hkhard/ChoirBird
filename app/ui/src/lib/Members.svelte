@@ -9,6 +9,8 @@
   import { invoke } from '@tauri-apps/api/core'
   import RegisterGroups from './RegisterGroups.svelte'
   import PersonCard from './PersonCard.svelte'
+  import { listen } from '@tauri-apps/api/event'
+  import { onDestroy } from 'svelte'
 
   let { onclose, initialView = 'members' }: { onclose: () => void; initialView?: 'members' | 'groups' } = $props()
   /** Members (the list) or Groups (board, committees ... with their roles). */
@@ -67,6 +69,9 @@
   }
 
   load().catch((e) => say(String(e), true))
+  // A person window saved or deleted someone: show the register as it is.
+  const unlisten = listen('register-changed', () => load().catch(() => {})).catch(() => undefined)
+  onDestroy(() => void unlisten.then((u) => u?.()))
   loadInfo().catch(() => {})
 
   /** Sort key as in `cantor_choir::register::part_rank`. */
@@ -166,9 +171,21 @@
     }
   }
 
-  /** Opens a person in a card, or brings their open card to the front. */
-  function open(p: Person | null) {
+  /** Opens a person in a window of their own (free of this one: side by
+   * side, another screen), or brings theirs to the front. Where there is
+   * only one window (iPad), in a card over the register instead. */
+  async function open(p: Person | null) {
     say('')
+    const c = choir && choir !== NO_CHOIR ? choir : (info?.choirs[0]?.choir_id ?? '')
+    try {
+      await api.registerOpenWindow(p?.id ?? '', p?.choir ?? c, p?.name ?? t('reg.new'))
+      return
+    } catch {
+      // No windows here: a card.
+    }
+    openCard(p)
+  }
+  function openCard(p: Person | null) {
     const there = p && cards.find((c) => c.person.id === p.id)
     if (there) return front(there.key)
     const offset = (cards.length % 6) * 1.5
