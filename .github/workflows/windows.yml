@@ -52,3 +52,35 @@ jobs:
           name: ConductorBird-windows-installer
           path: app/src-tauri/target/release/bundle/nsis/*.exe
           retention-days: 14
+
+  # COND-18: Windows on Arm (Snapdragon laptops, Windows VMs on Apple
+  # silicon) gets a native installer rather than x64 under emulation.
+  installer-arm64:
+    if: github.repository == 'hkhard/ChoirBird'
+    runs-on: windows-latest
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - name: UI build
+        working-directory: app/ui
+        run: |
+          npm ci
+          npm run build
+      - name: Installer (unsigned, arm64)
+        working-directory: app/src-tauri
+        shell: bash
+        run: |
+          rustup target add aarch64-pc-windows-msvc
+          mkdir -p resources/scores
+          npx --yes @tauri-apps/cli@2 build --features conductor --config tauri.conductor.conf.json --bundles nsis --target aarch64-pc-windows-msvc
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ConductorBird-windows-arm64-installer
+          path: app/src-tauri/target/aarch64-pc-windows-msvc/release/bundle/nsis/*.exe
+          retention-days: 14
