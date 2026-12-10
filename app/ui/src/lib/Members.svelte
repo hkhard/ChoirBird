@@ -8,12 +8,12 @@
   import { confirmBox, dialog } from './prompts.svelte'
   import { invoke } from '@tauri-apps/api/core'
   import RegisterGroups from './RegisterGroups.svelte'
+  import PersonCard from './PersonCard.svelte'
 
   let { onclose, initialView = 'members' }: { onclose: () => void; initialView?: 'members' | 'groups' } = $props()
   /** Members (the list) or Groups (board, committees ... with their roles). */
   let view: 'members' | 'groups' = $state(untrack(() => initialView))
 
-  const PARTS = ['S1', 'S2', 'A1', 'A2', 'T1', 'T2', 'B1', 'B2']
   const NO_CHOIR = '-'
   /** The part filter for people with no part (`part` '' means all parts). */
   const NO_PART = '\u0000'
@@ -23,7 +23,6 @@
   let allGroups: Group[] = $state([])
   /** The group filter ('' none): shows the group's people by role. */
   let grp = $state('')
-  const NOT_IN = '\u0001'
   let info: ConductorInfo | null = $state(null)
   /** Server choirs' rosters (who joined in ChoirBird), by choir id. */
   let rosters: Record<string, Roster> = $state({})
@@ -37,9 +36,11 @@
   let part = $state('')
   let showAll = $state(false)
 
-  /** The person being edited (a copy), or null. */
-  let edit: Person | null = $state(null)
-  let nameEl: HTMLInputElement | undefined = $state()
+  /** People open in cards of their own (several at once), by key. */
+  type Card = { key: number; person: Person; z: number; offset: number }
+  let cards: Card[] = $state([])
+  let nextKey = 1
+  let topZ = 50
 
   function say(m: string, bad = false) {
     msg = m
@@ -136,20 +137,6 @@
       .join(', ')
   }
 
-  // ---- the person's groups in the form
-  const formGroups = $derived(edit ? allGroups.filter((g) => g.choir === edit!.choir) : [])
-  function roleOf(id: string) {
-    const m = edit?.groups.find((x) => x.group === id)
-    return m ? m.role : NOT_IN
-  }
-  function setRole(id: string, role: string) {
-    if (!edit) return
-    const rest = edit.groups.filter((x) => x.group !== id)
-    edit.groups = role === NOT_IN ? rest : [...rest, { group: id, role }]
-  }
-
-
-
   /** The ChoirBird member this person is (linked, or the same name). */
   function appMember(p: Person) {
     const r = rosters[p.choir]
@@ -179,38 +166,46 @@
     }
   }
 
+  /** Opens a person in a card, or brings their open card to the front. */
   function open(p: Person | null) {
-    edit = p ? { ...p, groups: p.groups.map((m) => ({ ...m })) } : blank()
     say('')
-    queueMicrotask(() => nameEl?.focus())
+    const there = p && cards.find((c) => c.person.id === p.id)
+    if (there) return front(there.key)
+    const offset = (cards.length % 6) * 1.5
+    cards.push({ key: nextKey++, person: p ? { ...p, groups: p.groups.map((m) => ({ ...m })) } : blank(), z: ++topZ, offset })
   }
+  function front(key: number) {
+    const c = cards.find((c) => c.key === key)
+    if (c && c.z !== topZ) c.z = ++topZ
+  }
+  let regEl: HTMLElement | undefined = $state()
+  function closeCard(key: number) {
+    cards = cards.filter((c) => c.key !== key)
+    // Focus back to the register, so Escape and Tab go on from there.
+    queueMicrotask(() => regEl?.focus())
+  }
+  const openIds = $derived(new Set(cards.map((c) => c.person.id).filter(Boolean)))
 
-  async function save() {
-    if (!edit) return
-    if (!edit.name.trim()) {
-      say(t('reg.needName'), true)
-      nameEl?.focus()
-      return
-    }
+  async function save(key: number, p: Person) {
     // Link to the ChoirBird member of the same name, once.
-    if (!edit.member_id) edit.member_id = appMember(edit)?.member_id ?? ''
+    if (!p.member_id) p.member_id = appMember(p)?.member_id ?? ''
     try {
-      const saved = await api.registerSave($state.snapshot(edit) as Person)
+      const saved = await api.registerSave(p)
       await load()
-      edit = null
+      closeCard(key)
       say(t('reg.saved', { name: saved.name }))
     } catch (e) {
       say(String(e), true)
     }
   }
 
-  async function remove(who: Person | null = edit) {
-    if (!who?.id) return
+  async function remove(who: Person) {
+    if (!who.id) return
     const name = who.name
     if (!(await confirmBox(t('reg.deleteAsk', { name })))) return
     try {
       await api.registerDelete(who.id)
-      if (edit?.id === who.id) edit = null
+      cards = cards.filter((c) => c.person.id !== who.id)
       await load()
       say(t('reg.deleted', { name }))
     } catch (e) {
@@ -288,14 +283,16 @@
     // A question (delete?) on top answers its own Escape.
     if (e.key !== 'Escape' || dialog.current) return
     e.stopPropagation()
-    if (edit) edit = null
+    // The card in front closes first (focusing a card brings it to the front).
+    const topCard = cards.reduce<Card | null>((a, c) => (!a || c.z > a.z ? c : a), null)
+    if (topCard) closeCard(topCard.key)
     else onclose()
   }
 </script>
 
 <svelte:window onkeydown={key} />
 <div class="sheetbg" role="presentation" onclick={onclose}></div>
-<div class="register glass" role="dialog" aria-modal="true" aria-labelledby="reg-title" tabindex="-1">
+<div bind:this={regEl} class="register glass" role="dialog" aria-modal="true" aria-labelledby="reg-title" tabindex="-1">
   <header>
     <h2 id="reg-title">{t('reg.title')}</h2>
     <div class="views" role="group" aria-label={t('reg.view')}>
@@ -359,7 +356,7 @@
   </div>
   {/if}
 
-  <div class="body" class:editing={!!edit}>
+  <div class="body">
     {#if view === 'groups'}
       <RegisterGroups choir={choir === NO_CHOIR ? '' : choir} choirs={info?.choirs ?? []} {people} groups={allGroups} reload={load} {say} openPerson={(p) => open(p)} />
     {:else}
@@ -387,7 +384,7 @@
               <tr class="group"><th scope="rowgroup" colspan="8">{label} · {list.length}</th></tr>
               {#each list as m (m.id)}
                 {@const app = appMember(m)}
-                <tr class:sel={edit?.id === m.id} class:off={m.status !== 'active'}>
+                <tr class:sel={openIds.has(m.id)} class:off={m.status !== 'active'}>
                   <td
                     ><button class="name" onclick={() => open(m)} aria-label={t('reg.edit', { name: m.name })}>{m.name}</button
                     >{#if m.status !== 'active'}<span class="st">{t(m.status === 'leave' ? 'reg.leave' : 'reg.former')}</span>{/if}{#if !choir && m.choir}<span class="st">{choirName(m.choir)}</span>{/if}</td
@@ -411,81 +408,25 @@
     </div>
     {/if}
 
-    {#if edit}
-      <form class="form" onsubmit={(e) => (e.preventDefault(), save())} aria-label={edit.id ? t('reg.edit', { name: edit.name }) : t('reg.new')}>
-        <button type="button" class="back link" onclick={() => (edit = null)}>‹ {t('reg.back')}</button>
-        <h3>{edit.id ? edit.name : t('reg.new')}</h3>
-        <label class="col">{t('reg.name')} <input bind:this={nameEl} bind:value={edit.name} autocomplete="off" aria-required="true" /></label>
-        <div class="two">
-          <label class="col"
-            >{t('reg.part')}
-            <input bind:value={edit.part} list="reg-parts" placeholder="S1" aria-describedby="reg-parthint" />
-          </label>
-          <label class="col"
-            >{t('reg.statusLabel')}
-            <select bind:value={edit.status}>
-              <option value="active">{t('reg.active')}</option>
-              <option value="leave">{t('reg.leave')}</option>
-              <option value="former">{t('reg.former')}</option>
-            </select>
-          </label>
-        </div>
-        <p class="hint" id="reg-parthint">{t('reg.partHint')}</p>
-        <datalist id="reg-parts">{#each PARTS as p (p)}<option value={p}></option>{/each}</datalist>
-        {#if info && info.choirs.length}
-          <label class="col"
-            >{t('reg.choir')}
-            <select bind:value={edit.choir}>
-              {#each info.choirs as c (c.choir_id)}<option value={c.choir_id}>{c.name}</option>{/each}
-              <option value="">{t('reg.noChoir')}</option>
-            </select>
-          </label>
-        {/if}
-        {#if formGroups.length}
-          <fieldset class="grps">
-            <legend>{t('reg.groupsRoles')}</legend>
-            {#each formGroups as g (g.id)}
-              <label class="col"
-                >{g.name}
-                <select value={roleOf(g.id)} onchange={(e) => setRole(g.id, e.currentTarget.value)}>
-                  <option value={NOT_IN}>{t('reg.notInGroup')}</option>
-                  <option value="">{t('reg.plainMember')}</option>
-                  {#each g.roles as r (r)}<option value={r}>{r}</option>{/each}
-                </select>
-              </label>
-            {/each}
-          </fieldset>
-        {/if}
-        <div class="two">
-          <label class="col">{t('reg.phone')} <input type="tel" bind:value={edit.phone} autocomplete="off" /></label>
-          <label class="col">{t('reg.email')} <input type="email" bind:value={edit.email} autocomplete="off" /></label>
-        </div>
-        <label class="col">{t('reg.street')} <input bind:value={edit.street} autocomplete="off" /></label>
-        <div class="two">
-          <label class="col">{t('reg.postcode')} <input bind:value={edit.postcode} autocomplete="off" /></label>
-          <label class="col">{t('reg.city')} <input bind:value={edit.city} autocomplete="off" /></label>
-        </div>
-        <div class="two">
-          <label class="col">{t('reg.birthday')} <input bind:value={edit.birthday} placeholder="1980-05-17" autocomplete="off" /></label>
-          <label class="col">{t('reg.since')} <input bind:value={edit.since} placeholder="2019" autocomplete="off" /></label>
-        </div>
-        <label class="col">{t('reg.notes')} <textarea bind:value={edit.notes} rows="3"></textarea></label>
-        {#if edit.id}
-          {@const app = appMember(edit)}
-          <p class="hint">{app ? t('reg.hasAppAs', { device: app.device_name }) : t('reg.noApp')}</p>
-        {/if}
-        <div class="row">
-          <button type="submit" class="primary">{t('common.save')}</button>
-          <button type="button" onclick={() => (edit = null)}>{t('common.cancel')}</button>
-          {#if edit.email}<button type="button" class="link" onclick={() => invoke('conductor_open_mail', { url: `mailto:${encodeURIComponent(edit?.email ?? '')}` })}>{t('reg.mailOne', { name: edit.name })}</button>{/if}
-          <span class="grow"></span>
-          {#if edit.id}<button type="button" class="danger" onclick={() => remove()}>{t('common.delete')}</button>{/if}
-        </div>
-      </form>
-    {/if}
   </div>
 
   {#if msg}<p role="status" class="msg" class:err>{msg}</p>{/if}
+
+  {#each cards as c (c.key)}
+    <PersonCard
+      person={c.person}
+      groups={allGroups}
+      choirs={info?.choirs ?? []}
+      z={c.z}
+      offset={c.offset}
+      appDevice={(p) => appMember(p)?.device_name ?? ''}
+      onsave={(p) => save(c.key, p)}
+      ondelete={(p) => remove(p)}
+      onclose={() => closeCard(c.key)}
+      onfront={() => front(c.key)}
+      onmissingname={() => say(t('reg.needName'), true)}
+    />
+  {/each}
 </div>
 
 <style>
@@ -576,11 +517,7 @@
     grid-template-columns: 1fr;
     gap: 1rem;
   }
-  .body.editing {
-    grid-template-columns: minmax(0, 1fr) minmax(18rem, 26rem);
-  }
-  .list,
-  .form {
+  .list {
     overflow: auto;
     min-height: 0;
   }
@@ -652,18 +589,6 @@
     padding: 2rem 0;
     color: var(--ink-muted);
   }
-  .form {
-    display: flex;
-    flex-direction: column;
-    gap: 0.5rem;
-    padding: 0.75rem;
-    border-radius: 0.875rem;
-    border: 1px solid var(--glass-border);
-  }
-  .two {
-    display: flex;
-    gap: 0.5rem;
-  }
   /* COND-23: groups besides the parts, and the person's roles. */
   /* Members | Groups */
   .views {
@@ -706,20 +631,6 @@
     font-size: 0.8125rem;
     color: var(--ink-muted);
   }
-  fieldset.grps {
-    border: 1px solid var(--glass-border);
-    border-radius: 0.75rem;
-    padding: 0.5rem 0.75rem 0.75rem;
-    margin: 0.25rem 0;
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr));
-    gap: 0.5rem;
-  }
-  fieldset.grps legend {
-    font-size: 0.8125rem;
-    font-weight: 600;
-    padding: 0 0.25rem;
-  }
   .gcard {
     display: flex;
     flex-direction: column;
@@ -728,34 +639,25 @@
     border-radius: 0.75rem;
     border: 1px solid var(--glass-border);
   }
-  .grow {
-    flex: 1;
-  }
-  .back {
-    display: none;
-    align-self: flex-start;
-  }
   button.primary {
     background: var(--accent);
     color: var(--accent-ink);
   }
+  /* Above the person cards, so their messages are seen. */
   .msg {
     font-size: 0.875rem;
+    position: relative;
+    z-index: 999;
+    align-self: flex-start;
+    padding: 0.25rem 0.625rem;
+    border-radius: 0.5rem;
+    background: var(--bg);
   }
   .msg.err {
     color: var(--danger, #b00020);
   }
   /* Narrow window: the form takes the place of the list. */
   @media (max-width: 52rem) {
-    .body.editing {
-      grid-template-columns: 1fr;
-    }
-    .body.editing .list {
-      display: none;
-    }
-    .back {
-      display: inline-block;
-    }
     .wide {
       display: none;
     }

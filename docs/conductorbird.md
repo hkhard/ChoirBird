@@ -239,13 +239,21 @@ ones who have the app**, which puts the choir's ChoirBird members (the
 roster) into the register with name, part and the member link, once.
 Groups and roles (2026-12-10): besides the voice parts, each choir can
 have groups the conductor sets up (board, party committee, section leaders
-...; "Add the usual groups" gives a Swedish or English starting set), each
+...; "Add the usual groups" gives a Swedish or English starting set, shown
+in the register only while the choir has no groups, and afterwards in
+Conductor Settings > Choirs, "Create the usual groups ..."), each
 with its own ordered roles (Chairman, Secretary ...). A person has one role
 per group (or is a plain member). One file per group in `Members/Groups/`,
 so groups sync and merge like people. Choosing a group lists its people by
 role; "Email those shown" then mails just them. The Excel column "Groups
 and roles" ("Styrelse (Ordförande), Festkommitté") is exported and, on
 import, makes missing groups and roles.
+
+A person opens in a card of their own over the register (two columns:
+details beside groups, notes and dates). Several cards can be open; each
+is dragged by its title bar, or moved with its handle and the arrow keys,
+comes to the front when touched, and Escape closes the front one. On a
+narrow window the card fills the register.
 
 The register has two views (switch at the top, or Conductor > Groups and
 Roles… opens it at Groups):

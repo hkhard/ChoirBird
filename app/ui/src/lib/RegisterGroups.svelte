@@ -149,7 +149,8 @@
       <div class="top">
         <h3 id="rg-{c.choir_id}" class:sr={!many}>{many ? c.name : t('reg.groupsOf', { choir: c.name })}</h3>
         <button class="primary" onclick={() => startNew(c.choir_id)}>{t('reg.newGroup')}</button>
-        <button onclick={() => addSuggested(c.choir_id)}>{t('reg.suggested')}</button>
+        <!-- Only until the choir has groups; later in Conductor Settings › Choirs. -->
+        {#if !gs.length}<button onclick={() => addSuggested(c.choir_id)}>{t('reg.suggested')}</button>{/if}
       </div>
       {#if editing && !editing.id && editing.choir === c.choir_id}
         {@render editor()}

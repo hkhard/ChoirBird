@@ -308,6 +308,14 @@
       await load()
       msg = t('cfg.choirMade', { choir: c.name })
     })
+  // COND-23: the member register's usual groups (board, committees ...)
+  // for a choir; the register itself offers this only until it has groups.
+  const usualGroups = (choir: string, name: string) =>
+    run(async () => {
+      if (!(await confirmBox(t('cfg.usualGroupsAsk', { choir: name })))) return
+      const added = await api.registerAddSuggestedGroups(choir, i18n.lang)
+      msg = added.length ? t('cfg.usualGroupsMade', { n: added.length, choir: name, list: added.map((g) => g.name).join(', ') }) : t('cfg.usualGroupsNone', { choir: name })
+    })
   const createLocal = () =>
     run(async () => {
       if (!info?.name && name.trim()) info = await api.conductorSetName(name.trim())
@@ -641,6 +649,18 @@
       <div class="actions">
         <button disabled={busy || !local.name.trim() || !local.folder.trim() || !(info.name || name.trim())} onclick={createLocal}>{t('cond.localCreate')}</button>
       </div>
+      {#if info.choirs.length}
+        <h4>{t('cfg.registerTitle')}</h4>
+        <div class="group register-groups">
+          {#each info.choirs as c (c.choir_id)}
+            <div class="item choirrow">
+              <span><b>{c.name}</b></span>
+              <button disabled={busy} onclick={() => usualGroups(c.choir_id, c.name)} aria-label={t('cfg.usualGroupsFor', { choir: c.name })}>{t('cfg.usualGroups')}</button>
+            </div>
+          {/each}
+        </div>
+        <p class="foot">{t('cfg.registerHint')}</p>
+      {/if}
       <h4>{t('cfg.transferTitle')}</h4>
       <div class="group">
         <div class="item"><span>{t('cfg.transferFrom')}</span><button disabled={busy} onclick={copyTransfer}>{t('cfg.transferCopy')}</button></div>

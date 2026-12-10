@@ -2043,6 +2043,8 @@ const H = Number(process.env.H || 1133)
     // Create: the usual groups, and one of the conductor's own.
     await gv.locator('button:has-text("Add the usual groups")').click()
     await reg.locator('[role=status] >> text=3 groups added.').waitFor()
+    // Once there are groups, the usual ones are made in Conductor Settings › Choirs.
+    if (await gv.locator('button:has-text("Add the usual groups")').count()) throw new Error('usual groups still offered')
     await gv.locator('button:has-text("+ New group")').click()
     const ged = gv.locator('form.gedit')
     await ged.locator('button[type=submit]').click()
@@ -2089,11 +2091,50 @@ const H = Number(process.env.H || 1133)
     await board.locator('button[aria-label="Email the group Board"]').click()
     const mail = await page.evaluate(() => window.__store.mailOpened)
     if (!mail.includes('anna%40') || mail.includes('bo%40') || mail.includes('cia%40')) throw new Error('board mail ' + mail)
-    // A name opens the person, with their roles.
+    // A name opens the person in a card of their own, with their roles.
     await board.locator('button.name >> text=Anna Ek').click()
     const form = reg.locator('form.form')
     if ((await form.locator('fieldset.grps label:has-text("Board") select').inputValue()) !== 'Chairman') throw new Error('form role')
+    // A narrow window (iPad upright): the card fills the register.
     await form.locator('button:has-text("Cancel")').click()
+    // A wide window: the card in two columns, details beside the groups;
+    // cards are their own, several open, each moved on its own.
+    const vp = page.viewportSize()
+    await page.setViewportSize({ width: 1366, height: 1024 })
+    await board.locator('button.name >> text=Anna Ek').click()
+    const [c1, c2] = await Promise.all(['.col1', '.col2'].map((c) => reg.locator('.pcard ' + c).boundingBox()))
+    if (!(c2.x > c1.x + c1.width - 1)) throw new Error('card is not in two columns')
+    await reg.locator('.views button:has-text("Members")').click()
+    await reg.locator('tbody button.name >> text=Cia Ås').dispatchEvent('click')
+    if ((await reg.locator('.pcard').count()) !== 2) throw new Error('not two cards open')
+    const cia = reg.locator('.pcard:has(h3:has-text("Cia Ås"))')
+    const before = await cia.boundingBox()
+    // Mouse: drag the title bar.
+    const b = await cia.locator('.titlebar h3').boundingBox()
+    await page.mouse.move(b.x + 20, b.y + b.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(b.x - 120, b.y + 60, { steps: 6 })
+    await page.mouse.up()
+    const dragged = await cia.boundingBox()
+    if (!(dragged.x < before.x - 100 && dragged.y > before.y + 40)) throw new Error('drag did not move the card ' + JSON.stringify([before, dragged]))
+    // Keyboard: the move handle and the arrow keys.
+    await cia.locator('button.grip').focus()
+    await page.keyboard.press('ArrowRight')
+    await page.keyboard.press('ArrowRight')
+    const keyed = await cia.boundingBox()
+    if (Math.round(keyed.x - dragged.x) !== 32) throw new Error('arrows moved ' + (keyed.x - dragged.x))
+    // Touching the card behind brings it to the front.
+    const annaCard = reg.locator('.pcard:has(h3:has-text("Anna Ek"))')
+    await annaCard.locator('.titlebar h3').click()
+    if (Number(await annaCard.evaluate((e) => e.style.zIndex)) <= Number(await cia.evaluate((e) => e.style.zIndex))) throw new Error('not brought to the front')
+    await shot('95-register-person-cards')
+    // Escape closes the card in front, one at a time, then the register stays.
+    await page.keyboard.press('Escape')
+    await annaCard.waitFor({ state: 'detached' })
+    await page.keyboard.press('Escape')
+    await cia.waitFor({ state: 'detached' })
+    await reg.waitFor()
+    await page.setViewportSize(vp)
     // Members view: each row has Edit and Delete.
     await reg.locator('.views button:has-text("Members")').click()
     await reg.locator('button[aria-label="Edit Cia Ås"] >> nth=1').click()
@@ -2117,6 +2158,13 @@ const H = Number(process.env.H || 1133)
     if (anna.groups.length !== 1) throw new Error('anna still in the committee')
     await page.keyboard.press('Escape')
     await reg.waitFor({ state: 'detached' })
+    // Conductor Settings › Choirs: Create the usual groups, for each choir.
+    await menu('choirs')
+    await page.click('.settings button[aria-label="Create the usual groups for Sune …"]')
+    await page.click('.dlg button.primary')
+    await page.locator('.settings >> text=groups created for Sune').waitFor()
+    if (!(await page.evaluate(() => window.__store.groups.some((g) => g.name === 'Party committee')))) throw new Error('settings did not create the usual groups')
+    await page.click('.settings button.close')
     await page.evaluate(() => {
       window.__store.register = []
       window.__store.groups = []
