@@ -8,6 +8,7 @@
   import type { Group, Person } from './api'
   import { t } from './i18n.svelte'
   import { invoke } from '@tauri-apps/api/core'
+  import { checkBirthday, checkSince, type DateProblem } from './dates'
 
   let {
     person,
@@ -67,11 +68,33 @@
     edit.groups = role === NOT_IN ? rest : [...rest, { group: id, role }]
   }
 
+  // COND-23: dates must be possible (on the calendar, not ahead, not
+  // before birth). Checked when leaving the field and on Save; a good date
+  // is rewritten one way (17.5.1980 -> 1980-05-17).
+  let bdayProblem: DateProblem | null = $state(null)
+  let sinceProblem: DateProblem | null = $state(null)
+  let bdayEl: HTMLInputElement | undefined = $state()
+  let sinceEl: HTMLInputElement | undefined = $state()
+  function checkDates(rewrite: boolean) {
+    const b = checkBirthday(edit.birthday)
+    bdayProblem = 'problem' in b ? b.problem : null
+    if (rewrite && 'value' in b) edit.birthday = b.value
+    const s = checkSince(edit.since, 'value' in b ? b.value : '')
+    sinceProblem = 'problem' in s ? s.problem : null
+    if (rewrite && 'value' in s) edit.since = s.value
+    return !bdayProblem && !sinceProblem
+  }
+  const dateText = (p: DateProblem, field: 'birthday' | 'since') => t(`reg.date.${p}`, { field: t(field === 'birthday' ? 'reg.birthday' : 'reg.since') })
+
   function submit(e: Event) {
     e.preventDefault()
     if (!edit.name.trim()) {
       onmissingname()
       nameEl?.focus()
+      return
+    }
+    if (!checkDates(true)) {
+      ;(bdayProblem ? bdayEl : sinceEl)?.focus()
       return
     }
     onsave($state.snapshot(edit) as Person)
@@ -196,9 +219,34 @@
           </fieldset>
         {/if}
         <div class="two">
-          <label class="col">{t('reg.birthday')} <input bind:value={edit.birthday} placeholder="1980-05-17" autocomplete="off" /></label>
-          <label class="col">{t('reg.since')} <input bind:value={edit.since} placeholder="2019" autocomplete="off" /></label>
+          <label class="col"
+            >{t('reg.birthday')}
+            <input
+              bind:this={bdayEl}
+              bind:value={edit.birthday}
+              placeholder="1980-05-17"
+              autocomplete="off"
+              aria-invalid={bdayProblem ? 'true' : undefined}
+              aria-describedby={bdayProblem ? `pc-bday-${uid}` : `pc-datehint-${uid}`}
+              onblur={() => checkDates(true)}
+            /></label
+          >
+          <label class="col"
+            >{t('reg.since')}
+            <input
+              bind:this={sinceEl}
+              bind:value={edit.since}
+              placeholder="2019"
+              autocomplete="off"
+              aria-invalid={sinceProblem ? 'true' : undefined}
+              aria-describedby={sinceProblem ? `pc-since-${uid}` : `pc-datehint-${uid}`}
+              onblur={() => checkDates(true)}
+            /></label
+          >
         </div>
+        {#if bdayProblem}<p class="bad" id="pc-bday-{uid}">{dateText(bdayProblem, 'birthday')}</p>{/if}
+        {#if sinceProblem}<p class="bad" id="pc-since-{uid}">{dateText(sinceProblem, 'since')}</p>{/if}
+        {#if !bdayProblem && !sinceProblem}<p class="hint" id="pc-datehint-{uid}">{t('reg.dateHint')}</p>{/if}
         <label class="col">{t('reg.notes')} <textarea bind:value={edit.notes} rows="4"></textarea></label>
         {#if person.id}
           <p class="hint">{device ? t('reg.hasAppAs', { device }) : t('reg.noApp')}</p>
@@ -321,6 +369,15 @@
     margin: 0;
     font-size: 0.8125rem;
     color: var(--ink-muted);
+  }
+  .bad {
+    margin: 0;
+    font-size: 0.8125rem;
+    color: var(--danger, #b00020);
+  }
+  input[aria-invalid='true'] {
+    border-color: var(--danger, #b00020);
+    box-shadow: 0 0 0 1px var(--danger, #b00020);
   }
   fieldset.grps {
     border: 1px solid var(--glass-border);

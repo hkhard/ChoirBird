@@ -238,6 +238,7 @@
       const bits = [t('reg.imported', { added: r.added })]
       if (r.duplicates) bits.push(t('reg.importedDup', { n: r.duplicates }))
       if (r.nameless) bits.push(t('reg.importedNameless', { n: r.nameless }))
+      if (r.bad_dates) bits.push(t('reg.importedBadDates', { n: r.bad_dates }))
       if (r.unknown.length) bits.push(t('reg.importedUnknown', { cols: r.unknown.join(', ') }))
       say(bits.join(' '))
     } catch (e) {

@@ -7,6 +7,7 @@
 //! into a setlist bundle or into a choir's shared folder: this is personal
 //! data that only the conductor keeps. See `docs/plans/cond-23-member-register.md`.
 
+use crate::dates;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -301,12 +302,65 @@ fn clean(mut p: Person) -> Person {
     p
 }
 
+/// COND-23: the person's dates checked and stored one way (see
+/// [`crate::dates`]): birthday `YYYY-MM-DD` or a year, member since a year
+/// or a date. The error names the field and what is wrong.
+pub fn check_dates(p: &mut Person, today: dates::Ymd) -> Result<(), String> {
+    p.birthday = dates::check_birthday(&p.birthday, today)
+        .map_err(|e| format!("register: birthday {}: {}", p.birthday, e.text()))?;
+    p.since = dates::check_since(&p.since, today, &p.birthday)
+        .map_err(|e| format!("register: member since {}: {}", p.since, e.text()))?;
+    Ok(())
+}
+
+/// For an import: dates that do not pass [`check_dates`] are taken out of
+/// their field and kept in the notes as written ("Birthday: 31/02/1980"), so
+/// nothing in the file is lost. Returns how many were moved.
+fn fix_dates(p: &mut Person, today: dates::Ymd, birthday_label: &str, since_label: &str) -> usize {
+    let mut moved = 0;
+    let mut keep = |p: &mut Person, label: &str, value: String| {
+        moved += 1;
+        let line = format!("{label}: {value}");
+        p.notes = if p.notes.is_empty() {
+            line
+        } else {
+            format!("{}\n{line}", p.notes)
+        };
+    };
+    match dates::check_birthday(&p.birthday, today) {
+        Ok(b) => p.birthday = b,
+        Err(_) => {
+            let v = std::mem::take(&mut p.birthday);
+            keep(p, birthday_label, v);
+        }
+    }
+    match dates::check_since(&p.since, today, &p.birthday) {
+        Ok(s) => p.since = s,
+        Err(_) => {
+            let v = std::mem::take(&mut p.since);
+            keep(p, since_label, v);
+        }
+    }
+    moved
+}
+
+fn today() -> dates::Ymd {
+    dates::today_from(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0),
+    )
+}
+
 /// Save one person (new when `id` is empty). Returns what was stored.
+/// Dates must pass [`check_dates`].
 pub fn save(lib: &Path, p: Person, now: u64) -> Result<Person, String> {
     let mut p = clean(p);
     if p.name.is_empty() {
         return Err("register: a name is needed".into());
     }
+    check_dates(&mut p, dates::today_from(now))?;
     if p.id.is_empty() {
         p.id = new_id()?;
     } else if !valid_id(&p.id) {
@@ -760,6 +814,9 @@ pub struct Import {
     pub nameless: usize,
     /// Column headings it did not understand (their cells go nowhere).
     pub unknown: Vec<String>,
+    /// Dates that could not be right (31 February, in the future ...);
+    /// they were moved into the person's notes as written.
+    pub bad_dates: usize,
     /// Groups to save first: new ones named in the file, and known ones
     /// that got a new role.
     pub groups: Vec<Group>,
@@ -804,6 +861,18 @@ pub fn import_rows_with(
         return Err("register: the file is empty".into());
     };
     let cols: Vec<Option<Col>> = head.iter().map(|h| column(h)).collect();
+    let label = |want: Col, fallback: &str| {
+        head.iter()
+            .zip(&cols)
+            .find(|(_, c)| **c == Some(want))
+            .map(|(h, _)| h.trim().to_string())
+            .unwrap_or_else(|| fallback.to_string())
+    };
+    let (birthday_label, since_label) = (
+        label(Col::Birthday, "Birthday"),
+        label(Col::Since, "Member since"),
+    );
+    let today = today();
     if !cols
         .iter()
         .any(|c| matches!(c, Some(Col::Name | Col::First | Col::Last)))
@@ -853,6 +922,7 @@ pub fn import_rows_with(
         if p.name == EXAMPLE_SV || p.name == EXAMPLE_EN {
             continue;
         }
+        let bad = fix_dates(&mut p, today, &birthday_label, &since_label);
         for (gname, role) in parse_memberships(&in_groups) {
             let i = match known
                 .iter()
@@ -901,6 +971,7 @@ pub fn import_rows_with(
         {
             out.duplicates += 1;
         } else {
+            out.bad_dates += bad;
             out.people.push(p);
         }
     }
@@ -1636,5 +1707,86 @@ mod tests {
         save(&lib, person("Anna Ek", "S1"), 1).unwrap();
         assert!(cantor_library::import::list_library(&[&lib]).is_empty());
         std::fs::remove_dir_all(lib).unwrap();
+    }
+
+    #[test]
+    fn cond_23_save_refuses_dates_that_cannot_be_right_and_stores_good_ones_one_way() {
+        let dir = tmp();
+        let now = 1_796_904_000; // 2026-12-10
+        let p = |b: &str, s: &str| Person {
+            name: "Anna Ek".into(),
+            birthday: b.into(),
+            since: s.into(),
+            ..Default::default()
+        };
+        let ok = save(&dir, p("17.5.1980", "2019"), now).unwrap();
+        assert_eq!(
+            (ok.birthday.as_str(), ok.since.as_str()),
+            ("1980-05-17", "2019")
+        );
+        for (b, s, says) in [
+            ("1980-02-30", "", "birthday 1980-02-30: not a date"),
+            ("2030-01-01", "", "birthday 2030-01-01: in the future"),
+            ("1850-01-01", "", "birthday 1850-01-01: too long ago"),
+            ("", "2031", "member since 2031: in the future"),
+            (
+                "1980-05-17",
+                "1970",
+                "member since 1970: before the birthday",
+            ),
+        ] {
+            let e = save(&dir, p(b, s), now).unwrap_err();
+            assert!(e.contains(says), "{e}");
+        }
+        assert_eq!(list(&dir).len(), 1);
+    }
+
+    #[test]
+    fn cond_23_an_import_keeps_impossible_dates_in_the_notes() {
+        let rows = vec![
+            vec![
+                "Namn".into(),
+                "Födelsedag".into(),
+                "Medlem sedan".into(),
+                "Anteckningar".into(),
+            ],
+            vec![
+                "Anna Ek".into(),
+                "31/02/1980".into(),
+                "2019".into(),
+                "Alt i kyrkokören".into(),
+            ],
+            vec![
+                "Bo Ström".into(),
+                "1975-03-04".into(),
+                "2099".into(),
+                "".into(),
+            ],
+            vec![
+                "Cia Ås".into(),
+                "4.3.1990".into(),
+                "2015-08-20".into(),
+                "".into(),
+            ],
+        ];
+        let found = import_rows(&rows, "ch1", &[]).unwrap();
+        assert_eq!(found.bad_dates, 2);
+        let by = |n: &str| found.people.iter().find(|p| p.name == n).unwrap();
+        assert_eq!(by("Anna Ek").birthday, "");
+        assert_eq!(
+            by("Anna Ek").notes,
+            "Alt i kyrkokören\nFödelsedag: 31/02/1980"
+        );
+        assert_eq!(by("Bo Ström").since, "");
+        assert_eq!(by("Bo Ström").notes, "Medlem sedan: 2099");
+        assert_eq!(
+            (by("Cia Ås").birthday.as_str(), by("Cia Ås").since.as_str()),
+            ("1990-03-04", "2015-08-20")
+        );
+        // What an import found can always be saved.
+        let dir = tmp();
+        for p in found.people {
+            save(&dir, p, 1_796_904_000).unwrap();
+        }
     }
 }

@@ -194,6 +194,22 @@ const SCREENS = [
     await p.goto(url.href)
     await p.waitForSelector('main.pwin fieldset.grps')
   }],
+  // COND-23: a person window showing date problems.
+  ['conductor-person-window-dates', async (p) => {
+    await p.evaluate(() => {
+      window.__store.conductor = { registered: true, server: 'https://ch.example', name: 'Hans', email: 'h@example.org', public_key: 'PK', choirs: [{ choir_id: 'ch1', name: 'Kören', folder: null }] }
+      window.__store.register = [{ id: '00000000000000a1', choir: 'ch1', name: 'Anna Ek', part: 'S1', phone: '', email: '', street: '', postcode: '', city: '', birthday: '', since: '', status: 'active', notes: '', member_id: '', groups: [], updated: 1 }]
+      window.__store.groups = []
+    })
+    const url = new URL(p.url())
+    url.search = '?person=00000000000000a1'
+    await p.goto(url.href)
+    await p.waitForSelector('main.pwin form')
+    await p.fill('main.pwin input[placeholder="1980-05-17"]', '31.2.1980')
+    await p.fill('main.pwin input[placeholder="2019"]', '2099')
+    await p.click('main.pwin button[type=submit]')
+    await p.waitForSelector('main.pwin p.bad')
+  }],
   // COND-23: the register's groups and roles (board, committees).
   ['conductor-register-groups', async (p) => {
     await p.evaluate(() => {

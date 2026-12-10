@@ -2185,7 +2185,7 @@ const H = Number(process.env.H || 1133)
     })
   })
 
-  await step('cond_23 a person opens in a window of their own, free of the main window, so two people can be side by side', async () => {
+  await step('cond_23 a person opens in a window of their own, free of the main window, so two people can be side by side; impossible dates are refused', async () => {
     await setEdition('conductor')
     await page.evaluate(() => {
       window.__store.conductor = { registered: true, server: 'https://ch.example', name: 'Hans', email: 'h@example.org', account_email: 'h@example.org', role: 'owner', public_key: 'PK', fingerprint: 'K7QM-2XPA', choirs: [{ choir_id: 'ch1', name: 'Sune', folder: null, local: false }] }
@@ -2220,10 +2220,35 @@ const H = Number(process.env.H || 1133)
     if (await win.locator('button.grip').count()) throw new Error('a move handle in a window')
     if ((await page.evaluate(() => window.__store.personWindowTitle)) !== 'Anna Ek') throw new Error('window title')
     await shot('96-person-window')
+    // Dates must be possible: on the calendar, not ahead, not before birth.
+    const bday = win.locator('label:has-text("Birthday") input')
+    const since = win.locator('label:has-text("Member since") input')
+    await bday.fill('31.2.1980')
+    await since.click()
+    await win.locator('p.bad >> text=Birthday: not a date').waitFor()
+    if ((await bday.getAttribute('aria-invalid')) !== 'true') throw new Error('birthday not marked invalid')
+    await win.locator('button[type=submit]').click()
+    if ((await page.evaluate(() => window.__store.personWindowClosed)) !== 0) throw new Error('saved with an impossible birthday')
+    if ((await page.evaluate(() => document.activeElement?.closest('label')?.textContent ?? '')).indexOf('Birthday') < 0) throw new Error('focus not on the birthday')
+    // Written the Swedish way: stored one way when leaving the field.
+    await bday.fill('17.5.1980')
+    await since.click()
+    if ((await bday.inputValue()) !== '1980-05-17') throw new Error('birthday not rewritten: ' + (await bday.inputValue()))
+    if (await win.locator('p.bad').count()) throw new Error('still a date problem')
+    await since.fill('2099')
+    await bday.click()
+    await win.locator('p.bad >> text=Member since: that date has not come yet.').waitFor()
+    await since.fill('1975')
+    await bday.click()
+    await win.locator('p.bad >> text=Member since: that is before the birthday.').waitFor()
+    await shot('97-person-window-date-check')
+    await since.fill('2019')
+    await bday.click()
     await win.locator('label:has-text("City") input').fill('Malmö')
     await win.locator('button[type=submit]').click()
     await page.waitForFunction(() => window.__store.personWindowClosed === 1)
-    if ((await page.evaluate(() => window.__store.register.find((p) => p.id === '00000000000000a1').city)) !== 'Malmö') throw new Error('not saved')
+    const annaSaved = await page.evaluate(() => window.__store.register.find((p) => p.id === '00000000000000a1'))
+    if (annaSaved.city !== 'Malmö' || annaSaved.birthday !== '1980-05-17' || annaSaved.since !== '2019') throw new Error('not saved ' + JSON.stringify(annaSaved))
     // A new person's window starts in the choir it was opened from.
     url.search = '?person=new&choir=ch1'
     await page.goto(url.href)

@@ -173,6 +173,8 @@ pub struct Imported {
     pub duplicates: usize,
     pub nameless: usize,
     pub unknown: Vec<String>,
+    /// Impossible dates, moved into the notes as written.
+    pub bad_dates: usize,
 }
 
 /// Import a CSV file's people into choir `choir`, leaving out those already
@@ -206,6 +208,7 @@ pub(crate) fn import_file(
         duplicates: found.duplicates,
         nameless: found.nameless,
         unknown: found.unknown,
+        bad_dates: found.bad_dates,
     })
 }
 

@@ -262,6 +262,8 @@ export interface RegisterImport {
   duplicates: number
   nameless: number
   unknown: string[]
+  /** Impossible dates, moved into the notes as written. */
+  bad_dates?: number
 }
 
 export interface Roster {
