@@ -1316,7 +1316,7 @@ const H = Number(process.env.H || 1133)
     await page.waitForSelector('.splash', { state: 'detached' })
     await page.waitForFunction((v) => document.querySelector('header h1')?.textContent === (v === 'conductor' ? 'ConductorBird' : 'ChoirBird'), e)
   }
-  // COND-23: ConductorBird's choir actions are in the native Choir menu; a
+  // COND-23: ConductorBird's choir actions are in the native Conductor menu; a
   // chosen item reaches the page as a `conductor-action` event.
   const menu = (a) => page.evaluate((x) => window.__emit('conductor-action', x), a)
   await step('set_03 instructions per score: write, bar reference jumps, member gets their part', async () => {
@@ -1930,7 +1930,7 @@ const H = Number(process.env.H || 1133)
     await setEdition('choir')
   })
 
-  await step('cond_23 the choir is in its own Choir menu, not buttons: members, the member register, sending, the rehearsal code, managing choirs', async () => {
+  await step('cond_23 the choir is in the Conductor menu, not buttons: members, the member register, sending, the rehearsal code, managing choirs', async () => {
     await setEdition('conductor')
     await page.evaluate(() => {
       window.__store.conductor = { registered: true, server: 'https://ch.example', name: 'Hans', email: 'h@example.org', account_email: 'h@example.org', role: 'owner', public_key: 'PK', fingerprint: 'K7QM-2XPA', choirs: [{ choir_id: 'ch1', name: 'Kammarkören', folder: null, local: false }] }
@@ -1945,7 +1945,7 @@ const H = Number(process.env.H || 1133)
     await page.click('[role=tab] >> text=Registerprov')
     await page.waitForSelector('.condrow')
     for (const a of ['publish', 'choir']) if (await page.locator(`.condrow button[data-action="${a}"]`).count()) throw new Error('row still has ' + a)
-    // Choir > Member Register…
+    // Conductor > Member Register…
     await menu('members')
     const reg = page.locator('.register[role=dialog]')
     await reg.waitFor()
@@ -2000,12 +2000,12 @@ const H = Number(process.env.H || 1133)
     // Escape closes the form, then the register.
     await page.keyboard.press('Escape')
     await reg.waitFor({ state: 'detached' })
-    // Choir > Show Rehearsal Code: straight to the big code.
+    // Conductor > Show Rehearsal Code: straight to the big code.
     await menu('code')
     await page.waitForSelector('.present[role=dialog]')
     await page.click('.present button.close')
     await page.click('.choir button.close')
-    // Choir > Manage Choirs…: Settings at Choirs.
+    // Conductor > Manage Choirs…: Settings at Choirs.
     await menu('choirs')
     await page.waitForSelector('.settings nav button[aria-current=page]:has-text("Choirs")')
     await page.click('.settings button.close')
@@ -2016,6 +2016,59 @@ const H = Number(process.env.H || 1133)
       window.__store.register = []
       window.__store.setlists = window.__store.setlists.filter((s) => s.id !== 'reg23')
     })
+  })
+
+  await step('cond_23 the register: an Excel template, the choir\'s app members in one click, and setlists under the choir they belong to', async () => {
+    await setEdition('conductor')
+    await page.evaluate(() => {
+      window.__store.conductor = { registered: true, server: 'https://ch.example', name: 'Hans', email: 'h@example.org', account_email: 'h@example.org', role: 'owner', public_key: 'PK', fingerprint: 'K7QM-2XPA', choirs: [{ choir_id: 'ch1', name: 'Sune', folder: null, local: false }] }
+      window.__store.roster = { members: [
+        { member_id: 'm1', name: 'Testare Ett', part: 'S1', device_name: 'iPhone', joined: '2026-12-01', revoked: false },
+        { member_id: 'm2', name: 'Testare Två', part: 'B2', device_name: 'Galaxy S10', joined: '2026-12-02', revoked: false },
+        { member_id: 'm3', name: 'Borta', part: 'T1', device_name: 'iPad', joined: '2026-12-02', revoked: true },
+      ], invites: [] }
+      window.__store.register = []
+      const it = { kind: 'score', score: '1:Lacrymosa', start_page: null, note: '' }
+      window.__store.setlists.push({ id: 'g1', name: 'Sunes julkonsert', items: [it], origin: { choir_id: 'ch1', choir_name: 'Sune', conductor_name: 'Hans', set_id: 'g1', version: 2 } })
+      window.__store.setlists.push({ id: 'g2', name: 'Sunes utkast', items: [it] })
+    })
+    await page.reload()
+    await page.waitForSelector('.splash', { state: 'detached' })
+    await menu('members')
+    const reg = page.locator('.register[role=dialog]')
+    await reg.waitFor()
+    // The template, to fill in in Excel.
+    await reg.locator('button:has-text("Excel template")').click()
+    await reg.locator('[role=status] >> text=Template saved: /Users/h/Member template.xlsx').waitFor()
+    // Those who joined in ChoirBird (not the removed one), in one click, once.
+    await reg.locator('button:has-text("Add the 2 who have the app")').click()
+    await reg.locator('[role=status] >> text=2 added from the app.').waitFor()
+    for (const n of ['Testare Ett', 'Testare Två']) await reg.locator(`tbody tr:has-text("${n}") .app`).waitFor()
+    await reg.locator('tr.group >> text=B2 · 1').waitFor()
+    if (await reg.locator('button:has-text("who have the app")').count()) throw new Error('the app button stays after adding everyone')
+    await page.keyboard.press('Escape')
+    await reg.waitFor({ state: 'detached' })
+    // Setlists under a heading for their choir, those of no choir last.
+    const heads = await page.locator('.tablist .sethead').allInnerTexts()
+    const low = heads.map((h) => h.toLowerCase())
+    if (!low.includes('sune') || low.at(-1) !== 'not sent to a choir') throw new Error('headings: ' + heads.join('|'))
+    const order = await page.locator('.tablist [role=tab]').allInnerTexts()
+    if (order.indexOf('Sunes julkonsert') > order.indexOf('Sunes utkast')) throw new Error('choir group not first: ' + order.join(','))
+    await page.click('[role=tab] >> text=Sunes julkonsert')
+    await page.locator('.choirhead >> text=Sune').waitFor()
+    await page.waitForTimeout(600)
+    await shot('92-setlist-choir-heading')
+    await page.click('[role=tab] >> text=Sunes utkast')
+    if (await page.locator('.choirhead').count()) throw new Error('a setlist of no choir shows a choir')
+    // The lists layout has the same headings.
+    await page.click('.layoutsel button:has-text("Lists")')
+    await page.locator('.rows .rowhead h3 >> text=Sune').waitFor()
+    await page.click('.layoutsel button:has-text("Standard")')
+    await page.evaluate(() => {
+      window.__store.register = []
+      window.__store.setlists = window.__store.setlists.filter((s) => s.id !== 'g1' && s.id !== 'g2')
+    })
+    await setEdition('choir')
   })
 
   await step('cond_21 a published setlist: its rename reaches the choir, and deleting it asks whether to remove it from the singers', async () => {

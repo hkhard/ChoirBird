@@ -560,21 +560,21 @@ fn show_help_book() -> bool {
     }
 }
 
-/// COND-22: the Conductor menu: id (`cond-<action>`), label, shortcut.
+/// COND-22/23: the Conductor menu: id (`cond-<action>`), label, shortcut.
+/// The choir actions (members, the member register, sending, the rehearsal
+/// code) are in it too, not as buttons in the window. A `None` label is a
+/// separator.
 #[cfg(all(any(target_os = "macos", target_os = "windows"), feature = "conductor"))]
-const CONDUCTOR_MENU: &[(&str, &str, Option<&str>)] = &[
-    ("cond-edit-notes", "Edit Notes", Some("CmdOrCtrl+E")),
-    ("cond-staves", "Staves and Arrangement…", None),
-    ("cond-instructions", "Instructions", Some("CmdOrCtrl+I")),
-    ("cond-rehearsal", "New Rehearsal Note", None),
-    ("cond-settings", "Conductor Settings…", None),
-];
-
-/// COND-23: everything about the choir in its own menu, not as buttons in
-/// the window: members, the member register, sending, the rehearsal code.
-/// A `None` label is a separator.
-#[cfg(all(any(target_os = "macos", target_os = "windows"), feature = "conductor"))]
-const CHOIR_MENU: &[(&str, Option<&str>, Option<&str>)] = &[
+const CONDUCTOR_MENU: &[(&str, Option<&str>, Option<&str>)] = &[
+    ("cond-edit-notes", Some("Edit Notes"), Some("CmdOrCtrl+E")),
+    ("cond-staves", Some("Staves and Arrangement…"), None),
+    (
+        "cond-instructions",
+        Some("Instructions"),
+        Some("CmdOrCtrl+I"),
+    ),
+    ("cond-rehearsal", Some("New Rehearsal Note"), None),
+    ("", None, None),
     (
         "cond-choir",
         Some("Choir and Members…"),
@@ -585,15 +585,15 @@ const CHOIR_MENU: &[(&str, Option<&str>, Option<&str>)] = &[
         Some("Member Register…"),
         Some("CmdOrCtrl+Shift+M"),
     ),
-    ("", None, None),
     (
         "cond-publish",
         Some("Send to the Choir…"),
         Some("CmdOrCtrl+Shift+S"),
     ),
     ("cond-code", Some("Show Rehearsal Code"), None),
-    ("", None, None),
     ("cond-choirs", Some("Manage Choirs…"), None),
+    ("", None, None),
+    ("cond-settings", Some("Conductor Settings…"), None),
 ];
 
 #[cfg(all(any(target_os = "macos", target_os = "windows"), feature = "conductor"))]
@@ -3745,21 +3745,8 @@ pub fn run() {
                 let mut items = Vec::new();
                 let conductor = tauri::menu::Submenu::new(h, "Conductor", true)?;
                 for (id, label, keys) in CONDUCTOR_MENU {
-                    let mut b = MenuItemBuilder::with_id(*id, *label).enabled(false);
-                    if let Some(k) = keys {
-                        b = b.accelerator(*k);
-                    }
-                    let item = b.build(h)?;
-                    conductor.append(&item)?;
-                    if *id == "cond-rehearsal" {
-                        conductor.append(&PredefinedMenuItem::separator(h)?)?;
-                    }
-                    items.push(item);
-                }
-                let choir = tauri::menu::Submenu::new(h, "Choir", true)?;
-                for (id, label, keys) in CHOIR_MENU {
                     let Some(label) = label else {
-                        choir.append(&PredefinedMenuItem::separator(h)?)?;
+                        conductor.append(&PredefinedMenuItem::separator(h)?)?;
                         continue;
                     };
                     let mut b = MenuItemBuilder::with_id(*id, *label).enabled(false);
@@ -3767,14 +3754,12 @@ pub fn run() {
                         b = b.accelerator(*k);
                     }
                     let item = b.build(h)?;
-                    choir.append(&item)?;
+                    conductor.append(&item)?;
                     items.push(item);
                 }
-                // After Edit (Mac: app, File, Edit; Windows: File, Edit):
-                // Conductor, then Choir.
+                // After Edit (Mac: app, File, Edit; Windows: File, Edit).
                 let at = if cfg!(target_os = "macos") { 3 } else { 2 };
                 menu.insert(&conductor, at.min(menu.items()?.len()))?;
-                menu.insert(&choir, (at + 1).min(menu.items()?.len()))?;
                 // HELP-01/03: Help > ConductorBird Help (Cmd+? on a Mac, F1
                 // on Windows) and Help > Show Introduction.
                 if let Some(MenuItemKind::Submenu(help)) = menu.get(tauri::menu::HELP_SUBMENU_ID) {
@@ -4073,6 +4058,8 @@ pub fn run() {
             register::register_import,
             register::register_export,
             register::register_mailto,
+            register::register_template,
+            register::register_from_app,
             choir::conductor_suggest_password,
             choir::conductor_invite,
             choir::conductor_revoke,

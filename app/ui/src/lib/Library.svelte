@@ -76,6 +76,20 @@
   }
   let metadata: Record<string, Metadata> = $state({})
   let setlists: Setlist[] = $state([])
+  /** COND-23: the setlists under a heading per choir they belong to (the
+   * choir they were sent to, or came from); those of no choir last. No
+   * headings while no setlist belongs to a choir. */
+  const setGroups = $derived.by(() => {
+    if (!setlists.some((s) => s.origin?.choir_name)) return [{ key: '', label: '', lists: setlists }]
+    const m = new Map<string, Setlist[]>()
+    for (const s of setlists) {
+      const k = s.origin?.choir_name ?? ''
+      m.set(k, [...(m.get(k) ?? []), s])
+    }
+    return [...m.entries()]
+      .sort(([a], [b]) => Number(a === '') - Number(b === '') || a.localeCompare(b, i18n.lang))
+      .map(([key, lists]) => ({ key, label: key || t(isConductor() ? 'set.noChoirGroup' : 'set.ownGroup'), lists }))
+  })
   // LIB-04: the start view is a grouping (setlists by default, or genre,
   // tags, composer ...) and a selected tab ('' = all scores). Saved in the
   // library store, so it is restored on start and synced between devices.
@@ -208,9 +222,9 @@
     nudgeBusy = false
   }
   let choirOpen = $state(false)
-  /** COND-23: Choir > Show Rehearsal Code opens the choir dialog at the big code. */
+  /** COND-23: Conductor > Show Rehearsal Code opens the choir dialog at the big code. */
   let choirPresent = $state(false)
-  /** COND-23: Choir > Member Register. */
+  /** COND-23: Conductor > Member Register. */
   let membersOpen = $state(false)
   // HELP-01/02: the help, and the five-step introduction (once, on first run).
   let helpOpen = $state(false)
@@ -1073,6 +1087,10 @@
 <!-- One setlist: its actions, instructions and items. `pane`: inside a
      column (the items list then scrolls with its pane). -->
 {#snippet setlistView(cur: Setlist, pane: HTMLElement | undefined)}
+  <!-- COND-23: which choir this setlist belongs to, as its own heading. -->
+  {#if cur.origin?.choir_name}
+    <p class="choirhead"><span class="k">{t('set.choirHead')}</span> <b>{cur.origin.choir_name}</b></p>
+  {/if}
   <div class="libbar">
     <h2 class="setname">{cur.name}</h2>
     {#if notice && !pane}<span class="notice">{notice}</span>{/if}
@@ -1189,17 +1207,21 @@
         </button>
       </li>
     {/if}
-    {#each setlists as sl (sl.id)}
-      <li data-drop={drops ? sl.id : undefined} class:on={drill === sl.id}>
-        <button class="row" onclick={() => (drill = sl.id)} aria-current={drill === sl.id ? 'true' : undefined}>
-          <span class="rowname">{sl.name}</span>
-          <span class="rowcount">{t('lib.nScores', { n: sl.items.length })}</span>
-          <span class="chev" aria-hidden="true">›</span>
-        </button>
-      </li>
-    {:else}
-      <li class="empty">{t('lib.noLists')}</li>
+    {#each setGroups as g (g.key)}
+      {#if g.label}<li class="rowhead"><h3>{g.label}</h3></li>{/if}
+      {#each g.lists as sl (sl.id)}
+        <li data-drop={drops ? sl.id : undefined} class:on={drill === sl.id}>
+          <button class="row" onclick={() => (drill = sl.id)} aria-current={drill === sl.id ? 'true' : undefined}>
+            <span class="rowname">{sl.name}</span>
+            <span class="rowcount">{t('lib.nScores', { n: sl.items.length })}</span>
+            <span class="chev" aria-hidden="true">›</span>
+          </button>
+        </li>
+      {/each}
     {/each}
+    {#if !setlists.length}
+      <li class="empty">{t('lib.noLists')}</li>
+    {/if}
   </ul>
   <button class="chip newlist" data-tour="setlists" onclick={newSetlist}>{t('lib.newSetlist')}</button>
 {/snippet}
@@ -1227,7 +1249,7 @@
       </div>
       <Appearance />
       <button class="aboutpill aboutbtn" data-tour="about" onclick={() => (aboutOpen = true)} aria-label={t('lib.about')}>{t('lib.aboutShort')}</button>
-      <!-- COND-23: in ConductorBird the choir is in its own menu (Choir), not a button here. -->
+      <!-- COND-23: in ConductorBird the choir is in the Conductor menu, not a button here. -->
       {#if !isConductor()}<button class="aboutpill choirpill" data-tour="choir" onclick={() => (choirOpen = true)} aria-label={t('choir.title')}>{t('choir.pill')}</button>{/if}
       <button class="aboutpill helppill" data-tour="help" onclick={() => (helpOpen = true)} aria-label={t('help.title')}>{t('help.open')}</button>
     </div>
@@ -1302,16 +1324,20 @@
         use:sortable={{ onreorder: reorderTabs, onlift: () => (editMode = true), immediate: () => editMode }}
       >
         <button role="tab" class="chip" class:on={tab === ''} aria-selected={tab === ''} onclick={() => (tab = '')}>{t('lib.all')}</button>
-        {#each setlists as sl (sl.id)}
-          <button
-            role="tab"
-            class="chip"
-            class:on={tab === sl.id}
-            aria-selected={tab === sl.id}
-            data-sort-id={sl.id}
-            data-drop={sl.id}
-            onclick={() => (tab = sl.id)}>{sl.name}</button
-          >
+        {#each setGroups as g, gi (g.key)}
+          {#if g.label}<span class="sethead" id="sethead-{gi}">{g.label}</span>{/if}
+          {#each g.lists as sl (sl.id)}
+            <button
+              role="tab"
+              class="chip"
+              class:on={tab === sl.id}
+              aria-selected={tab === sl.id}
+              aria-describedby={g.label ? `sethead-${gi}` : undefined}
+              data-sort-id={sl.id}
+              data-drop={sl.id}
+              onclick={() => (tab = sl.id)}>{sl.name}</button
+            >
+          {/each}
         {/each}
       </div>
       <button class="chip" data-tour="setlists" onclick={newSetlist}>{t('lib.newSetlist')}</button>
@@ -2002,6 +2028,38 @@
   }
   .empty.withadd > span {
     opacity: 0.65;
+  }
+  /* COND-23: the choir a setlist belongs to, above its name, and the
+     headings of the setlist list per choir. */
+  .choirhead {
+    margin: 0 0 0.25rem;
+    font-size: 0.875rem;
+    letter-spacing: 0.02em;
+    color: var(--accent);
+  }
+  .choirhead .k {
+    text-transform: uppercase;
+    font-size: 0.75rem;
+    color: var(--ink-muted);
+    margin-right: 0.25rem;
+  }
+  .sethead {
+    align-self: center;
+    font-size: 0.75rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--ink-muted);
+    padding: 0 0.25rem 0 0.75rem;
+    white-space: nowrap;
+  }
+  .rows > li.rowhead h3 {
+    margin: 0.75rem 0 0;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--ink-muted);
   }
   .origin {
     margin: 0.25rem 0 0;

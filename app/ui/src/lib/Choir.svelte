@@ -23,7 +23,7 @@
     onclose: () => void
     onsynced?: (setlists: string[]) => void
     initialLink?: string
-    /** COND-23: opened from Choir > Show Rehearsal Code: straight to the big code. */
+    /** COND-23: opened from Conductor > Show Rehearsal Code: straight to the big code. */
     initialPresent?: boolean
     /** COND-12: open ConductorBird's Settings at a pane. */
     onsettings?: (pane: 'account' | 'choirs' | 'code') => void

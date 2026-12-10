@@ -159,11 +159,11 @@ const SCREENS = [
     await p.click('.choir button[aria-pressed]')
     await p.waitForSelector('.choir .bigcode')
   }],
-  // COND-23: the member register (Choir > Member Register…) with a person open.
+  // COND-23: the member register (Conductor > Member Register…) with a person open.
   ['conductor-register', async (p) => {
     await p.evaluate(() => {
       window.__store.conductor = { registered: true, server: 'https://ch.example', name: 'Hans', email: 'h@example.org', public_key: 'PK', choirs: [{ choir_id: 'ch1', name: 'Kören', folder: null }] }
-      window.__store.roster = { members: [{ member_id: 'm1', name: 'Bo Ström', part: 'B2', device_name: 'iPad', joined: '2026-11-30', revoked: false }], invites: [] }
+      window.__store.roster = { members: [{ member_id: 'm1', name: 'Bo Ström', part: 'B2', device_name: 'iPad', joined: '2026-11-30', revoked: false }, { member_id: 'm2', name: 'Dan Ny', part: 'T1', device_name: 'iPhone', joined: '2026-12-01', revoked: false }], invites: [] }
       const base = { choir: 'ch1', phone: '', email: '', street: '', postcode: '', city: '', birthday: '', since: '', status: 'active', notes: '', member_id: '', updated: 1 }
       window.__store.register = [
         { ...base, id: '00000000000000a1', name: 'Anna Ek', part: 'S1', phone: '070-111 22 33', email: 'anna@example.se', city: 'Lund' },
@@ -208,10 +208,13 @@ const SCREENS = [
   ['conductor-setlist', async (p) => {
     await p.evaluate(() => {
       window.__store.setlists.push({ id: 'c22', name: 'Rättad', items: [{ kind: 'score', score: '1:Lacrymosa', start_page: null, note: '' }] })
+      // COND-23: a setlist sent to a choir: headings per choir, and the choir above the name.
+      window.__store.setlists.push({ id: 'c23', name: 'Julkonsert', origin: { choir_id: 'ch1', choir_name: 'Kören', conductor_name: 'Hans', set_id: 'c23', version: 1 }, items: [{ kind: 'score', score: '1:Lacrymosa', start_page: null, note: '' }] })
     })
     await p.reload()
-    await p.click('[role=tab] >> text=Rättad')
+    await p.click('[role=tab] >> text=Julkonsert')
     await p.waitForSelector('.condrow')
+    await p.waitForSelector('.choirhead')
   }],
   // Phase P first run: empty library and the one-time reader hint.
   ['first-run', async (p) => {

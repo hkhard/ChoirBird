@@ -62,8 +62,12 @@ pub(crate) fn import_file(
     if bytes.len() > 20 << 20 {
         return Err("register: the file is too big".into());
     }
-    let text = register::decode_text(&bytes);
-    let found = register::import_csv(&text, choir, &register::list(lib))?;
+    let rows = if cantor_choir::xlsx::is_xlsx(&bytes) {
+        cantor_choir::xlsx::read_first_sheet(&bytes)?
+    } else {
+        register::parse_csv(&register::decode_text(&bytes))
+    };
+    let found = register::import_rows(&rows, choir, &register::list(lib))?;
     let added = found.people.len();
     for p in found.people {
         register::save(lib, p, now)?;
@@ -76,7 +80,7 @@ pub(crate) fn import_file(
     })
 }
 
-/// Import a CSV (Excel) file into choir `choir`. Without `path` a desktop
+/// Import an Excel workbook (`.xlsx`) or a CSV file into choir `choir`. Without `path` a desktop
 /// asks for the file; `None` back when the user cancels.
 #[tauri::command]
 pub async fn register_import(
@@ -114,9 +118,9 @@ pub async fn register_export(
     use tauri::Manager;
     need_conductor()?;
     let name = if lang == "sv" {
-        "Medlemmar.csv"
+        "Medlemmar.xlsx"
     } else {
-        "Members.csv"
+        "Members.xlsx"
     };
     let file = match path {
         Some(p) => p,
@@ -130,9 +134,110 @@ pub async fn register_export(
         .into_iter()
         .filter(|p| choir.is_empty() || p.choir == choir)
         .collect();
-    std::fs::write(&file, register::export_csv(&people, &lang))
+    let rows = register::export_rows(&people, &lang);
+    std::fs::write(&file, table_bytes(&file, &rows, None, &lang))
         .map_err(|e| format!("register: {e}"))?;
     Ok(Some(file))
+}
+
+/// Rows as the bytes of `file`: an Excel workbook for `.xlsx` (with the
+/// help sheet when given), else a CSV that Excel opens.
+fn table_bytes(
+    file: &str,
+    rows: &[Vec<String>],
+    help: Option<&[Vec<String>]>,
+    lang: &str,
+) -> Vec<u8> {
+    use cantor_choir::xlsx::{self, Sheet};
+    if !file.to_lowercase().ends_with(".xlsx") {
+        return register::rows_csv(rows).into_bytes();
+    }
+    let sv = lang == "sv";
+    let widths = [
+        28.0, 9.0, 16.0, 28.0, 24.0, 11.0, 16.0, 13.0, 14.0, 10.0, 32.0,
+    ];
+    let mut sheets = vec![Sheet {
+        name: if sv { "Medlemmar" } else { "Members" },
+        rows,
+        widths: &widths,
+    }];
+    if let Some(help) = help {
+        sheets.push(Sheet {
+            name: if sv {
+                "Så fyller du i"
+            } else {
+                "How to fill it in"
+            },
+            rows: help,
+            widths: &[24.0, 100.0],
+        });
+    }
+    xlsx::write(&sheets)
+}
+
+/// COND-23: save the import template (an Excel workbook, or a CSV when the
+/// name ends in .csv) where the conductor chooses. `None` when cancelled.
+#[tauri::command]
+pub async fn register_template(
+    lang: String,
+    path: Option<String>,
+    app: tauri::AppHandle,
+) -> Result<Option<String>, String> {
+    need_conductor()?;
+    let name = if lang == "sv" {
+        "Medlemsmall.xlsx"
+    } else {
+        "Member template.xlsx"
+    };
+    let file = match path {
+        Some(p) => p,
+        None => match save_csv(&app, name).await {
+            Some(p) => p,
+            None => return Ok(None),
+        },
+    };
+    let (rows, help) = register::template(&lang);
+    std::fs::write(&file, table_bytes(&file, &rows, Some(&help), &lang))
+        .map_err(|e| format!("register: {e}"))?;
+    Ok(Some(file))
+}
+
+/// What adding the app's members did.
+#[derive(Debug, Serialize, PartialEq, Eq)]
+pub struct FromApp {
+    pub added: usize,
+    pub linked: usize,
+}
+
+/// Save the people `from_app` found.
+pub(crate) fn add_from_app(
+    lib: &std::path::Path,
+    members: &[cantor_choir::client::MemberInfo],
+    choir: &str,
+    now: u64,
+) -> Result<FromApp, String> {
+    let (added, linked) = register::from_app(members, choir, &register::list(lib));
+    let n = FromApp {
+        added: added.len(),
+        linked: linked.len(),
+    };
+    for p in added.into_iter().chain(linked) {
+        register::save(lib, p, now)?;
+    }
+    Ok(n)
+}
+
+/// COND-23: put the people who joined choir `choir` in ChoirBird into the
+/// register (name and part; the rest is the conductor's to fill in).
+#[tauri::command]
+pub async fn register_from_app(choir: String, app: tauri::AppHandle) -> Result<FromApp, String> {
+    use tauri::Manager;
+    need_conductor()?;
+    let roster = crate::choir::conductor_roster(choir.clone(), app.clone()).await?;
+    let lib = app.state::<Paths>().user.clone();
+    tauri::async_runtime::spawn_blocking(move || add_from_app(&lib, &roster.members, &choir, now()))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 /// `mailto:` with these people in Bcc (empty: nobody has an address).
@@ -152,7 +257,7 @@ async fn pick_csv(app: &tauri::AppHandle) -> Option<String> {
     let (tx, rx) = std::sync::mpsc::channel();
     app.dialog()
         .file()
-        .add_filter("CSV", &["csv", "txt"])
+        .add_filter("Excel / CSV", &["xlsx", "csv", "txt"])
         .pick_file(move |p| {
             let _ = tx.send(p);
         });
@@ -177,6 +282,7 @@ async fn save_csv(app: &tauri::AppHandle, name: &str) -> Option<String> {
     let (tx, rx) = std::sync::mpsc::channel();
     app.dialog()
         .file()
+        .add_filter("Excel", &["xlsx"])
         .add_filter("CSV", &["csv"])
         .set_file_name(name)
         .save_file(move |p| {
@@ -226,8 +332,59 @@ mod cond_23_app {
             (people[1].name.as_str(), people[1].part.as_str()),
             ("Jörgen Ås", "T2")
         );
+        // The same people from the Excel template, filled in: no more.
+        let (mut rows, help) = register::template("sv");
+        rows.push(
+            ["Anna Ek", "S1", "", "", "", "", "", "", "", "", ""]
+                .map(String::from)
+                .to_vec(),
+        );
+        let x = lib.join("Medlemsmall.xlsx");
+        std::fs::write(&x, table_bytes("a.xlsx", &rows, Some(&help), "sv")).unwrap();
+        let r = import_file(&lib, &x, "c1", 7).unwrap();
+        assert_eq!((r.added, r.duplicates), (0, 1));
         // Not a score in the library.
         assert!(cantor_library::import::list_library(&[&lib]).is_empty());
+        std::fs::remove_dir_all(lib).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod cond_23_from_app {
+    use super::*;
+
+    #[test]
+    fn cond_23_the_choirs_app_members_go_into_the_register_once() {
+        let lib = std::env::temp_dir().join(format!("cond23-app2-{}", now()));
+        std::fs::create_dir_all(&lib).unwrap();
+        let m = |id: &str, name: &str, part: &str| cantor_choir::client::MemberInfo {
+            member_id: id.into(),
+            name: name.into(),
+            part: part.into(),
+            device_name: "iPhone".into(),
+            joined: String::new(),
+            revoked: false,
+            via: None,
+        };
+        let roster = [
+            m("m1", "Testare Ett", "S1"),
+            m("m2", "Testare Två", "Bas 2"),
+        ];
+        let r = add_from_app(&lib, &roster, "sune", 1).unwrap();
+        assert_eq!((r.added, r.linked), (2, 0));
+        assert_eq!(
+            add_from_app(&lib, &roster, "sune", 2).unwrap(),
+            FromApp {
+                added: 0,
+                linked: 0
+            }
+        );
+        let people = register::list(&lib);
+        assert_eq!(people.len(), 2);
+        assert!(people
+            .iter()
+            .all(|p| p.choir == "sune" && !p.member_id.is_empty()));
+        assert_eq!(people[1].part, "B2");
         std::fs::remove_dir_all(lib).unwrap();
     }
 }

@@ -395,6 +395,16 @@ exports.setup = async function setup(page, dir) {
           store.exported = { choir, lang }
           return lang === 'sv' ? '/Users/h/Medlemmar.csv' : '/Users/h/Members.csv'
         },
+        register_template: ({ lang }) => {
+          store.template = lang
+          return lang === 'sv' ? '/Users/h/Medlemsmall.xlsx' : '/Users/h/Member template.xlsx'
+        },
+        register_from_app: ({ choir }) => {
+          const reg = store.register ?? []
+          const add = (store.roster?.members ?? []).filter((m) => !m.revoked && !reg.some((p) => p.choir === choir && p.member_id === m.member_id))
+          store.register = [...reg, ...add.map((m, i) => ({ id: 'f'.repeat(15) + i, choir, name: m.name, part: m.part, phone: '', email: '', street: '', postcode: '', city: '', birthday: '', since: '', status: 'active', notes: '', member_id: m.member_id, updated: 1 }))]
+          return { added: add.length, linked: 0 }
+        },
         register_mailto: ({ ids }) => {
           const to = (store.register ?? []).filter((p) => ids.includes(p.id) && p.email).map((p) => p.email)
           return to.length ? 'mailto:?bcc=' + encodeURIComponent(to.join(',')) : ''

@@ -55,7 +55,8 @@ Personal data, so the rules are strict:
 | Person, parts, CSV, storage | `crates/choir/src/register.rs` |
 | Commands `register_*` (ConductorBird only) | `app/src-tauri/src/register.rs` |
 | The register window | `app/ui/src/lib/Members.svelte` |
-| Menu | Choir > Member Register… (Cmd+Shift+M). Product owner: choir actions live in the Choir menu, not as buttons in the window. |
+| Feed | Import `.xlsx` or CSV; Excel template (`.xlsx` or `.csv`) with a help sheet; add the choir's ChoirBird members from the roster. |
+| Menu | Conductor > Member Register… (Cmd+Shift+M). Product owner: choir actions live in the Conductor menu, not as buttons in the window. |
 
 ## Tests
 
@@ -66,12 +67,12 @@ Personal data, so the rules are strict:
   `cond_23_the_register_is_not_a_score` (choir crate).
 - `cond_23_a_person_edited_on_two_computers_merges_per_person` (sync crate).
 - `cond_23_importing_the_same_excel_file_twice_adds_people_once` (app).
-- Harness `cond_23 the choir is in its own Choir menu …`; a11y screen `conductor-register`.
+- Harness `cond_23 the choir is in the Conductor menu …`; a11y screen `conductor-register`.
 
 ## Not verified
 
 - A real Excel file from a choir (only files written like Excel's were tried).
-- The native Choir menu by hand in the installed app on Windows.
+- The native Conductor menu by hand in the installed app on Windows.
 
 ## Not in this step
 

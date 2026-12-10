@@ -210,12 +210,12 @@ a second computer's key for server choirs.
 ConductorBird's tools are in the menu bar, not as buttons in the window:
 
 - **Conductor**: Edit Notes (Cmd+E), Staves and Arrangement, Instructions
-  (Cmd+I), New Rehearsal Note, Conductor Settings. The conductor row on a
-  setlist and in the reader keeps these score and setlist tools in view.
-- **Choir** (COND-23, product owner 2026-12-09: "all choir actions in
-  their own menu"): Choir and Members (Cmd+Shift+K), Member Register
-  (Cmd+Shift+M), Send to the Choir (Cmd+Shift+S), Show Rehearsal Code,
-  Manage Choirs. ConductorBird has no Choir button in the library header
+  (Cmd+I), New Rehearsal Note; then the choir actions (COND-23, product
+  owner 2026-12-09/10: choir actions in the menu, in the Conductor menu):
+  Choir and Members (Cmd+Shift+K), Member Register (Cmd+Shift+M), Send to
+  the Choir (Cmd+Shift+S), Show Rehearsal Code, Manage Choirs; then
+  Conductor Settings. The conductor row on a setlist and in the reader
+  keeps the score and setlist tools in view. ConductorBird has no Choir button in the library header
   and no Send or Choir button on the conductor row. ChoirBird keeps its
   Choir button: members join there.
 
@@ -230,6 +230,23 @@ S1 or B2, phone, email, address and more): `docs/plans/cond-23-member-register.m
 It is one file per person in the library's `Members/` folder, so it lives
 only on the conductor's computers, their private library folder and their
 backups. It never goes to the clearinghouse or to members.
+
+Feeding it (2026-12-10): import an Excel workbook (`.xlsx`, read by
+`crates/choir/src/xlsx.rs`, no spreadsheet dependency) or a CSV; save the
+**Excel template** (headings, an example row that is never imported, and a
+"How to fill it in" sheet; `.csv` when that name is chosen); or **Add the
+ones who have the app**, which puts the choir's ChoirBird members (the
+roster) into the register with name, part and the member link, once.
+The same templates are in `docs/templates/` (made by
+`cargo run -p cantor-choir --example register_templates -- docs/templates`).
+
+## Setlists by choir (COND-23)
+
+A setlist that was sent to a choir (ConductorBird) or came from one
+(ChoirBird) carries `origin.choir_name`. The setlist list shows a heading per
+choir (tabs, lists and columns layouts), with "Not sent to a choir" (or "Your
+own setlists" in ChoirBird) last; with no choir setlists there are no
+headings. An open setlist shows its choir above its name.
 
 ## Code map
 

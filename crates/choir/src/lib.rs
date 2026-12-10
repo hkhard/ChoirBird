@@ -16,6 +16,7 @@ pub mod peers;
 pub mod register;
 pub mod sign;
 pub mod totp;
+pub mod xlsx;
 
 use cantor_library::store::SetOrigin;
 use client::{ApiError, Client, Joined, SetInfo, Transport};

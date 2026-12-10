@@ -624,10 +624,12 @@ dependencies = [
  "getrandom 0.3.4",
  "hmac",
  "qrcode",
+ "quick-xml 0.37.5",
  "serde",
  "serde_json",
  "sha1",
  "sha2 0.11.1",
+ "zip",
 ]
 
 [[package]]

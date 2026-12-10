@@ -251,7 +251,7 @@ function conductorEn(c: Ctx): Topic[] {
         { steps: [
           'Sign in under Settings, Account and plan (the first time you get a free trial).',
           'Settings, Choirs: type the choir\'s name and choose New choir.',
-          'Choir menu, Choir and Members: invite members. The email carries an invitation code and the app link. The password or the rehearsal code lets them in.',
+          'Conductor menu, Choir and Members: invite members. The email carries an invitation code and the app link. The password or the rehearsal code lets them in.',
           'At rehearsal, show the rehearsal code or its QR code: singers scan it and are in. You see who joined and can remove anyone.',
         ] },
         { p: 'Members get everything you send straight from your computers and from each other, peer to peer. No score is ever stored on a server, so there is no folder to set up for these choirs.' },
@@ -262,9 +262,11 @@ function conductorEn(c: Ctx): Topic[] {
       title: 'Member register',
       keywords: 'register roster members list address phone email part voice s1 a2 t1 b2 excel csv import export gdpr',
       blocks: [
-        { p: 'The member register keeps everyone in your choirs: name, part (S1, A2, T1, B2 ...), phone, email, address, birthday, member since, status and notes. Open it with Choir menu, Member Register (' + mod + '+Shift+M).' },
+        { p: 'The member register keeps everyone in your choirs: name, part (S1, A2, T1, B2 ...), phone, email, address, birthday, member since, status and notes. Open it with Conductor menu, Member Register (' + mod + '+Shift+M).' },
         { steps: [
-          'Add person, or Import from Excel: save your list as CSV in Excel and choose it. Swedish or English column names work (Namn, Stämma, Telefon, E-post, Adress ...). People already in the register are left out.',
+          'Add person, or Import from Excel: choose your Excel workbook (.xlsx) or a CSV. Swedish or English column names work (Namn, Stämma, Telefon, E-post, Adress ...). People already in the register are left out.',
+          'Excel template: saves a workbook with the right columns, an example row and a sheet that explains each column. Fill it in, save, and import it.',
+          'Add the ones who have the app: everyone who joined the choir in ChoirBird goes into the register with their name and part, once. Fill in the rest when you like.',
           'The parts are counted at the top. Choose a part to see only those singers, or search for a name, a phone number or a city.',
           'Email those shown opens your mail program with them in Bcc. Export saves the register as a CSV for Excel.',
           'A tick in the App column means the person has joined the choir in ChoirBird.',
@@ -279,7 +281,7 @@ function conductorEn(c: Ctx): Topic[] {
       blocks: [
         { steps: [
           'Open the setlist in the library.',
-          `Choir menu, Send to the Choir (${mod}+Shift+S), and choose the choir.`,
+          `Conductor menu, Send to the Choir (${mod}+Shift+S), and choose the choir.`,
           'Send again after a change: members get the new version and keep their own markings.',
         ] },
         { p: 'Instructions (per setlist and per piece) and rehearsal notes travel with the set. Renaming a sent setlist renames it for the members. Deleting it asks whether to remove it from their devices too (their scores stay).' },
@@ -351,7 +353,7 @@ function tourEn(c: Ctx): TourStep[] {
     { target: 'scores', title: '2. Open and play', body: `${tap} a piece to open it and press play. In the Mixer you choose your part and hear it in front, or leave it out and sing it yourself.` },
     { target: 'setlists', title: '3. Setlists', body: 'Gather the pieces of a concert in a setlist and put them in order.' },
     c.conductor
-      ? { target: 'choir', title: '4. Your choirs', body: 'Everything about your choirs is in the Choir menu at the top: members, the member register, sending setlists and the rehearsal code. Members get the setlists straight from your computer.' }
+      ? { target: 'choir', title: '4. Your choirs', body: 'Everything about your choirs is in the Conductor menu at the top: members, the member register, sending setlists and the rehearsal code. Members get the setlists straight from your computer.' }
       : { target: 'choir', title: '4. Your choir', body: 'Join your choir with the conductor\'s invitation code. Setlists and rehearsal notes then come by themselves.' },
     { target: 'help', title: '5. All your devices, and help', body: `Keep your library the same on all your devices, and safe. ${where}` },
   ]
@@ -590,9 +592,11 @@ function conductorSv(c: Ctx): Topic[] {
       title: 'Medlemsregister',
       keywords: 'register medlemmar lista adress telefon e-post stämma s1 a2 t1 b2 excel csv importera exportera gdpr',
       blocks: [
-        { p: 'Medlemsregistret håller alla i dina körer: namn, stämma (S1, A2, T1, B2 …), telefon, e-post, adress, födelsedag, medlem sedan, status och anteckningar. Öppna det med menyn Choir, Member Register (' + mod + '+Skift+M).' },
+        { p: 'Medlemsregistret håller alla i dina körer: namn, stämma (S1, A2, T1, B2 …), telefon, e-post, adress, födelsedag, medlem sedan, status och anteckningar. Öppna det med menyn Conductor, Member Register (' + mod + '+Skift+M).' },
         { steps: [
-          'Lägg till person, eller Importera från Excel: spara listan som CSV i Excel och välj den. Svenska eller engelska kolumnnamn fungerar (Namn, Stämma, Telefon, E-post, Adress …). Den som redan finns i registret läggs inte till igen.',
+          'Lägg till person, eller Importera från Excel: välj din Excel-arbetsbok (.xlsx) eller en CSV. Svenska eller engelska kolumnnamn fungerar (Namn, Stämma, Telefon, E-post, Adress …). Den som redan finns i registret läggs inte till igen.',
+          'Mall för Excel: sparar en arbetsbok med rätt kolumner, en exempelrad och ett blad som förklarar varje kolumn. Fyll i, spara och importera.',
+          'Lägg till de som har appen: alla som gått med i kören i ChoirBird hamnar i registret med namn och stämma, en gång. Fyll i resten när du vill.',
           'Stämmorna räknas överst. Välj en stämma för att bara se de sångarna, eller sök på namn, telefonnummer eller ort.',
           'Mejla de visade öppnar ditt e-postprogram med dem som hemlig kopia. Exportera sparar registret som CSV för Excel.',
           'En bock i kolumnen Appen betyder att personen gått med i kören i ChoirBird.',
@@ -679,7 +683,7 @@ function tourSv(c: Ctx): TourStep[] {
     { target: 'scores', title: '2. Öppna och spela', body: `${tap} ett stycke för att öppna det och starta uppspelningen. I Mixern väljer du din stämma och hör den framlyft, eller tar bort den och sjunger den själv.` },
     { target: 'setlists', title: '3. Listor', body: 'Samla styckena till en konsert i en lista och lägg dem i ordning.' },
     c.conductor
-      ? { target: 'choir', title: '4. Dina körer', body: 'Allt om dina körer finns i menyn Choir högst upp: medlemmar, medlemsregistret, att skicka listor och övningskoden. Medlemmarna får listorna direkt från din dator.' }
+      ? { target: 'choir', title: '4. Dina körer', body: 'Allt om dina körer finns i menyn Conductor högst upp: medlemmar, medlemsregistret, att skicka listor och övningskoden. Medlemmarna får listorna direkt från din dator.' }
       : { target: 'choir', title: '4. Din kör', body: 'Gå med i din kör med dirigentens inbjudningskod. Listor och repetitionsanteckningar kommer sedan av sig själva.' },
     { target: 'help', title: '5. Alla dina enheter, och hjälp', body: `Håll biblioteket lika på alla dina enheter, och säkert. ${where}` },
   ]

@@ -1,6 +1,6 @@
 <script lang="ts">
-  // COND-23: ConductorBird's member register. Opened from the Choir menu
-  // (Choir > Member Register…), never from a button in the window. The
+  // COND-23: ConductorBird's member register. Opened from the Conductor menu
+  // (Conductor > Member Register…), never from a button in the window. The
   // register is only on the conductor's computers (library `Members/`).
   import { api, type ConductorInfo, type Person, type Roster } from './api'
   import { t, i18n } from './i18n.svelte'
@@ -178,6 +178,42 @@
     }
   }
 
+  /** Server choirs (in the choir filter, or all) whose ChoirBird members
+   * are not all in the register yet, with how many are missing. */
+  const fromApp = $derived.by(() => {
+    const out: { choir: string; n: number }[] = []
+    for (const [id, r] of Object.entries(rosters)) {
+      if (choir && choir !== id) continue
+      const here = people.filter((p) => p.choir === id)
+      const n = r.members.filter(
+        (m) => !m.revoked && m.name.trim() && !here.some((p) => p.member_id === m.member_id || (!p.member_id && p.name.trim().toLowerCase() === m.name.trim().toLowerCase())),
+      ).length
+      if (n) out.push({ choir: id, n })
+    }
+    return out
+  })
+  const fromAppN = $derived(fromApp.reduce((a, c) => a + c.n, 0))
+
+  async function addFromApp() {
+    try {
+      let added = 0
+      for (const c of fromApp) added += (await api.registerFromApp(c.choir)).added
+      await load()
+      say(t('reg.fromAppDone', { n: added }))
+    } catch (e) {
+      say(String(e), true)
+    }
+  }
+
+  async function saveTemplate() {
+    try {
+      const path = await api.registerTemplate(i18n.lang)
+      if (path) say(t('reg.templateSaved', { path }))
+    } catch (e) {
+      say(String(e), true)
+    }
+  }
+
   async function exportCsv() {
     try {
       const path = await api.registerExport(choir === NO_CHOIR ? '' : choir, i18n.lang)
@@ -243,7 +279,9 @@
 
   <div class="actions">
     <button class="primary" onclick={() => open(null)}>{t('reg.add')}</button>
+    {#if fromAppN}<button onclick={addFromApp}>{t('reg.fromApp', { n: fromAppN })}</button>{/if}
     <button onclick={importCsv}>{t('reg.import')}</button>
+    <button onclick={saveTemplate}>{t('reg.template')}</button>
     <button onclick={exportCsv} disabled={!people.length}>{t('reg.export')}</button>
     <button onclick={mailShown} disabled={!shown.length}>{t('reg.mail', { n: shown.length })}</button>
     <span class="count">{t('reg.count', { n: shown.length })}</span>

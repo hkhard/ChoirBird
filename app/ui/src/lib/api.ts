@@ -381,6 +381,10 @@ export const api = {
   registerImport: (choir: string, path: string | null = null) => invoke<RegisterImport | null>('register_import', { choir, path }),
   registerExport: (choir: string, lang: string, path: string | null = null) => invoke<string | null>('register_export', { choir, lang, path }),
   registerMailto: (ids: string[]) => invoke<string>('register_mailto', { ids }),
+  /** COND-23: save the import template (.xlsx, or .csv by the name chosen). */
+  registerTemplate: (lang: string, path: string | null = null) => invoke<string | null>('register_template', { lang, path }),
+  /** COND-23: put the choir's ChoirBird members into the register. */
+  registerFromApp: (choir: string) => invoke<{ added: number; linked: number }>('register_from_app', { choir }),
   conductorSuggestPassword: () => invoke<string>('conductor_suggest_password'),
   conductorInvite: (choir: string, name: string, part: string, email: string, method: 'password' | 'code', password: string | null, swedish: boolean) =>
     invoke<{ invite_id: string; code: string; link: string; expires: string; mailto: string }>('conductor_invite', { choir, name, part, email, method, password, swedish }),

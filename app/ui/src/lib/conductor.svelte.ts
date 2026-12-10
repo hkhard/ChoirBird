@@ -19,7 +19,7 @@ export type ConductorAction =
   | 'publish'
   | 'choir'
   | 'settings'
-  // COND-23: the Choir menu.
+  // COND-23: the choir actions in the Conductor menu.
   | 'members'
   | 'code'
   | 'choirs'

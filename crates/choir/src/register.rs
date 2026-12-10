@@ -510,7 +510,20 @@ pub struct Import {
 /// row names the columns, in Swedish or English. People already in
 /// `existing` are left out.
 pub fn import_csv(text: &str, choir: &str, existing: &[Person]) -> Result<Import, String> {
-    let rows = parse_csv(text);
+    import_rows(&parse_csv(text), choir, existing)
+}
+
+/// [`import_csv`] for rows already read (a CSV or the first sheet of an
+/// Excel workbook, see [`crate::xlsx`]).
+pub fn import_rows(
+    rows: &[Vec<String>],
+    choir: &str,
+    existing: &[Person],
+) -> Result<Import, String> {
+    let rows: Vec<&Vec<String>> = rows
+        .iter()
+        .filter(|r| r.iter().any(|c| !c.trim().is_empty()))
+        .collect();
     let Some((head, body)) = rows.split_first() else {
         return Err("register: the file is empty".into());
     };
@@ -530,7 +543,7 @@ pub fn import_csv(text: &str, choir: &str, existing: &[Person]) -> Result<Import
             .collect(),
         ..Default::default()
     };
-    for r in body {
+    for r in body.iter() {
         let mut p = Person {
             choir: choir.to_string(),
             ..Default::default()
@@ -559,6 +572,9 @@ pub fn import_csv(text: &str, choir: &str, existing: &[Person]) -> Result<Import
             p.name = format!("{first} {last}").trim().to_string();
         }
         let p = clean(p);
+        if p.name == EXAMPLE_SV || p.name == EXAMPLE_EN {
+            continue;
+        }
         if p.name.is_empty() {
             out.nameless += 1;
         } else if existing
@@ -582,12 +598,11 @@ fn csv_cell(s: &str) -> String {
     }
 }
 
-/// The register as a CSV that Excel opens directly (BOM, semicolons, CRLF),
-/// with headings in `lang` ("sv" or English).
-pub fn export_csv(people: &[Person], lang: &str) -> String {
-    let sv = lang == "sv";
-    let head: &[&str] = if sv {
-        &[
+/// The column headings of an export and of the import template, in `lang`
+/// ("sv" or English). [`import_rows`] understands them all.
+pub fn headings(lang: &str) -> [&'static str; 11] {
+    if lang == "sv" {
+        [
             "Namn",
             "Stämma",
             "Telefon",
@@ -601,7 +616,7 @@ pub fn export_csv(people: &[Person], lang: &str) -> String {
             "Anteckningar",
         ]
     } else {
-        &[
+        [
             "Name",
             "Part",
             "Phone",
@@ -614,7 +629,12 @@ pub fn export_csv(people: &[Person], lang: &str) -> String {
             "Status",
             "Notes",
         ]
-    };
+    }
+}
+
+/// The register as rows (headings first), sorted by part and name.
+pub fn export_rows(people: &[Person], lang: &str) -> Vec<Vec<String>> {
+    let sv = lang == "sv";
     let status = |s: Status| match (s, sv) {
         (Status::Active, true) => "Aktiv",
         (Status::Leave, true) => "Vilande",
@@ -623,29 +643,177 @@ pub fn export_csv(people: &[Person], lang: &str) -> String {
         (Status::Leave, false) => "On leave",
         (Status::Former, false) => "Former",
     };
-    let mut out = String::from("\u{feff}");
-    out.push_str(&head.join(";"));
-    out.push_str("\r\n");
+    let mut rows = vec![headings(lang).map(String::from).to_vec()];
     let mut people = people.to_vec();
     sort(&mut people);
     for p in &people {
-        let cells = [
-            p.name.as_str(),
-            &p.part,
-            &p.phone,
-            &p.email,
-            &p.street,
-            &p.postcode,
-            &p.city,
-            &p.birthday,
-            &p.since,
-            status(p.status),
-            &p.notes,
-        ];
-        out.push_str(&cells.map(csv_cell).join(";"));
+        rows.push(
+            [
+                p.name.as_str(),
+                &p.part,
+                &p.phone,
+                &p.email,
+                &p.street,
+                &p.postcode,
+                &p.city,
+                &p.birthday,
+                &p.since,
+                status(p.status),
+                &p.notes,
+            ]
+            .map(String::from)
+            .to_vec(),
+        );
+    }
+    rows
+}
+
+/// Rows as a CSV that Excel opens directly (BOM, semicolons, CRLF).
+pub fn rows_csv(rows: &[Vec<String>]) -> String {
+    let mut out = String::from("\u{feff}");
+    for r in rows {
+        out.push_str(&r.iter().map(|c| csv_cell(c)).collect::<Vec<_>>().join(";"));
         out.push_str("\r\n");
     }
     out
+}
+
+/// The register as a CSV that Excel opens directly (BOM, semicolons, CRLF),
+/// with headings in `lang` ("sv" or English).
+pub fn export_csv(people: &[Person], lang: &str) -> String {
+    rows_csv(&export_rows(people, lang))
+}
+
+/// The import template: the headings, one made-up example row to show the
+/// form (its name says to delete it, and [`import_rows`] skips it), and on
+/// a second sheet how to fill it in.
+pub fn template(lang: &str) -> (Vec<Vec<String>>, Vec<Vec<String>>) {
+    let sv = lang == "sv";
+    let example: [&str; 11] = if sv {
+        [
+            EXAMPLE_SV,
+            "S1",
+            "070-123 45 67",
+            "anna@example.com",
+            "Storgatan 1",
+            "123 45",
+            "Staden",
+            "1980-05-01",
+            "2015",
+            "Aktiv",
+            "",
+        ]
+    } else {
+        [
+            EXAMPLE_EN,
+            "S1",
+            "070-123 45 67",
+            "anna@example.com",
+            "1 High Street",
+            "123 45",
+            "Town",
+            "1980-05-01",
+            "2015",
+            "Active",
+            "",
+        ]
+    };
+    let sheet = vec![
+        headings(lang).map(String::from).to_vec(),
+        example.map(String::from).to_vec(),
+    ];
+    let help: &[(&str, &str)] = if sv {
+        &[
+            ("Kolumn", "Så fyller du i"),
+            ("Namn", "Förnamn och efternamn. Det enda som måste finnas. Du kan också ha två kolumner, Förnamn och Efternamn."),
+            ("Stämma", "S1, S2, A1, A2, T1, T2, B1, B2 (eller S, A, T, B, Bar). \"Sopran 1\", \"1:a alt\" och \"Tenor II\" går också bra."),
+            ("Telefon", "Som du vill skriva det, till exempel 070-123 45 67."),
+            ("E-post", "Används när du mejlar en stämma eller hela kören (i Hemlig kopia)."),
+            ("Adress, Postnummer, Ort", "Frivilligt."),
+            ("Födelsedag", "ÅÅÅÅ-MM-DD, till exempel 1980-05-01."),
+            ("Medlem sedan", "Ett år eller ett datum."),
+            ("Status", "Aktiv, Vilande eller Slutat. Tomt betyder Aktiv."),
+            ("Anteckningar", "Vad som helst."),
+            ("", ""),
+            ("Exempelraden", "Ta bort raden med exemplet, eller låt den vara: den läses inte in."),
+            ("Spara", "Spara som Excel-arbetsbok (.xlsx) eller CSV. Öppna sedan Medlemsregistret i ConductorBird och välj Importera."),
+            ("Integritet", "Registret finns bara på dina datorer och i din privata biblioteksmapp. Det skickas aldrig till servern eller till körmedlemmarna."),
+        ]
+    } else {
+        &[
+            ("Column", "How to fill it in"),
+            ("Name", "First and last name. The only thing that must be there. You can also have two columns, First name and Last name."),
+            ("Part", "S1, S2, A1, A2, T1, T2, B1, B2 (or S, A, T, B, Bar). \"Soprano 1\", \"1st alto\" and \"Tenor II\" work too."),
+            ("Phone", "As you like to write it, for example 070-123 45 67."),
+            ("Email", "Used when you email a part or the whole choir (in Bcc)."),
+            ("Address, Postcode, City", "Optional."),
+            ("Birthday", "YYYY-MM-DD, for example 1980-05-01."),
+            ("Member since", "A year or a date."),
+            ("Status", "Active, On leave or Former. Empty means Active."),
+            ("Notes", "Anything."),
+            ("", ""),
+            ("The example row", "Delete the example row, or leave it: it is not imported."),
+            ("Saving", "Save as an Excel workbook (.xlsx) or as CSV. Then open the Member Register in ConductorBird and choose Import."),
+            ("Privacy", "The register is only on your computers and in your private library folder. It is never sent to the server or to the choir members."),
+        ]
+    };
+    let help = help
+        .iter()
+        .map(|(a, b)| vec![a.to_string(), b.to_string()])
+        .collect();
+    (sheet, help)
+}
+
+/// The template's example person; [`import_rows`] leaves this row out.
+pub const EXAMPLE_SV: &str = "Anna Exempel (ta bort raden)";
+pub const EXAMPLE_EN: &str = "Anna Example (delete this row)";
+
+/// People who joined in ChoirBird (the choir's roster) for the register of
+/// choir `choir`: those not already in it as new people (name, part, the
+/// member link), and those already in it by name but not yet linked as
+/// links. Removed members are left out.
+pub fn from_app(
+    members: &[crate::client::MemberInfo],
+    choir: &str,
+    existing: &[Person],
+) -> (Vec<Person>, Vec<Person>) {
+    let (mut added, mut linked): (Vec<Person>, Vec<Person>) = (Vec::new(), Vec::new());
+    for m in members
+        .iter()
+        .filter(|m| !m.revoked && !m.name.trim().is_empty())
+    {
+        let here = |p: &&Person| p.choir == choir;
+        if existing
+            .iter()
+            .chain(&linked)
+            .filter(here)
+            .any(|p| p.member_id == m.member_id)
+        {
+            continue;
+        }
+        let name = m.name.trim().to_lowercase();
+        if let Some(p) = existing
+            .iter()
+            .filter(here)
+            .find(|p| p.member_id.is_empty() && p.name.trim().to_lowercase() == name)
+        {
+            let mut p = p.clone();
+            p.member_id = m.member_id.clone();
+            if p.part.is_empty() {
+                p.part = normalize_part(&m.part);
+            }
+            linked.push(p);
+        } else if !added.iter().any(|p| p.member_id == m.member_id) {
+            added.push(Person {
+                choir: choir.to_string(),
+                name: m.name.trim().to_string(),
+                part: normalize_part(&m.part),
+                member_id: m.member_id.clone(),
+                ..Default::default()
+            });
+        }
+    }
+    (added, linked)
 }
 
 /// `mailto:` for the people given (Bcc, so they do not see each other's
@@ -863,6 +1031,83 @@ mod tests {
         assert!(!m.contains("A%40x.se"));
         assert!(m.contains("c%2Bk%C3%B6r%40x.se"), "{m}");
         assert_eq!(mailto_bcc(&[person("x", "S")]), "");
+    }
+
+    #[test]
+    fn cond_23_the_template_imports_nothing_until_filled_in() {
+        for lang in ["sv", "en"] {
+            let (sheet, help) = template(lang);
+            assert_eq!(sheet[0], headings(lang).map(String::from).to_vec());
+            assert!(help.len() > 5);
+            // Untouched: only the example row, which is left out.
+            let got = import_rows(&sheet, "c1", &[]).unwrap();
+            assert!(got.people.is_empty() && got.unknown.is_empty(), "{got:?}");
+            // As an xlsx and as a CSV, with one person typed in.
+            let mut filled = sheet.clone();
+            filled.push(
+                ["Bo Ström", "Bas 2", "070-1", "", "", "", "", "", "", "", ""]
+                    .map(String::from)
+                    .to_vec(),
+            );
+            let x = crate::xlsx::write(&[crate::xlsx::Sheet {
+                name: "M",
+                rows: &filled,
+                widths: &[],
+            }]);
+            let from_x =
+                import_rows(&crate::xlsx::read_first_sheet(&x).unwrap(), "c1", &[]).unwrap();
+            let from_csv = import_csv(&rows_csv(&filled), "c1", &[]).unwrap();
+            assert_eq!(from_x.people, from_csv.people);
+            assert_eq!(from_x.people.len(), 1);
+            assert_eq!(from_x.people[0].part, "B2");
+        }
+    }
+
+    #[test]
+    fn cond_23_people_who_joined_in_the_app_are_added_once_and_linked_by_name() {
+        let m = |id: &str, name: &str, part: &str, revoked: bool| crate::client::MemberInfo {
+            member_id: id.into(),
+            name: name.into(),
+            part: part.into(),
+            device_name: String::new(),
+            joined: String::new(),
+            revoked,
+            via: None,
+        };
+        let roster = [
+            m("m1", "Anna Ek", "Sopran 1", false),
+            m("m2", "Bo Ström", "B2", false),
+            m("m3", "Gone", "T1", true),
+            m("m1", "Anna Ek", "S1", false),
+        ];
+        // Bo is already in the register (typed in) but not linked.
+        let mut bo = person("bo ström", "");
+        bo.id = "0000000000000001".into();
+        let other_choir = Person {
+            choir: "c2".into(),
+            ..person("Anna Ek", "S1")
+        };
+        let (added, linked) = from_app(&roster, "c1", &[bo.clone(), other_choir]);
+        assert_eq!(added.len(), 1);
+        assert_eq!(
+            (added[0].name.as_str(), added[0].part.as_str()),
+            ("Anna Ek", "S1")
+        );
+        assert_eq!(added[0].member_id, "m1");
+        assert_eq!(added[0].choir, "c1");
+        assert_eq!(linked.len(), 1);
+        assert_eq!(
+            (
+                linked[0].id.as_str(),
+                linked[0].member_id.as_str(),
+                linked[0].part.as_str()
+            ),
+            ("0000000000000001", "m2", "B2")
+        );
+        // Again, after saving: nothing more.
+        let mut all = vec![added[0].clone(), linked[0].clone()];
+        all[0].id = "0000000000000002".into();
+        assert_eq!(from_app(&roster, "c1", &all), (vec![], vec![]));
     }
 
     #[test]
