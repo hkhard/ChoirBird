@@ -2018,6 +2018,85 @@ const H = Number(process.env.H || 1133)
     })
   })
 
+  await step('cond_23 groups besides the voice parts: the board and committees, each with its own roles, set up by the conductor, and each person\'s role', async () => {
+    await setEdition('conductor')
+    await page.evaluate(() => {
+      window.__store.conductor = { registered: true, server: 'https://ch.example', name: 'Hans', email: 'h@example.org', account_email: 'h@example.org', role: 'owner', public_key: 'PK', fingerprint: 'K7QM-2XPA', choirs: [{ choir_id: 'ch1', name: 'Sune', folder: null, local: false }] }
+      window.__store.roster = { members: [], invites: [] }
+      const base = { choir: 'ch1', phone: '', email: '', street: '', postcode: '', city: '', birthday: '', since: '', status: 'active', notes: '', member_id: '', groups: [], updated: 1 }
+      window.__store.register = [
+        { ...base, id: '00000000000000a1', name: 'Anna Ek', part: 'S1', email: 'anna@example.se' },
+        { ...base, id: '00000000000000b2', name: 'Bo Ström', part: 'B2', email: 'bo@example.se' },
+        { ...base, id: '00000000000000c3', name: 'Cia Ås', part: 'A2', email: 'cia@example.se' },
+      ]
+      window.__store.groups = []
+    })
+    await page.reload()
+    await page.waitForSelector('.splash', { state: 'detached' })
+    await menu('members')
+    const reg = page.locator('.register[role=dialog]')
+    await reg.waitFor()
+    // Set up: the usual groups, one of the conductor's own, roles changed.
+    await reg.locator('button:has-text("Groups and roles")').click()
+    const mg = reg.locator('.manage')
+    await mg.locator('text=No groups yet').waitFor()
+    await mg.locator('button:has-text("Add the usual groups")').click()
+    await reg.locator('[role=status] >> text=3 groups added.').waitFor()
+    if ((await mg.locator('form[aria-label="Board"] textarea').inputValue()).split('\n').slice(0, 4).join() !== 'Chairman,Vice chairman,Secretary,Treasurer') throw new Error('board roles')
+    await mg.locator('button:has-text("+ New group")').click()
+    await mg.locator('form').last().locator('button[type=submit]').click()
+    await reg.locator('[role=status] >> text=Type a name for the group.').waitFor()
+    await mg.locator('form').last().locator('input.gname').fill('Music council')
+    await mg.locator('form').last().locator('textarea').fill('Leader\nMember\nleader\n')
+    await mg.locator('form').last().locator('button[type=submit]').click()
+    await reg.locator('[role=status] >> text=Music council saved.').waitFor()
+    const mc = await page.evaluate(() => window.__store.groups.find((g) => g.name === 'Music council'))
+    if (mc.roles.join() !== 'Leader,Member' || mc.choir !== 'ch1') throw new Error('music council ' + JSON.stringify(mc))
+    const board = mg.locator('form[aria-label="Board"]')
+    await board.locator('textarea').fill('Chairman\nSecretary\nTreasurer\nWebmaster')
+    await board.locator('button[type=submit]').click()
+    await reg.locator('[role=status] >> text=Board saved.').waitFor()
+    await page.keyboard.press('Escape')
+    await mg.waitFor({ state: 'detached' })
+    await reg.locator('.groups button:has-text("Board · 0")').waitFor()
+    // Roles per person: Anna chairs the board and is in the party committee.
+    const form = reg.locator('form.form')
+    await reg.locator('button.name >> text=Anna Ek').click()
+    const role = (g) => form.locator(`fieldset.grps label:has-text("${g}") select`)
+    if ((await role('Board').locator('option').allInnerTexts()).join() !== 'Not in it,Member,Chairman,Secretary,Treasurer,Webmaster') throw new Error('role options')
+    await role('Board').selectOption('Chairman')
+    await role('Party committee').selectOption({ label: 'Member' })
+    await form.locator('button[type=submit]').click()
+    await reg.locator('[role=status] >> text=Anna Ek saved.').waitFor()
+    await reg.locator('button.name >> text=Bo Ström').click()
+    await role('Board').selectOption('Secretary')
+    await form.locator('button[type=submit]').click()
+    await reg.locator('[role=status] >> text=Bo Ström saved.').waitFor()
+    if ((await reg.locator('tbody tr:has-text("Anna Ek") td.roles').innerText()) !== 'Board (Chairman), Party committee') throw new Error('roles column')
+    // The board, by role in the board's order; email just them.
+    await reg.locator('.groups button:has-text("Board · 2")').click()
+    if ((await reg.locator('tr.group th').allInnerTexts()).join('|') !== 'Chairman · 1|Secretary · 1') throw new Error('sections ' + (await reg.locator('tr.group th').allInnerTexts()).join('|'))
+    await reg.locator('button:has-text("Email those shown (2)")').click()
+    const mail = await page.evaluate(() => window.__store.mailOpened)
+    if (mail.includes('cia%40') || !mail.includes('anna%40') || !mail.includes('bo%40')) throw new Error('board mail ' + mail)
+    await shot('93-register-board')
+    // Removing a group asks, and takes everyone out of it (they stay).
+    await reg.locator('button:has-text("Groups and roles")').click()
+    await mg.locator('form[aria-label="Party committee"] button.danger').click()
+    await page.locator('.dlg >> text=The 1 people in it stay in the register').waitFor()
+    await page.click('.dlg button.primary')
+    await reg.locator('[role=status] >> text=Party committee removed.').waitFor()
+    const anna = await page.evaluate(() => window.__store.register.find((p) => p.name === 'Anna Ek'))
+    if (anna.groups.length !== 1) throw new Error('anna still in the committee')
+    await page.keyboard.press('Escape')
+    await page.keyboard.press('Escape')
+    await reg.waitFor({ state: 'detached' })
+    await page.evaluate(() => {
+      window.__store.register = []
+      window.__store.groups = []
+    })
+  })
+
   await step('cond_23 the register: an Excel template, the choir\'s app members in one click, and setlists under the choir they belong to', async () => {
     await setEdition('conductor')
     await page.evaluate(() => {

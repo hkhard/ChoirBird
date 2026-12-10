@@ -8,6 +8,7 @@ use common::*;
 
 const ANNA: &str = "Members/00000000000000a1.json";
 const BO: &str = "Members/00000000000000b2.json";
+const BOARD: &str = "Members/Groups/00000000000000c1.json";
 
 fn read(d: &Device, rel: &str) -> String {
     std::fs::read_to_string(d.lib.join(rel)).unwrap()
@@ -20,9 +21,12 @@ fn cond_23_a_person_edited_on_two_computers_merges_per_person() {
     let b = Device::new(&shared, "B", 1_000);
     a.add_file(ANNA, br#"{"name":"Anna Ek","part":"S1"}"#);
     a.add_file(BO, br#"{"name":"Bo Strom","part":"B2"}"#);
+    a.add_file(BOARD, br#"{"name":"Styrelse","roles":["Ordf"]}"#);
     a.sync();
     b.at(1_100).sync();
     assert_eq!(read(&b, ANNA), r#"{"name":"Anna Ek","part":"S1"}"#);
+    // The groups (board, committees) travel too.
+    assert_eq!(read(&b, BOARD), r#"{"name":"Styrelse","roles":["Ordf"]}"#);
 
     // Anna's phone on the Mac, Bo's part on the PC, before either syncs.
     a.at(2_000)

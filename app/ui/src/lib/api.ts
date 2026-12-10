@@ -237,6 +237,23 @@ export interface Person {
   status: 'active' | 'leave' | 'former'
   notes: string
   member_id: string
+  /** COND-23: the groups (board, committees ...) and the role in each. */
+  groups: Membership[]
+  updated: number
+}
+
+/** COND-23: a person's place in a group; `role` '' is a plain member. */
+export interface Membership {
+  group: string
+  role: string
+}
+
+/** COND-23: a grouping besides the voice part (board, party committee ...), with its own roles. */
+export interface Group {
+  id: string
+  choir: string
+  name: string
+  roles: string[]
   updated: number
 }
 
@@ -384,6 +401,10 @@ export const api = {
   /** COND-23: save the import template (.xlsx, or .csv by the name chosen). */
   registerTemplate: (lang: string, path: string | null = null) => invoke<string | null>('register_template', { lang, path }),
   /** COND-23: put the choir's ChoirBird members into the register. */
+  registerGroups: () => invoke<Group[]>('register_groups'),
+  registerSaveGroup: (group: Group) => invoke<Group>('register_save_group', { group }),
+  registerDeleteGroup: (id: string) => invoke<number>('register_delete_group', { id }),
+  registerAddSuggestedGroups: (choir: string, lang: string) => invoke<Group[]>('register_add_suggested_groups', { choir, lang }),
   registerFromApp: (choir: string) => invoke<{ added: number; linked: number }>('register_from_app', { choir }),
   conductorSuggestPassword: () => invoke<string>('conductor_suggest_password'),
   conductorInvite: (choir: string, name: string, part: string, email: string, method: 'password' | 'code', password: string | null, swedish: boolean) =>

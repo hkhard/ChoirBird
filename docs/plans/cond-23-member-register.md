@@ -56,6 +56,7 @@ Personal data, so the rules are strict:
 | Commands `register_*` (ConductorBird only) | `app/src-tauri/src/register.rs` |
 | The register window | `app/ui/src/lib/Members.svelte` |
 | Feed | Import `.xlsx` or CSV; Excel template (`.xlsx` or `.csv`) with a help sheet; add the choir's ChoirBird members from the roster. |
+| Groups | Configurable per choir (board, party committee ...), each with ordered roles; one role per person per group; `Members/Groups/<id>.json`, one file per group. |
 | Menu | Conductor > Member Register… (Cmd+Shift+M). Product owner: choir actions live in the Conductor menu, not as buttons in the window. |
 
 ## Tests

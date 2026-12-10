@@ -386,6 +386,40 @@ exports.setup = async function setup(page, dir) {
         register_delete: ({ id }) => {
           store.register = (store.register ?? []).filter((x) => x.id !== id)
         },
+        // COND-23: groups besides the parts (board, committees ...).
+        register_groups: () => [...(store.groups ?? [])].sort((a, b) => a.choir.localeCompare(b.choir) || a.name.localeCompare(b.name)),
+        register_save_group: ({ group }) => {
+          if (!group.name.trim()) throw 'register: a group needs a name'
+          const roles = []
+          for (const r of group.roles.map((r) => r.trim())) if (r && !roles.some((x) => x.toLowerCase() === r.toLowerCase())) roles.push(r)
+          const g = { ...group, name: group.name.trim(), roles, updated: 1 }
+          if (!g.id) g.id = ('9' + Date.now().toString(16) + Math.random().toString(16).slice(2)).slice(0, 16).padEnd(16, '0')
+          store.groups = [...(store.groups ?? []).filter((x) => x.id !== g.id), g]
+          return g
+        },
+        register_delete_group: ({ id }) => {
+          let n = 0
+          store.register = (store.register ?? []).map((p) => {
+            if (!(p.groups ?? []).some((m) => m.group === id)) return p
+            n++
+            return { ...p, groups: p.groups.filter((m) => m.group !== id) }
+          })
+          store.groups = (store.groups ?? []).filter((g) => g.id !== id)
+          return n
+        },
+        register_add_suggested_groups: ({ choir, lang }) => {
+          const sugg = lang === 'sv'
+            ? [['Styrelse', ['Ordförande', 'Vice ordförande', 'Sekreterare', 'Kassör', 'Ledamot', 'Suppleant']], ['Festkommitté', ['Sammankallande', 'Ledamot']], ['Valberedning', ['Sammankallande', 'Ledamot']]]
+            : [['Board', ['Chairman', 'Vice chairman', 'Secretary', 'Treasurer', 'Member', 'Deputy']], ['Party committee', ['Convener', 'Member']], ['Nominating committee', ['Convener', 'Member']]]
+          const out = []
+          for (const [name, roles] of sugg) {
+            if ((store.groups ?? []).some((g) => g.choir === choir && g.name.toLowerCase() === name.toLowerCase())) continue
+            const g = { id: ('8' + out.length).padEnd(16, '0'), choir, name, roles, updated: 1 }
+            store.groups = [...(store.groups ?? []), g]
+            out.push(g)
+          }
+          return out
+        },
         register_import: ({ choir }) => {
           const add = store.importRegister ?? []
           for (const [i, p] of add.entries()) store.register = [...(store.register ?? []), { id: 'a'.repeat(15) + i, choir, part: '', phone: '', email: '', street: '', postcode: '', city: '', birthday: '', since: '', status: 'active', notes: '', member_id: '', updated: 1, ...p }]

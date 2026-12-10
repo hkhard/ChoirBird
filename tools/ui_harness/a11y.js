@@ -170,11 +170,29 @@ const SCREENS = [
         { ...base, id: '00000000000000b2', name: 'Bo Ström', part: 'B2', email: 'bo@example.se' },
         { ...base, id: '00000000000000c3', name: 'Cecilia Ås', part: 'A2', status: 'leave' },
       ]
+      window.__store.groups = [{ id: '00000000000000g1', choir: 'ch1', name: 'Styrelse', roles: ['Ordförande', 'Sekreterare'], updated: 1 }]
+      window.__store.register[0].groups = [{ group: '00000000000000g1', role: 'Ordförande' }]
       window.__emit('conductor-action', 'members')
     })
     await p.waitForSelector('.register tbody')
-    await p.click('.register button.name >> text=Anna Ek')
-    await p.waitForSelector('.register form')
+    // The table may redraw once the rosters arrive; click again if so.
+    for (let i = 0; i < 3 && !(await p.locator('.register form fieldset.grps').count()); i++) {
+      await p.click('.register button.name >> text=Anna Ek')
+      await p.waitForSelector('.register form fieldset.grps', { timeout: 5000 }).catch(() => {})
+    }
+    await p.waitForSelector('.register form fieldset.grps')
+  }],
+  // COND-23: the register's groups and roles (board, committees).
+  ['conductor-register-groups', async (p) => {
+    await p.evaluate(() => {
+      window.__store.conductor = { registered: true, server: 'https://ch.example', name: 'Hans', email: 'h@example.org', public_key: 'PK', choirs: [{ choir_id: 'ch1', name: 'Kören', folder: null }] }
+      window.__store.register = [{ id: '00000000000000a1', choir: 'ch1', name: 'Anna Ek', part: 'S1', phone: '', email: '', street: '', postcode: '', city: '', birthday: '', since: '', status: 'active', notes: '', member_id: '', groups: [{ group: '00000000000000g1', role: 'Ordförande' }], updated: 1 }]
+      window.__store.groups = [{ id: '00000000000000g1', choir: 'ch1', name: 'Styrelse', roles: ['Ordförande', 'Sekreterare'], updated: 1 }, { id: '00000000000000g2', choir: 'ch1', name: 'Festkommitté', roles: [], updated: 1 }]
+      window.__emit('conductor-action', 'members')
+    })
+    await p.waitForSelector('.register tbody')
+    await p.click('.register .groups button.ghost')
+    await p.waitForSelector('.register .manage form textarea')
   }],
   // COND-19: Settings › Choirs (ChoirBird and folder choirs) and the library pane.
   ['conductor-settings-choirs', async (p) => {

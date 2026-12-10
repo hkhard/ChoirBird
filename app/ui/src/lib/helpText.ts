@@ -260,7 +260,7 @@ function conductorEn(c: Ctx): Topic[] {
     {
       id: 'c-register',
       title: 'Member register',
-      keywords: 'register roster members list address phone email part voice s1 a2 t1 b2 excel csv import export gdpr',
+      keywords: 'register roster members list address phone email part voice s1 a2 t1 b2 excel csv import export gdpr board committee group role chairman secretary treasurer',
       blocks: [
         { p: 'The member register keeps everyone in your choirs: name, part (S1, A2, T1, B2 ...), phone, email, address, birthday, member since, status and notes. Open it with Conductor menu, Member Register (' + mod + '+Shift+M).' },
         { steps: [
@@ -270,6 +270,12 @@ function conductorEn(c: Ctx): Topic[] {
           'The parts are counted at the top. Choose a part to see only those singers, or search for a name, a phone number or a city.',
           'Email those shown opens your mail program with them in Bcc. Export saves the register as a CSV for Excel.',
           'A tick in the App column means the person has joined the choir in ChoirBird.',
+        ] },
+        { p: 'Besides the voice parts you can have groups such as the board, the party committee or section leaders, each with its own roles (Chairman, Secretary, Treasurer ...).' },
+        { steps: [
+          'Groups and roles: add the usual groups, or your own, and write each group\'s roles, one per line, in the order you want them shown.',
+          'Open a person and choose their role in each group, or Member, or Not in it.',
+          'Choose a group at the top to see its people by role, and email just them. In Excel, a column "Groups and roles" such as "Board (Chairman), Party committee" is read and written too.',
         ] },
         { p: 'The register is only on your computers and in your private library folder, so it follows you to your other computers and into your backups. It is never sent to our server or to the members. You are responsible for it: delete people who ask, and export their data if they ask for it.' },
       ],
@@ -590,7 +596,7 @@ function conductorSv(c: Ctx): Topic[] {
     {
       id: 'c-register',
       title: 'Medlemsregister',
-      keywords: 'register medlemmar lista adress telefon e-post stämma s1 a2 t1 b2 excel csv importera exportera gdpr',
+      keywords: 'register medlemmar lista adress telefon e-post stämma s1 a2 t1 b2 excel csv importera exportera gdpr styrelse kommitté grupp roll ordförande sekreterare kassör',
       blocks: [
         { p: 'Medlemsregistret håller alla i dina körer: namn, stämma (S1, A2, T1, B2 …), telefon, e-post, adress, födelsedag, medlem sedan, status och anteckningar. Öppna det med menyn Conductor, Member Register (' + mod + '+Skift+M).' },
         { steps: [
@@ -600,6 +606,12 @@ function conductorSv(c: Ctx): Topic[] {
           'Stämmorna räknas överst. Välj en stämma för att bara se de sångarna, eller sök på namn, telefonnummer eller ort.',
           'Mejla de visade öppnar ditt e-postprogram med dem som hemlig kopia. Exportera sparar registret som CSV för Excel.',
           'En bock i kolumnen Appen betyder att personen gått med i kören i ChoirBird.',
+        ] },
+        { p: 'Förutom stämmorna kan du ha grupper som styrelse, festkommitté eller stämledare, var och en med egna roller (Ordförande, Sekreterare, Kassör …).' },
+        { steps: [
+          'Grupper och roller: lägg till de vanliga grupperna eller egna, och skriv varje grupps roller, en per rad, i den ordning de ska visas.',
+          'Öppna en person och välj rollen i varje grupp, eller Medlem, eller Inte med.',
+          'Välj en grupp överst för att se dess personer efter roll och mejla bara dem. I Excel läses och skrivs kolumnen "Grupper och roller", till exempel "Styrelse (Ordförande), Festkommitté".',
         ] },
         { p: 'Registret finns bara på dina datorer och i din privata biblioteksmapp, så det följer med till dina andra datorer och i dina säkerhetskopior. Det skickas aldrig till vår server eller till medlemmarna. Du ansvarar för det: ta bort den som ber om det och exportera deras uppgifter om de vill ha dem.' },
       ],

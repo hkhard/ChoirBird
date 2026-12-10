@@ -49,7 +49,33 @@ pub struct Person {
     pub notes: String,
     /// The member who joined in ChoirBird (clearinghouse member id), if linked.
     pub member_id: String,
+    /// The groups this person is in (board, committees ...), one role each.
+    pub groups: Vec<Membership>,
     /// Unix seconds of the last save.
+    pub updated: u64,
+}
+
+/// A person's place in a [`Group`]: the group's id and their role in it
+/// (one of the group's roles, or empty for a plain member).
+#[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Membership {
+    pub group: String,
+    pub role: String,
+}
+
+/// A grouping of people in a choir besides their voice part, set up by the
+/// conductor: the board, the party committee, section leaders ... Each has
+/// its own roles (Chairman, Secretary ...), in the order they are shown.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Group {
+    /// 16 hex digits; also the file name under `Members/Groups/`.
+    pub id: String,
+    /// The choir it belongs to.
+    pub choir: String,
+    pub name: String,
+    pub roles: Vec<String>,
     pub updated: u64,
 }
 
@@ -262,6 +288,16 @@ fn clean(mut p: Person) -> Person {
     }
     p.notes = p.notes.trim_end().to_string();
     p.part = normalize_part(&p.part);
+    // One place per group.
+    let mut seen = std::collections::BTreeSet::new();
+    p.groups = std::mem::take(&mut p.groups)
+        .into_iter()
+        .map(|m| Membership {
+            group: m.group.trim().to_string(),
+            role: m.role.trim().to_string(),
+        })
+        .filter(|m| !m.group.is_empty() && seen.insert(m.group.clone()))
+        .collect();
     p
 }
 
@@ -297,6 +333,223 @@ pub fn delete(lib: &Path, id: &str) -> Result<(), String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(e) => Err(format!("register: {e}")),
     }
+}
+
+// --------------------------------------------------------------- groups
+
+/// Folder (in [`DIR`]) with one file per group.
+pub const GROUPS: &str = "Groups";
+
+fn group_file(lib: &Path, id: &str) -> PathBuf {
+    lib.join(DIR).join(GROUPS).join(format!("{id}.json"))
+}
+
+/// Every group, by choir then name.
+pub fn groups(lib: &Path) -> Vec<Group> {
+    let mut out = Vec::new();
+    if let Ok(rd) = std::fs::read_dir(lib.join(DIR).join(GROUPS)) {
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            let Some(id) = name.strip_suffix(".json") else {
+                continue;
+            };
+            if !valid_id(id) {
+                continue;
+            }
+            let Ok(bytes) = std::fs::read(e.path()) else {
+                continue;
+            };
+            if let Ok(mut g) = serde_json::from_slice::<Group>(&bytes) {
+                g.id = id.to_string();
+                out.push(g);
+            }
+        }
+    }
+    out.sort_by(|a, b| {
+        (&a.choir, a.name.to_lowercase(), &a.id).cmp(&(&b.choir, b.name.to_lowercase(), &b.id))
+    });
+    out
+}
+
+/// Roles trimmed, without empty ones and without repeats (any case).
+fn clean_roles(roles: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for r in roles {
+        let r = r.trim();
+        if !r.is_empty() && !out.iter().any(|o| o.to_lowercase() == r.to_lowercase()) {
+            out.push(r.to_string());
+        }
+    }
+    out
+}
+
+/// Save one group (new when `id` is empty).
+pub fn save_group(lib: &Path, mut g: Group, now: u64) -> Result<Group, String> {
+    g.name = g.name.trim().to_string();
+    g.choir = g.choir.trim().to_string();
+    g.roles = clean_roles(&g.roles);
+    if g.name.is_empty() {
+        return Err("register: a group needs a name".into());
+    }
+    if g.id.is_empty() {
+        g.id = new_id()?;
+    } else if !valid_id(&g.id) {
+        return Err(format!("register: bad id {}", g.id));
+    }
+    g.updated = now;
+    let path = group_file(lib, &g.id);
+    std::fs::create_dir_all(path.parent().expect("dir")).map_err(|e| format!("register: {e}"))?;
+    let tmp = path.with_extension("json.tmp");
+    let json = serde_json::to_vec_pretty(&g).map_err(|e| e.to_string())?;
+    std::fs::write(&tmp, json).map_err(|e| format!("register: {e}"))?;
+    std::fs::rename(&tmp, &path).map_err(|e| format!("register: {e}"))?;
+    Ok(g)
+}
+
+/// Remove a group, and everyone's place in it. Returns how many people
+/// were in it.
+pub fn delete_group(lib: &Path, id: &str, now: u64) -> Result<usize, String> {
+    if !valid_id(id) {
+        return Err(format!("register: bad id {id}"));
+    }
+    let mut n = 0;
+    for mut p in list(lib) {
+        if p.groups.iter().any(|m| m.group == id) {
+            p.groups.retain(|m| m.group != id);
+            save(lib, p, now)?;
+            n += 1;
+        }
+    }
+    match std::fs::remove_file(group_file(lib, id)) {
+        Ok(()) => Ok(n),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(n),
+        Err(e) => Err(format!("register: {e}")),
+    }
+}
+
+/// Groups most Swedish choirs have, to start from (not saved; no ids).
+pub fn suggested_groups(choir: &str, lang: &str) -> Vec<Group> {
+    let sv = lang == "sv";
+    let list: &[(&str, &[&str])] = if sv {
+        &[
+            (
+                "Styrelse",
+                &[
+                    "Ordförande",
+                    "Vice ordförande",
+                    "Sekreterare",
+                    "Kassör",
+                    "Ledamot",
+                    "Suppleant",
+                ],
+            ),
+            ("Festkommitté", &["Sammankallande", "Ledamot"]),
+            ("Musikkommitté", &["Sammankallande", "Ledamot"]),
+            ("Stämledare", &["Stämledare", "Ersättare"]),
+            ("Valberedning", &["Sammankallande", "Ledamot"]),
+            ("Revisorer", &["Revisor", "Revisorssuppleant"]),
+        ]
+    } else {
+        &[
+            (
+                "Board",
+                &[
+                    "Chairman",
+                    "Vice chairman",
+                    "Secretary",
+                    "Treasurer",
+                    "Member",
+                    "Deputy",
+                ],
+            ),
+            ("Party committee", &["Convener", "Member"]),
+            ("Music committee", &["Convener", "Member"]),
+            ("Section leaders", &["Section leader", "Deputy"]),
+            ("Nominating committee", &["Convener", "Member"]),
+            ("Auditors", &["Auditor", "Deputy auditor"]),
+        ]
+    };
+    list.iter()
+        .map(|(name, roles)| Group {
+            choir: choir.to_string(),
+            name: name.to_string(),
+            roles: roles.iter().map(|r| r.to_string()).collect(),
+            ..Default::default()
+        })
+        .collect()
+}
+
+/// Where a role comes in its group (the group's order; plain members last).
+pub fn role_rank(g: &Group, role: &str) -> usize {
+    if role.is_empty() {
+        return usize::MAX;
+    }
+    g.roles
+        .iter()
+        .position(|r| r.to_lowercase() == role.to_lowercase())
+        .unwrap_or(g.roles.len())
+}
+
+/// A person's groups as text: "Styrelse (Ordförande), Festkommitté".
+pub fn memberships_text(p: &Person, groups: &[Group]) -> String {
+    let mut parts: Vec<(String, String)> = p
+        .groups
+        .iter()
+        .filter_map(|m| {
+            let g = groups.iter().find(|g| g.id == m.group)?;
+            Some(if m.role.is_empty() {
+                (g.name.to_lowercase(), g.name.clone())
+            } else {
+                (g.name.to_lowercase(), format!("{} ({})", g.name, m.role))
+            })
+        })
+        .collect();
+    parts.sort();
+    parts
+        .into_iter()
+        .map(|(_, t)| t)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// "Styrelse (Ordförande), Festkommitté; Stämledare: Tenor" as (group,
+/// role) pairs.
+pub fn parse_memberships(text: &str) -> Vec<(String, String)> {
+    let mut items = Vec::new();
+    let (mut cur, mut depth) = (String::new(), 0i32);
+    for c in text.chars() {
+        match c {
+            '(' => {
+                depth += 1;
+                cur.push(c)
+            }
+            ')' => {
+                depth -= 1;
+                cur.push(c)
+            }
+            ',' | ';' | '\n' | '\r' if depth <= 0 => items.push(std::mem::take(&mut cur)),
+            c => cur.push(c),
+        }
+    }
+    items.push(cur);
+    items
+        .into_iter()
+        .filter_map(|it| {
+            let it = it.trim();
+            if it.is_empty() {
+                return None;
+            }
+            let (g, r) = if let (Some(a), true) = (it.find('('), it.ends_with(')')) {
+                (&it[..a], &it[a + 1..it.len() - 1])
+            } else if let Some((g, r)) = it.split_once(':') {
+                (g, r)
+            } else {
+                (it, "")
+            };
+            let g = g.trim();
+            (!g.is_empty()).then(|| (g.to_string(), r.trim().to_string()))
+        })
+        .collect()
 }
 
 // ------------------------------------------------------------------ CSV
@@ -403,6 +656,7 @@ enum Col {
     Since,
     Status,
     Notes,
+    Groups,
 }
 
 fn column(header: &str) -> Option<Col> {
@@ -431,6 +685,8 @@ fn column(header: &str) -> Option<Col> {
         | "dateofbirth" | "born" => Col::Birthday,
         "medlemsedan" | "medlemsen" | "membersince" | "joined" | "startår" | "start" => Col::Since,
         "status" => Col::Status,
+        "grupper" | "grupperochroller" | "uppdrag" | "roller" | "funktion" | "funktioner"
+        | "groups" | "groupsandroles" | "roles" | "positions" | "committees" => Col::Groups,
         "anteckning" | "anteckningar" | "kommentar" | "kommentarer" | "övrigt" | "notes"
         | "note" | "comment" | "comments" => Col::Notes,
         _ => return None,
@@ -504,6 +760,9 @@ pub struct Import {
     pub nameless: usize,
     /// Column headings it did not understand (their cells go nowhere).
     pub unknown: Vec<String>,
+    /// Groups to save first: new ones named in the file, and known ones
+    /// that got a new role.
+    pub groups: Vec<Group>,
 }
 
 /// Read a CSV (from Excel or another register) for choir `choir`. The first
@@ -520,6 +779,23 @@ pub fn import_rows(
     choir: &str,
     existing: &[Person],
 ) -> Result<Import, String> {
+    import_rows_with(rows, choir, existing, &[])
+}
+
+/// [`import_rows`] that also reads a "Groups" column ("Styrelse
+/// (Ordförande), Festkommitté") against the choir's `groups`; groups and
+/// roles it does not know are made (in [`Import::groups`]).
+pub fn import_rows_with(
+    rows: &[Vec<String>],
+    choir: &str,
+    existing: &[Person],
+    groups: &[Group],
+) -> Result<Import, String> {
+    let mut known: Vec<Group> = groups
+        .iter()
+        .filter(|g| g.choir == choir)
+        .cloned()
+        .collect();
     let rows: Vec<&Vec<String>> = rows
         .iter()
         .filter(|r| r.iter().any(|c| !c.trim().is_empty()))
@@ -549,6 +825,7 @@ pub fn import_rows(
             ..Default::default()
         };
         let (mut first, mut last) = (String::new(), String::new());
+        let mut in_groups = String::new();
         for (cell, col) in r.iter().zip(&cols) {
             let v = cell.trim().to_string();
             match col {
@@ -565,15 +842,55 @@ pub fn import_rows(
                 Some(Col::Since) => p.since = v,
                 Some(Col::Status) => p.status = status_of(&v),
                 Some(Col::Notes) => p.notes = cell.trim().to_string(),
+                Some(Col::Groups) => in_groups = v,
                 None => {}
             }
         }
         if p.name.is_empty() {
             p.name = format!("{first} {last}").trim().to_string();
         }
-        let p = clean(p);
+        let mut p = clean(p);
         if p.name == EXAMPLE_SV || p.name == EXAMPLE_EN {
             continue;
+        }
+        for (gname, role) in parse_memberships(&in_groups) {
+            let i = match known
+                .iter()
+                .position(|g| g.name.to_lowercase() == gname.to_lowercase())
+            {
+                Some(i) => i,
+                None => {
+                    known.push(Group {
+                        id: new_id()?,
+                        choir: choir.to_string(),
+                        name: gname,
+                        ..Default::default()
+                    });
+                    known.len() - 1
+                }
+            };
+            let g = &mut known[i];
+            let role = match g
+                .roles
+                .iter()
+                .find(|r| r.to_lowercase() == role.to_lowercase())
+            {
+                Some(r) => r.clone(),
+                None if role.is_empty() => role,
+                None => {
+                    g.roles.push(role.clone());
+                    role
+                }
+            };
+            let g = g.clone();
+            match out.groups.iter_mut().find(|o| o.id == g.id) {
+                Some(o) => *o = g.clone(),
+                None if !groups.contains(&g) => out.groups.push(g.clone()),
+                None => {}
+            }
+            if !p.groups.iter().any(|m| m.group == g.id) {
+                p.groups.push(Membership { group: g.id, role });
+            }
         }
         if p.name.is_empty() {
             out.nameless += 1;
@@ -600,7 +917,7 @@ fn csv_cell(s: &str) -> String {
 
 /// The column headings of an export and of the import template, in `lang`
 /// ("sv" or English). [`import_rows`] understands them all.
-pub fn headings(lang: &str) -> [&'static str; 11] {
+pub fn headings(lang: &str) -> [&'static str; 12] {
     if lang == "sv" {
         [
             "Namn",
@@ -614,6 +931,7 @@ pub fn headings(lang: &str) -> [&'static str; 11] {
             "Medlem sedan",
             "Status",
             "Anteckningar",
+            "Grupper och roller",
         ]
     } else {
         [
@@ -628,12 +946,18 @@ pub fn headings(lang: &str) -> [&'static str; 11] {
             "Member since",
             "Status",
             "Notes",
+            "Groups and roles",
         ]
     }
 }
 
 /// The register as rows (headings first), sorted by part and name.
 pub fn export_rows(people: &[Person], lang: &str) -> Vec<Vec<String>> {
+    export_rows_with(people, &[], lang)
+}
+
+/// [`export_rows`] with each person's groups and roles in the last column.
+pub fn export_rows_with(people: &[Person], groups: &[Group], lang: &str) -> Vec<Vec<String>> {
     let sv = lang == "sv";
     let status = |s: Status| match (s, sv) {
         (Status::Active, true) => "Aktiv",
@@ -660,6 +984,7 @@ pub fn export_rows(people: &[Person], lang: &str) -> Vec<Vec<String>> {
                 &p.since,
                 status(p.status),
                 &p.notes,
+                &memberships_text(p, groups),
             ]
             .map(String::from)
             .to_vec(),
@@ -689,7 +1014,7 @@ pub fn export_csv(people: &[Person], lang: &str) -> String {
 /// a second sheet how to fill it in.
 pub fn template(lang: &str) -> (Vec<Vec<String>>, Vec<Vec<String>>) {
     let sv = lang == "sv";
-    let example: [&str; 11] = if sv {
+    let example: [&str; 12] = if sv {
         [
             EXAMPLE_SV,
             "S1",
@@ -702,6 +1027,7 @@ pub fn template(lang: &str) -> (Vec<Vec<String>>, Vec<Vec<String>>) {
             "2015",
             "Aktiv",
             "",
+            "Styrelse (Ordförande), Festkommitté",
         ]
     } else {
         [
@@ -716,6 +1042,7 @@ pub fn template(lang: &str) -> (Vec<Vec<String>>, Vec<Vec<String>>) {
             "2015",
             "Active",
             "",
+            "Board (Chairman), Party committee",
         ]
     };
     let sheet = vec![
@@ -734,6 +1061,7 @@ pub fn template(lang: &str) -> (Vec<Vec<String>>, Vec<Vec<String>>) {
             ("Medlem sedan", "Ett år eller ett datum."),
             ("Status", "Aktiv, Vilande eller Slutat. Tomt betyder Aktiv."),
             ("Anteckningar", "Vad som helst."),
+            ("Grupper och roller", "Styrelse, kommittéer och liknande, med rollen inom parentes: \"Styrelse (Ordförande), Festkommitté\". Grupper och roller som inte finns läggs till. Du ställer in dem under Grupper och roller i registret."),
             ("", ""),
             ("Exempelraden", "Ta bort raden med exemplet, eller låt den vara: den läses inte in."),
             ("Spara", "Spara som Excel-arbetsbok (.xlsx) eller CSV. Öppna sedan Medlemsregistret i ConductorBird och välj Importera."),
@@ -751,6 +1079,7 @@ pub fn template(lang: &str) -> (Vec<Vec<String>>, Vec<Vec<String>>) {
             ("Member since", "A year or a date."),
             ("Status", "Active, On leave or Former. Empty means Active."),
             ("Notes", "Anything."),
+            ("Groups and roles", "Board, committees and the like, with the role in brackets: \"Board (Chairman), Party committee\". Groups and roles that do not exist yet are added. You set them up under Groups and roles in the register."),
             ("", ""),
             ("The example row", "Delete the example row, or leave it: it is not imported."),
             ("Saving", "Save as an Excel workbook (.xlsx) or as CSV. Then open the Member Register in ConductorBird and choose Import."),
@@ -1108,6 +1437,195 @@ mod tests {
         let mut all = vec![added[0].clone(), linked[0].clone()];
         all[0].id = "0000000000000002".into();
         assert_eq!(from_app(&roster, "c1", &all), (vec![], vec![]));
+    }
+
+    #[test]
+    fn cond_23_groups_have_their_own_roles_and_deleting_one_frees_its_people() {
+        let lib = tmp();
+        let sugg = suggested_groups("c1", "en");
+        assert_eq!(sugg[0].name, "Board");
+        assert_eq!(
+            sugg[0].roles[..4],
+            ["Chairman", "Vice chairman", "Secretary", "Treasurer"].map(String::from)
+        );
+        assert!(suggested_groups("c1", "sv")
+            .iter()
+            .any(|g| g.name == "Festkommitté"));
+        let board = save_group(
+            &lib,
+            Group {
+                choir: "c1".into(),
+                name: " Styrelse ".into(),
+                roles: ["Ordförande", "", "Sekreterare", "ordförande", "Kassör"]
+                    .map(String::from)
+                    .to_vec(),
+                ..Default::default()
+            },
+            1,
+        )
+        .unwrap();
+        assert_eq!(board.name, "Styrelse");
+        assert_eq!(
+            board.roles,
+            ["Ordförande", "Sekreterare", "Kassör"].map(String::from)
+        );
+        let party = save_group(
+            &lib,
+            Group {
+                choir: "c1".into(),
+                name: "Festkommitté".into(),
+                ..Default::default()
+            },
+            1,
+        )
+        .unwrap();
+        assert!(save_group(
+            &lib,
+            Group {
+                name: " ".into(),
+                ..Default::default()
+            },
+            1
+        )
+        .is_err());
+        // Renamed and a role added: the same group.
+        let board = save_group(
+            &lib,
+            Group {
+                name: "Styrelsen".into(),
+                roles: [board.roles.clone(), vec!["Ledamot".into()]].concat(),
+                ..board
+            },
+            2,
+        )
+        .unwrap();
+        assert_eq!(groups(&lib).len(), 2);
+        assert_eq!(role_rank(&board, "Sekreterare"), 1);
+        assert_eq!(role_rank(&board, ""), usize::MAX);
+
+        let mut anna = person("Anna Ek", "S1");
+        anna.groups = vec![
+            Membership {
+                group: board.id.clone(),
+                role: " Ordförande ".into(),
+            },
+            Membership {
+                group: party.id.clone(),
+                role: String::new(),
+            },
+            Membership {
+                group: board.id.clone(),
+                role: "Kassör".into(),
+            },
+        ];
+        let anna = save(&lib, anna, 3).unwrap();
+        // One place per group.
+        assert_eq!(anna.groups.len(), 2);
+        assert_eq!(anna.groups[0].role, "Ordförande");
+        assert_eq!(
+            memberships_text(&anna, &groups(&lib)),
+            "Festkommitté, Styrelsen (Ordförande)"
+        );
+        // The groups are not people.
+        assert_eq!(list(&lib).len(), 1);
+
+        assert_eq!(delete_group(&lib, &party.id, 4).unwrap(), 1);
+        assert_eq!(groups(&lib).len(), 1);
+        assert_eq!(
+            list(&lib)[0].groups,
+            vec![Membership {
+                group: board.id.clone(),
+                role: "Ordförande".into()
+            }]
+        );
+        std::fs::remove_dir_all(lib).unwrap();
+    }
+
+    #[test]
+    fn cond_23_a_groups_column_in_excel_makes_the_groups_and_roles() {
+        assert_eq!(
+            parse_memberships(
+                "Styrelse (Ordförande), Festkommitté;Stämledare: Tenor ,, Musik (a, b)"
+            ),
+            vec![
+                ("Styrelse".into(), "Ordförande".into()),
+                ("Festkommitté".into(), String::new()),
+                ("Stämledare".into(), "Tenor".into()),
+                ("Musik".into(), "a, b".into()),
+            ]
+        );
+        let board = Group {
+            id: "00000000000000b0".into(),
+            choir: "c1".into(),
+            name: "Styrelse".into(),
+            roles: vec!["Ordförande".into(), "Kassör".into()],
+            updated: 1,
+        };
+        let other = Group {
+            id: "00000000000000b1".into(),
+            choir: "c2".into(),
+            name: "Festkommitté".into(),
+            ..Default::default()
+        };
+        let csv = "Namn;Grupper\nAnna Ek;styrelse (ordförande), Festkommitté (Sammankallande)\nBo Ström;Styrelse (Sekreterare)\nCia;Festkommitté\n";
+        let got = import_rows_with(&parse_csv(csv), "c1", &[], &[board.clone(), other]).unwrap();
+        // Festkommitté is new in c1 (the one in c2 is another choir's);
+        // the board got a new role.
+        assert_eq!(got.groups.len(), 2, "{:?}", got.groups);
+        let b = got.groups.iter().find(|g| g.id == board.id).unwrap();
+        assert_eq!(
+            b.roles,
+            ["Ordförande", "Kassör", "Sekreterare"].map(String::from)
+        );
+        let f = got
+            .groups
+            .iter()
+            .find(|g| g.name == "Festkommitté")
+            .unwrap();
+        assert_eq!(
+            (f.choir.as_str(), f.roles.clone()),
+            ("c1", vec!["Sammankallande".to_string()])
+        );
+        let anna = &got.people[0];
+        assert_eq!(
+            anna.groups,
+            vec![
+                Membership {
+                    group: board.id.clone(),
+                    role: "Ordförande".into()
+                },
+                Membership {
+                    group: f.id.clone(),
+                    role: "Sammankallande".into()
+                },
+            ]
+        );
+        assert_eq!(
+            got.people[2].groups,
+            vec![Membership {
+                group: f.id.clone(),
+                role: String::new()
+            }]
+        );
+        // Out again, and back in: the same groups and roles, nothing new.
+        let all: Vec<Group> = got.groups.clone();
+        let rows = export_rows_with(&got.people, &all, "sv");
+        assert_eq!(rows[0][11], "Grupper och roller");
+        assert!(rows
+            .iter()
+            .any(|r| r[11] == "Festkommitté (Sammankallande), Styrelse (Ordförande)"));
+        let again = import_rows_with(&rows, "c1", &[], &all).unwrap();
+        assert!(again.groups.is_empty(), "{:?}", again.groups);
+        let set = |p: &Person| {
+            let mut g = p.groups.clone();
+            g.sort();
+            (p.name.clone(), g)
+        };
+        let mut a: Vec<_> = again.people.iter().map(set).collect();
+        let mut b: Vec<_> = got.people.iter().map(set).collect();
+        a.sort();
+        b.sort();
+        assert_eq!(a, b);
     }
 
     #[test]

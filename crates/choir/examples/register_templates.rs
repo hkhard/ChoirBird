@@ -14,7 +14,7 @@ fn main() {
     ] {
         let (rows, help) = register::template(lang);
         let widths = [
-            28.0, 9.0, 16.0, 28.0, 24.0, 11.0, 16.0, 13.0, 14.0, 10.0, 32.0,
+            28.0, 9.0, 16.0, 28.0, 24.0, 11.0, 16.0, 13.0, 14.0, 10.0, 32.0, 40.0,
         ];
         let book = xlsx::write(&[
             Sheet {

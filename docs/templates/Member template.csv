@@ -1,2 +1,2 @@
-﻿Name;Part;Phone;Email;Address;Postcode;City;Birthday;Member since;Status;Notes
-Anna Example (delete this row);S1;070-123 45 67;anna@example.com;1 High Street;123 45;Town;1980-05-01;2015;Active;
+﻿Name;Part;Phone;Email;Address;Postcode;City;Birthday;Member since;Status;Notes;Groups and roles
+Anna Example (delete this row);S1;070-123 45 67;anna@example.com;1 High Street;123 45;Town;1980-05-01;2015;Active;;"Board (Chairman), Party committee"

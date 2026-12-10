@@ -4,7 +4,7 @@
 //! the conductor syncs, and in backups; never on the clearinghouse.
 
 use crate::Paths;
-use cantor_choir::register::{self, Person};
+use cantor_choir::register::{self, Group, Person};
 use serde::Serialize;
 use tauri::State;
 
@@ -67,8 +67,12 @@ pub(crate) fn import_file(
     } else {
         register::parse_csv(&register::decode_text(&bytes))
     };
-    let found = register::import_rows(&rows, choir, &register::list(lib))?;
+    let found =
+        register::import_rows_with(&rows, choir, &register::list(lib), &register::groups(lib))?;
     let added = found.people.len();
+    for g in found.groups {
+        register::save_group(lib, g, now)?;
+    }
     for p in found.people {
         register::save(lib, p, now)?;
     }
@@ -134,7 +138,7 @@ pub async fn register_export(
         .into_iter()
         .filter(|p| choir.is_empty() || p.choir == choir)
         .collect();
-    let rows = register::export_rows(&people, &lang);
+    let rows = register::export_rows_with(&people, &register::groups(&lib), &lang);
     std::fs::write(&file, table_bytes(&file, &rows, None, &lang))
         .map_err(|e| format!("register: {e}"))?;
     Ok(Some(file))
@@ -154,7 +158,7 @@ fn table_bytes(
     }
     let sv = lang == "sv";
     let widths = [
-        28.0, 9.0, 16.0, 28.0, 24.0, 11.0, 16.0, 13.0, 14.0, 10.0, 32.0,
+        28.0, 9.0, 16.0, 28.0, 24.0, 11.0, 16.0, 13.0, 14.0, 10.0, 32.0, 40.0,
     ];
     let mut sheets = vec![Sheet {
         name: if sv { "Medlemmar" } else { "Members" },
@@ -238,6 +242,57 @@ pub async fn register_from_app(choir: String, app: tauri::AppHandle) -> Result<F
     tauri::async_runtime::spawn_blocking(move || add_from_app(&lib, &roster.members, &choir, now()))
         .await
         .map_err(|e| e.to_string())?
+}
+
+/// COND-23: the groups (board, committees ...) of every choir.
+#[tauri::command]
+pub fn register_groups(paths: State<'_, Paths>) -> Result<Vec<Group>, String> {
+    need_conductor()?;
+    Ok(register::groups(&paths.user))
+}
+
+#[tauri::command]
+pub fn register_save_group(group: Group, paths: State<'_, Paths>) -> Result<Group, String> {
+    need_conductor()?;
+    register::save_group(&paths.user, group, now())
+}
+
+/// Remove a group and everyone's place in it; how many people were in it.
+#[tauri::command]
+pub fn register_delete_group(id: String, paths: State<'_, Paths>) -> Result<usize, String> {
+    need_conductor()?;
+    register::delete_group(&paths.user, &id, now())
+}
+
+/// Add the usual groups (board, committees ...) that choir `choir` does
+/// not have yet (by name). Returns the groups added.
+#[tauri::command]
+pub fn register_add_suggested_groups(
+    choir: String,
+    lang: String,
+    paths: State<'_, Paths>,
+) -> Result<Vec<Group>, String> {
+    need_conductor()?;
+    add_suggested(&paths.user, &choir, &lang, now())
+}
+
+pub(crate) fn add_suggested(
+    lib: &std::path::Path,
+    choir: &str,
+    lang: &str,
+    now: u64,
+) -> Result<Vec<Group>, String> {
+    let have = register::groups(lib);
+    let mut out = Vec::new();
+    for g in register::suggested_groups(choir, lang) {
+        if !have
+            .iter()
+            .any(|h| h.choir == choir && h.name.to_lowercase() == g.name.to_lowercase())
+        {
+            out.push(register::save_group(lib, g, now)?);
+        }
+    }
+    Ok(out)
 }
 
 /// `mailto:` with these people in Bcc (empty: nobody has an address).
@@ -343,6 +398,25 @@ mod cond_23_app {
         std::fs::write(&x, table_bytes("a.xlsx", &rows, Some(&help), "sv")).unwrap();
         let r = import_file(&lib, &x, "c1", 7).unwrap();
         assert_eq!((r.added, r.duplicates), (0, 1));
+        // A groups column makes the groups; suggested ones are added once.
+        std::fs::write(
+            &file,
+            "Namn;Grupper och roller\nAnna Ek;Styrelse (Kassör)\nDan Ny;Styrelse (Ordförande), Festkommitté\n",
+        )
+        .unwrap();
+        let r = import_file(&lib, &file, "c1", 8).unwrap();
+        assert_eq!((r.added, r.duplicates), (1, 1));
+        let gs = register::groups(&lib);
+        assert_eq!(
+            gs.iter().map(|g| g.name.as_str()).collect::<Vec<_>>(),
+            ["Festkommitté", "Styrelse"]
+        );
+        let added = add_suggested(&lib, "c1", "sv", 9).unwrap();
+        assert!(!added
+            .iter()
+            .any(|g| g.name == "Styrelse" || g.name == "Festkommitté"));
+        assert!(added.iter().any(|g| g.name == "Valberedning"));
+        assert!(add_suggested(&lib, "c1", "sv", 10).unwrap().is_empty());
         // Not a score in the library.
         assert!(cantor_library::import::list_library(&[&lib]).is_empty());
         std::fs::remove_dir_all(lib).unwrap();

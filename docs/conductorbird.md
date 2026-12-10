@@ -237,6 +237,15 @@ Feeding it (2026-12-10): import an Excel workbook (`.xlsx`, read by
 "How to fill it in" sheet; `.csv` when that name is chosen); or **Add the
 ones who have the app**, which puts the choir's ChoirBird members (the
 roster) into the register with name, part and the member link, once.
+Groups and roles (2026-12-10): besides the voice parts, each choir can
+have groups the conductor sets up (board, party committee, section leaders
+...; "Add the usual groups" gives a Swedish or English starting set), each
+with its own ordered roles (Chairman, Secretary ...). A person has one role
+per group (or is a plain member). One file per group in `Members/Groups/`,
+so groups sync and merge like people. Choosing a group lists its people by
+role; "Email those shown" then mails just them. The Excel column "Groups
+and roles" ("Styrelse (Ordförande), Festkommitté") is exported and, on
+import, makes missing groups and roles.
 The same templates are in `docs/templates/` (made by
 `cargo run -p cantor-choir --example register_templates -- docs/templates`).
 
