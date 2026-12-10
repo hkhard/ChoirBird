@@ -585,6 +585,7 @@ const CONDUCTOR_MENU: &[(&str, Option<&str>, Option<&str>)] = &[
         Some("Member Register…"),
         Some("CmdOrCtrl+Shift+M"),
     ),
+    ("cond-groups", Some("Groups and Roles…"), None),
     (
         "cond-publish",
         Some("Send to the Choir…"),

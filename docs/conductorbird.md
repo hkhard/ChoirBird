@@ -246,6 +246,15 @@ so groups sync and merge like people. Choosing a group lists its people by
 role; "Email those shown" then mails just them. The Excel column "Groups
 and roles" ("Styrelse (Ordförande), Festkommitté") is exported and, on
 import, makes missing groups and roles.
+
+The register has two views (switch at the top, or Conductor > Groups and
+Roles… opens it at Groups):
+- **Members**: the list with Edit and Delete on every row, + Add person,
+  import, export, template, email.
+- **Groups**: a card per group with Edit (name and roles), Email and
+  Delete; its roles in order with who holds each (or "Vacant", which picks
+  that role in the card's Add row), the plain members, a role picker and
+  "take out" per person, and an Add row (person + role).
 The same templates are in `docs/templates/` (made by
 `cargo run -p cantor-choir --example register_templates -- docs/templates`).
 

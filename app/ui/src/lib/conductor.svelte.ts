@@ -21,6 +21,7 @@ export type ConductorAction =
   | 'settings'
   // COND-23: the choir actions in the Conductor menu.
   | 'members'
+  | 'groups'
   | 'code'
   | 'choirs'
 

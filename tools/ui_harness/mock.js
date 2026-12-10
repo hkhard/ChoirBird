@@ -409,8 +409,8 @@ exports.setup = async function setup(page, dir) {
         },
         register_add_suggested_groups: ({ choir, lang }) => {
           const sugg = lang === 'sv'
-            ? [['Styrelse', ['Ordförande', 'Vice ordförande', 'Sekreterare', 'Kassör', 'Ledamot', 'Suppleant']], ['Festkommitté', ['Sammankallande', 'Ledamot']], ['Valberedning', ['Sammankallande', 'Ledamot']]]
-            : [['Board', ['Chairman', 'Vice chairman', 'Secretary', 'Treasurer', 'Member', 'Deputy']], ['Party committee', ['Convener', 'Member']], ['Nominating committee', ['Convener', 'Member']]]
+            ? [['Styrelse', ['Ordförande', 'Vice ordförande', 'Sekreterare', 'Kassör', 'Suppleant']], ['Festkommitté', ['Sammankallande']], ['Valberedning', ['Sammankallande']]]
+            : [['Board', ['Chairman', 'Vice chairman', 'Secretary', 'Treasurer', 'Deputy']], ['Party committee', ['Convener']], ['Nominating committee', ['Convener']]]
           const out = []
           for (const [name, roles] of sugg) {
             if ((store.groups ?? []).some((g) => g.choir === choir && g.name.toLowerCase() === name.toLowerCase())) continue

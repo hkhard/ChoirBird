@@ -191,8 +191,10 @@ const SCREENS = [
       window.__emit('conductor-action', 'members')
     })
     await p.waitForSelector('.register tbody')
-    await p.click('.register .groups button.ghost')
-    await p.waitForSelector('.register .manage form textarea')
+    await p.click('.register .views button:nth-child(2)')
+    await p.waitForSelector('.register .rgroups article')
+    await p.click('.register .rgroups article button')
+    await p.waitForSelector('.register .rgroups form.gedit textarea')
   }],
   // COND-19: Settings › Choirs (ChoirBird and folder choirs) and the library pane.
   ['conductor-settings-choirs', async (p) => {

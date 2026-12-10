@@ -3,11 +3,15 @@
   // (Conductor > Member Register…), never from a button in the window. The
   // register is only on the conductor's computers (library `Members/`).
   import { api, type ConductorInfo, type Group, type Person, type Roster } from './api'
+  import { untrack } from 'svelte'
   import { t, i18n } from './i18n.svelte'
   import { confirmBox, dialog } from './prompts.svelte'
   import { invoke } from '@tauri-apps/api/core'
+  import RegisterGroups from './RegisterGroups.svelte'
 
-  let { onclose }: { onclose: () => void } = $props()
+  let { onclose, initialView = 'members' }: { onclose: () => void; initialView?: 'members' | 'groups' } = $props()
+  /** Members (the list) or Groups (board, committees ... with their roles). */
+  let view: 'members' | 'groups' = $state(untrack(() => initialView))
 
   const PARTS = ['S1', 'S2', 'A1', 'A2', 'T1', 'T2', 'B1', 'B2']
   const NO_CHOIR = '-'
@@ -19,8 +23,6 @@
   let allGroups: Group[] = $state([])
   /** The group filter ('' none): shows the group's people by role. */
   let grp = $state('')
-  /** The "Groups and roles" panel: editable copies of one choir's groups. */
-  let manage: { choir: string; drafts: { id: string; name: string; roles: string; n: number }[] } | null = $state(null)
   const NOT_IN = '\u0001'
   let info: ConductorInfo | null = $state(null)
   /** Server choirs' rosters (who joined in ChoirBird), by choir id. */
@@ -146,65 +148,7 @@
     edit.groups = role === NOT_IN ? rest : [...rest, { group: id, role }]
   }
 
-  // ---- Groups and roles
-  function openManage() {
-    edit = null
-    const c = choir && choir !== NO_CHOIR ? choir : (info?.choirs[0]?.choir_id ?? '')
-    manage = { choir: c, drafts: [] }
-    draftsFor(c)
-    say('')
-  }
-  function draftsFor(c: string) {
-    if (!manage) return
-    manage.choir = c
-    manage.drafts = allGroups
-      .filter((g) => g.choir === c)
-      .map((g) => ({ id: g.id, name: g.name, roles: g.roles.join('\n'), n: people.filter((p) => p.groups.some((m) => m.group === g.id)).length }))
-  }
-  function newGroup() {
-    manage?.drafts.push({ id: '', name: '', roles: '', n: 0 })
-    queueMicrotask(() => [...document.querySelectorAll<HTMLInputElement>('.manage .gname')].at(-1)?.focus())
-  }
-  async function saveGroup(d: { id: string; name: string; roles: string }) {
-    if (!manage) return
-    if (!d.name.trim()) return say(t('reg.groupNeedName'), true)
-    try {
-      const g = await api.registerSaveGroup({ id: d.id, choir: manage.choir, name: d.name, roles: d.roles.split('\n'), updated: 0 })
-      await load()
-      draftsFor(manage.choir)
-      say(t('reg.groupSaved', { name: g.name }))
-    } catch (e) {
-      say(String(e), true)
-    }
-  }
-  async function deleteGroup(d: { id: string; name: string; n: number }) {
-    if (!manage) return
-    if (!d.id) {
-      manage.drafts = manage.drafts.filter((x) => x !== d)
-      return
-    }
-    if (!(await confirmBox(t(d.n ? 'reg.groupDeleteAskN' : 'reg.groupDeleteAsk', { name: d.name, n: d.n })))) return
-    try {
-      await api.registerDeleteGroup(d.id)
-      if (grp === d.id) grp = ''
-      await load()
-      draftsFor(manage.choir)
-      say(t('reg.groupDeleted', { name: d.name }))
-    } catch (e) {
-      say(String(e), true)
-    }
-  }
-  async function addSuggested() {
-    if (!manage) return
-    try {
-      const added = await api.registerAddSuggestedGroups(manage.choir, i18n.lang)
-      await load()
-      draftsFor(manage.choir)
-      say(t('reg.groupsAdded', { n: added.length }))
-    } catch (e) {
-      say(String(e), true)
-    }
-  }
+
 
   /** The ChoirBird member this person is (linked, or the same name). */
   function appMember(p: Person) {
@@ -236,7 +180,6 @@
   }
 
   function open(p: Person | null) {
-    manage = null
     edit = p ? { ...p, groups: p.groups.map((m) => ({ ...m })) } : blank()
     say('')
     queueMicrotask(() => nameEl?.focus())
@@ -261,13 +204,13 @@
     }
   }
 
-  async function remove() {
-    if (!edit?.id) return
-    const name = edit.name
+  async function remove(who: Person | null = edit) {
+    if (!who?.id) return
+    const name = who.name
     if (!(await confirmBox(t('reg.deleteAsk', { name })))) return
     try {
-      await api.registerDelete(edit.id)
-      edit = null
+      await api.registerDelete(who.id)
+      if (edit?.id === who.id) edit = null
       await load()
       say(t('reg.deleted', { name }))
     } catch (e) {
@@ -346,7 +289,6 @@
     if (e.key !== 'Escape' || dialog.current) return
     e.stopPropagation()
     if (edit) edit = null
-    else if (manage) manage = null
     else onclose()
   }
 </script>
@@ -356,6 +298,10 @@
 <div class="register glass" role="dialog" aria-modal="true" aria-labelledby="reg-title" tabindex="-1">
   <header>
     <h2 id="reg-title">{t('reg.title')}</h2>
+    <div class="views" role="group" aria-label={t('reg.view')}>
+      <button class:on={view === 'members'} aria-pressed={view === 'members'} onclick={() => (view = 'members')}>{t('reg.viewMembers')} · {inChoir.length}</button>
+      <button class:on={view === 'groups'} aria-pressed={view === 'groups'} onclick={() => (view = 'groups')}>{t('reg.viewGroups')} · {choirGroups.length}</button>
+    </div>
     <button class="close" onclick={onclose}>{t('common.close')}</button>
   </header>
   <p class="hint">{t('reg.privacy')}</p>
@@ -371,7 +317,9 @@
         </select>
       </label>
     {/if}
+    {#if view === 'members'}
     <input class="search" type="search" bind:value={query} placeholder={t('reg.search')} aria-label={t('reg.search')} />
+    {/if}
     <label
       >{t('reg.status')}
       <select bind:value={showAll}>
@@ -381,6 +329,7 @@
     </label>
   </div>
 
+  {#if view === 'members'}
   <div class="parts" role="group" aria-label={t('reg.colPart')}>
     <button class="chip" class:on={!part} aria-pressed={!part} onclick={() => (part = '')}>{t('reg.allParts')} · {inChoir.filter((p) => p.status === 'active').length}</button>
     {#each counts as [p, n] (p)}
@@ -391,12 +340,13 @@
     {/each}
   </div>
 
-  <div class="parts groups" role="group" aria-label={t('reg.groups')}>
-    {#each choirGroups as g (g.id)}
-      <button class="chip" class:on={grp === g.id} aria-pressed={grp === g.id} onclick={() => (grp = grp === g.id ? '' : g.id)}>{groupLabel(g)} · {inGroup(g.id)}</button>
-    {/each}
-    <button class="chip ghost" onclick={openManage} disabled={!info?.choirs.length}>{t('reg.manageGroups')}</button>
-  </div>
+  {#if choirGroups.length}
+    <div class="parts groups" role="group" aria-label={t('reg.groups')}>
+      {#each choirGroups as g (g.id)}
+        <button class="chip" class:on={grp === g.id} aria-pressed={grp === g.id} onclick={() => (grp = grp === g.id ? '' : g.id)}>{groupLabel(g)} · {inGroup(g.id)}</button>
+      {/each}
+    </div>
+  {/if}
 
   <div class="actions">
     <button class="primary" onclick={() => open(null)}>{t('reg.add')}</button>
@@ -407,8 +357,12 @@
     <button onclick={mailShown} disabled={!shown.length}>{t('reg.mail', { n: shown.length })}</button>
     <span class="count">{t('reg.count', { n: shown.length })}</span>
   </div>
+  {/if}
 
-  <div class="body" class:editing={!!edit || !!manage}>
+  <div class="body" class:editing={!!edit}>
+    {#if view === 'groups'}
+      <RegisterGroups choir={choir === NO_CHOIR ? '' : choir} choirs={info?.choirs ?? []} {people} groups={allGroups} reload={load} {say} openPerson={(p) => open(p)} />
+    {:else}
     <div class="list">
       {#if loaded && !people.length}
         <p class="empty">{t('reg.empty')}</p>
@@ -425,11 +379,12 @@
               <th scope="col" class="wide">{t('reg.colCity')}</th>
               <th scope="col" class="wide">{t('reg.colGroups')}</th>
               <th scope="col">{t('reg.colApp')}</th>
+              <th scope="col"><span class="sr">{t('reg.colActions')}</span></th>
             </tr>
           </thead>
           {#each sections as [label, list] (label)}
             <tbody>
-              <tr class="group"><th scope="rowgroup" colspan="7">{label} · {list.length}</th></tr>
+              <tr class="group"><th scope="rowgroup" colspan="8">{label} · {list.length}</th></tr>
               {#each list as m (m.id)}
                 {@const app = appMember(m)}
                 <tr class:sel={edit?.id === m.id} class:off={m.status !== 'active'}>
@@ -443,6 +398,10 @@
                   <td class="wide">{m.city}</td>
                   <td class="wide roles">{rolesText(m)}</td>
                   <td>{#if app}<span class="app" title={t('reg.hasAppAs', { device: app.device_name })}>✓<span class="sr">{t('reg.hasApp')}</span></span>{/if}</td>
+                  <td class="rowtools">
+                    <button class="ic" onclick={() => open(m)} aria-label={t('reg.edit', { name: m.name })} title={t('reg.editShort')}>✎</button>
+                    <button class="ic danger" onclick={() => remove(m)} aria-label={t('reg.deleteOne', { name: m.name })} title={t('common.delete')}>🗑</button>
+                  </td>
                 </tr>
               {/each}
             </tbody>
@@ -450,6 +409,7 @@
         </table>
       {/if}
     </div>
+    {/if}
 
     {#if edit}
       <form class="form" onsubmit={(e) => (e.preventDefault(), save())} aria-label={edit.id ? t('reg.edit', { name: edit.name }) : t('reg.new')}>
@@ -519,44 +479,9 @@
           <button type="button" onclick={() => (edit = null)}>{t('common.cancel')}</button>
           {#if edit.email}<button type="button" class="link" onclick={() => invoke('conductor_open_mail', { url: `mailto:${encodeURIComponent(edit?.email ?? '')}` })}>{t('reg.mailOne', { name: edit.name })}</button>{/if}
           <span class="grow"></span>
-          {#if edit.id}<button type="button" class="danger" onclick={remove}>{t('common.delete')}</button>{/if}
+          {#if edit.id}<button type="button" class="danger" onclick={() => remove()}>{t('common.delete')}</button>{/if}
         </div>
       </form>
-    {:else if manage}
-      <section class="form manage" aria-labelledby="reg-manage-title">
-        <button type="button" class="back link" onclick={() => (manage = null)}>‹ {t('reg.back')}</button>
-        <h3 id="reg-manage-title">{t('reg.manageTitle')}</h3>
-        <p class="hint">{t('reg.manageHint')}</p>
-        {#if info && info.choirs.length > 1}
-          <label class="col"
-            >{t('reg.choir')}
-            <select value={manage.choir} onchange={(e) => draftsFor(e.currentTarget.value)}>
-              {#each info.choirs as c (c.choir_id)}<option value={c.choir_id}>{c.name}</option>{/each}
-            </select>
-          </label>
-        {/if}
-        {#each manage.drafts as d, i (d.id || `new-${i}`)}
-          <form class="gcard" onsubmit={(e) => (e.preventDefault(), saveGroup(d))} aria-label={d.name || t('reg.newGroup')}>
-            <label class="col">{t('reg.groupName')} <input class="gname" bind:value={d.name} autocomplete="off" aria-required="true" /></label>
-            <label class="col"
-              >{t('reg.groupRoles')}
-              <textarea bind:value={d.roles} rows="4" aria-describedby="reg-roleshint-{i}"></textarea>
-            </label>
-            <p class="hint" id="reg-roleshint-{i}">{t('reg.groupRolesHint')}{#if d.id} {t('reg.groupPeople', { n: d.n })}{/if}</p>
-            <div class="row">
-              <button type="submit" class="primary">{t('common.save')}</button>
-              <span class="grow"></span>
-              <button type="button" class="danger" onclick={() => deleteGroup(d)}>{t('common.delete')}</button>
-            </div>
-          </form>
-        {:else}
-          <p class="empty">{t('reg.noGroups')}</p>
-        {/each}
-        <div class="row">
-          <button type="button" onclick={newGroup}>{t('reg.newGroup')}</button>
-          <button type="button" onclick={addSuggested}>{t('reg.suggested')}</button>
-        </div>
-      </section>
     {/if}
   </div>
 
@@ -740,9 +665,42 @@
     gap: 0.5rem;
   }
   /* COND-23: groups besides the parts, and the person's roles. */
-  .chip.ghost {
+  /* Members | Groups */
+  .views {
+    display: flex;
+    gap: 0.125rem;
+    padding: 0.1875rem;
+    border-radius: 999px;
+    border: 1px solid var(--glass-border);
+    margin-right: auto;
+    margin-left: 1rem;
+  }
+  .views button {
+    border: none;
+    border-radius: 999px;
     background: none;
-    border: 1px dashed var(--glass-border);
+    min-height: 2.25rem;
+    padding: 0 0.875rem;
+  }
+  .views button.on {
+    background: var(--accent);
+    color: var(--accent-ink);
+  }
+  .rowtools {
+    white-space: nowrap;
+    text-align: right;
+  }
+  button.ic {
+    min-width: 2.75rem;
+    min-height: 2.75rem;
+    padding: 0;
+    background: none;
+    border: none;
+    font-size: 1rem;
+    border-radius: 0.5rem;
+  }
+  button.ic:hover {
+    background: color-mix(in srgb, var(--accent) 12%, transparent);
   }
   .roles {
     font-size: 0.8125rem;
@@ -769,11 +727,6 @@
     padding: 0.625rem 0.75rem;
     border-radius: 0.75rem;
     border: 1px solid var(--glass-border);
-  }
-  .manage .row {
-    display: flex;
-    gap: 0.5rem;
-    flex-wrap: wrap;
   }
   .grow {
     flex: 1;

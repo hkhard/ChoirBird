@@ -226,6 +226,9 @@
   let choirPresent = $state(false)
   /** COND-23: Conductor > Member Register. */
   let membersOpen = $state(false)
+  /** COND-23: the register opens on its Members or its Groups view. */
+  let membersView: 'members' | 'groups' = $state('members')
+  let membersKey = $state(0)
   // HELP-01/02: the help, and the five-step introduction (once, on first run).
   let helpOpen = $state(false)
   let tourOpen = $state(false)
@@ -254,13 +257,18 @@
 
   // COND-22: the Conductor menu and row, on the library and setlist pages.
   $effect(() => {
-    const choir: ConductorAction[] = ['choir', 'members', 'code', 'choirs', 'settings']
+    const choir: ConductorAction[] = ['choir', 'members', 'groups', 'code', 'choirs', 'settings']
     conductorMenu(current ? ['publish', 'instructions', 'rehearsal', ...choir] : choir)
   })
   onConductor((a) => {
     const sl = current
     if (a === 'choir') choirOpen = true
-    else if (a === 'members') membersOpen = true
+    else if (a === 'members' || a === 'groups') {
+      // A new register at that view, also when one is open.
+      membersView = a === 'groups' ? 'groups' : 'members'
+      membersKey++
+      membersOpen = true
+    }
     else if (a === 'code') {
       choirPresent = true
       choirOpen = true
@@ -1480,7 +1488,7 @@
     }}
   />
 {/if}
-{#if membersOpen}<Members onclose={() => (membersOpen = false)} />{/if}
+{#if membersOpen}{#key membersKey}<Members initialView={membersView} onclose={() => (membersOpen = false)} />{/key}{/if}
 {#if choirOpen}{#key settingsSeen}<Choir
     initialLink={choirLink}
     initialPresent={choirPresent}

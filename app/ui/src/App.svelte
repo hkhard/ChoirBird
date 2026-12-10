@@ -636,7 +636,7 @@
   }
   // The reader's conductor row and Conductor menu.
   $effect(() => {
-    const can: ConductorAction[] = ['instructions', 'choir', 'members', 'code', 'choirs', 'settings']
+    const can: ConductorAction[] = ['instructions', 'choir', 'members', 'groups', 'code', 'choirs', 'settings']
     if (opened?.musicxml && currentEntry?.user) can.push('edit-notes')
     if (opened?.musicxml) can.push('staves')
     if (setCtx) can.push('publish', 'rehearsal')

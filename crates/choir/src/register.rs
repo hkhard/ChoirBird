@@ -428,6 +428,8 @@ pub fn delete_group(lib: &Path, id: &str, now: u64) -> Result<usize, String> {
 }
 
 /// Groups most Swedish choirs have, to start from (not saved; no ids).
+/// Everyone in a group without a role is a plain member, so "Member" is
+/// not a role of its own.
 pub fn suggested_groups(choir: &str, lang: &str) -> Vec<Group> {
     let sv = lang == "sv";
     let list: &[(&str, &[&str])] = if sv {
@@ -439,14 +441,13 @@ pub fn suggested_groups(choir: &str, lang: &str) -> Vec<Group> {
                     "Vice ordförande",
                     "Sekreterare",
                     "Kassör",
-                    "Ledamot",
                     "Suppleant",
                 ],
             ),
-            ("Festkommitté", &["Sammankallande", "Ledamot"]),
-            ("Musikkommitté", &["Sammankallande", "Ledamot"]),
+            ("Festkommitté", &["Sammankallande"]),
+            ("Musikkommitté", &["Sammankallande"]),
             ("Stämledare", &["Stämledare", "Ersättare"]),
-            ("Valberedning", &["Sammankallande", "Ledamot"]),
+            ("Valberedning", &["Sammankallande"]),
             ("Revisorer", &["Revisor", "Revisorssuppleant"]),
         ]
     } else {
@@ -458,14 +459,13 @@ pub fn suggested_groups(choir: &str, lang: &str) -> Vec<Group> {
                     "Vice chairman",
                     "Secretary",
                     "Treasurer",
-                    "Member",
                     "Deputy",
                 ],
             ),
-            ("Party committee", &["Convener", "Member"]),
-            ("Music committee", &["Convener", "Member"]),
+            ("Party committee", &["Convener"]),
+            ("Music committee", &["Convener"]),
             ("Section leaders", &["Section leader", "Deputy"]),
-            ("Nominating committee", &["Convener", "Member"]),
+            ("Nominating committee", &["Convener"]),
             ("Auditors", &["Auditor", "Deputy auditor"]),
         ]
     };

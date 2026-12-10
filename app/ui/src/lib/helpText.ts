@@ -273,8 +273,9 @@ function conductorEn(c: Ctx): Topic[] {
         ] },
         { p: 'Besides the voice parts you can have groups such as the board, the party committee or section leaders, each with its own roles (Chairman, Secretary, Treasurer ...).' },
         { steps: [
-          'Groups and roles: add the usual groups, or your own, and write each group\'s roles, one per line, in the order you want them shown.',
-          'Open a person and choose their role in each group, or Member, or Not in it.',
+          'Switch to Groups at the top of the register (or Conductor menu, Groups and Roles). Add the usual groups, or your own, and write each group\'s roles, one per line, in the order you want them shown.',
+          'Each group shows its roles with who holds them, or Vacant. Choose Vacant, then a person, and Add. Change a role with the menu beside the name, or take someone out with ×.',
+          'You can also open a person and choose their role in each group, or Member, or Not in it. Each row in Members has Edit and Delete.',
           'Choose a group at the top to see its people by role, and email just them. In Excel, a column "Groups and roles" such as "Board (Chairman), Party committee" is read and written too.',
         ] },
         { p: 'The register is only on your computers and in your private library folder, so it follows you to your other computers and into your backups. It is never sent to our server or to the members. You are responsible for it: delete people who ask, and export their data if they ask for it.' },
@@ -609,8 +610,9 @@ function conductorSv(c: Ctx): Topic[] {
         ] },
         { p: 'Förutom stämmorna kan du ha grupper som styrelse, festkommitté eller stämledare, var och en med egna roller (Ordförande, Sekreterare, Kassör …).' },
         { steps: [
-          'Grupper och roller: lägg till de vanliga grupperna eller egna, och skriv varje grupps roller, en per rad, i den ordning de ska visas.',
-          'Öppna en person och välj rollen i varje grupp, eller Medlem, eller Inte med.',
+          'Välj Grupper överst i registret (eller menyn Conductor, Groups and Roles). Lägg till de vanliga grupperna eller egna, och skriv varje grupps roller, en per rad, i den ordning de ska visas.',
+          'Varje grupp visar sina roller och vem som har dem, eller Vakant. Välj Vakant, sedan en person, och Lägg till. Byt roll i menyn bredvid namnet, eller ta bort någon ur gruppen med ×.',
+          'Du kan också öppna en person och välja rollen i varje grupp, eller Medlem, eller Inte med. Varje rad i Medlemmar har Ändra och Ta bort.',
           'Välj en grupp överst för att se dess personer efter roll och mejla bara dem. I Excel läses och skrivs kolumnen "Grupper och roller", till exempel "Styrelse (Ordförande), Festkommitté".',
         ] },
         { p: 'Registret finns bara på dina datorer och i din privata biblioteksmapp, så det följer med till dina andra datorer och i dina säkerhetskopior. Det skickas aldrig till vår server eller till medlemmarna. Du ansvarar för det: ta bort den som ber om det och exportera deras uppgifter om de vill ha dem.' },
