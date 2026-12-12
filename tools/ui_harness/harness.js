@@ -3113,7 +3113,7 @@ const H = Number(process.env.H || 1133)
     const dlg = page.locator('.dlg[role="dialog"]')
     await dlg.waitFor()
     const text = await dlg.innerText()
-    for (const want of ['were replaced', '.conductor/conductor.json', 'signing key is new', '2 choirs', 'Kören']) {
+    for (const want of ['were replaced', '.conductor, p2p', 'signing key is new', '2 choirs', 'Kören']) {
       if (!text.includes(want)) throw new Error(`report lacks "${want}": ${text}`)
     }
     await dlg.getByRole('button', { name: 'OK' }).click()

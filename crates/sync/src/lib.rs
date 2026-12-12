@@ -347,7 +347,7 @@ impl SyncFolder {
     /// version sent them), then delete their blobs unless another line in
     /// any log still names the same bytes. Only this device writes its log,
     /// so rewriting it (temp file plus rename) is safe.
-    fn purge_private(&self) -> Result<(), String> {
+    pub fn purge_private(&self) -> Result<(), String> {
         let path = self.log_path();
         let Ok(text) = std::fs::read_to_string(&path) else {
             return Ok(());

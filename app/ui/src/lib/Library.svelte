@@ -704,7 +704,7 @@
       const e = await api.exposureTake().catch(() => null)
       if (!e) return
       const details = [
-        t('exposure.copied', { list: e.paths.join(', ') }),
+        t('exposure.copied', { list: [...new Set(e.paths.map((p) => p.split('/')[0]))].join(', ') }),
         e.p2p_reset ? t('exposure.p2p') : '',
         e.key_replaced ? t('exposure.key') : '',
         e.choirs_done.length ? t('exposure.secrets', { n: e.choirs_done.length }) : '',
