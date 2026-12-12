@@ -1,12 +1,15 @@
-// COND-16: the sign-in mail, sent with Cloudflare Email Service (the
-// send_email binding EMAIL) from no-reply@nikielhard.se. With MAIL_TEST set
-// (tests only) the message goes to KV under "test-mail:<to>" instead.
+// COND-16: the sign-in mail from no-reply@nikielhard.se, sent with Resend
+// (RESEND_API_KEY, a send-only key; nikielhard.se verified there on
+// 2026-12-12) and, when Resend is not set up or refuses, with Cloudflare
+// Email Service (the send_email binding EMAIL). With MAIL_TEST set (tests
+// only) the message goes to KV under "test-mail:<to>" instead.
 
 export const MAIL_FROM = "no-reply@nikielhard.se";
 
 export interface MailEnv {
   EMAIL?: { send(m: { to: string; from: string | { email: string; name?: string }; subject: string; text: string; html?: string }): Promise<unknown> };
   MAIL_TEST?: string;
+  RESEND_API_KEY?: string;
   BUNDLES_KV?: KVNamespace;
 }
 
@@ -66,11 +69,12 @@ export function signInMail(to: string, link: string, code: string, lang: "sv" | 
 
 /** Send, or keep it in KV for the tests. Errors are logged, never shown:
  *  the answer to "send me a link" must not depend on the address. */
-export async function sendMail(env: MailEnv, m: Mail): Promise<boolean> {
+export async function sendMail(env: MailEnv, m: Mail, fetcher: typeof fetch = fetch): Promise<boolean> {
   if (env.MAIL_TEST) {
     await env.BUNDLES_KV?.put(`test-mail:${m.to}`, JSON.stringify(m));
     return true;
   }
+  if (env.RESEND_API_KEY && (await sendResend(env.RESEND_API_KEY, m, fetcher))) return true;
   if (!env.EMAIL) {
     console.error("mail: no EMAIL binding");
     return false;
@@ -81,6 +85,24 @@ export async function sendMail(env: MailEnv, m: Mail): Promise<boolean> {
   } catch (e) {
     const x = e as { code?: string; message?: string };
     console.error(`mail: ${x.code ?? ""} ${x.message ?? String(e)}`);
+    return false;
+  }
+}
+
+/** Resend's API (https://resend.com/docs/api-reference/emails/send-email).
+ *  False on any failure, so the caller can fall back; the key is never logged. */
+export async function sendResend(key: string, m: Mail, fetcher: typeof fetch = fetch): Promise<boolean> {
+  try {
+    const r = await fetcher("https://api.resend.com/emails", {
+      method: "POST",
+      headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
+      body: JSON.stringify({ from: `ConductorBird <${MAIL_FROM}>`, to: [m.to], subject: m.subject, text: m.text, html: m.html }),
+    });
+    if (r.ok) return true;
+    console.error(`mail: resend ${r.status} ${(await r.text()).slice(0, 200)}`);
+    return false;
+  } catch (e) {
+    console.error(`mail: resend ${(e as Error).message ?? String(e)}`);
     return false;
   }
 }

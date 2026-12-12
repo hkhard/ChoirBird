@@ -1603,3 +1603,39 @@ describe("COND-19 replacing a leaked key or secret", () => {
     await expectError(await call("POST", `/v1/choirs/${ch.choir_id}/rehearsal-secret`, { key: stranger.key }), 403);
   });
 });
+
+// COND-16: the sign-in mail goes through Resend when its key is set, and
+// through Cloudflare Email when Resend is missing or refuses.
+describe("COND-16 mail through Resend", () => {
+  const m = { to: "a@example.org", subject: "S", text: "T", html: "<p>H</p>" };
+
+  it("cond_16_mail_goes_through_resend_with_the_key_and_sender", async () => {
+    const { sendMail } = await import("../src/mail");
+    const seen: { url: string; init: RequestInit }[] = [];
+    const fetcher = (async (url: string, init: RequestInit) => {
+      seen.push({ url, init });
+      return new Response('{"id":"x"}', { status: 200 });
+    }) as unknown as typeof fetch;
+    const cf = { send: vi.fn(async () => ({})) };
+    expect(await sendMail({ RESEND_API_KEY: "re_test", EMAIL: cf }, m, fetcher)).toBe(true);
+    expect(seen.length).toBe(1);
+    expect(seen[0].url).toBe("https://api.resend.com/emails");
+    expect((seen[0].init.headers as Record<string, string>).authorization).toBe("Bearer re_test");
+    const body = JSON.parse(String(seen[0].init.body));
+    expect(body).toEqual({ from: "ConductorBird <no-reply@nikielhard.se>", to: ["a@example.org"], subject: "S", text: "T", html: "<p>H</p>" });
+    expect(cf.send).not.toHaveBeenCalled();
+  });
+
+  it("cond_16_mail_falls_back_to_cloudflare_when_resend_refuses_or_is_missing", async () => {
+    const { sendMail } = await import("../src/mail");
+    const refuse = (async () => new Response('{"message":"no"}', { status: 403 })) as unknown as typeof fetch;
+    const cf = { send: vi.fn(async () => ({})) };
+    expect(await sendMail({ RESEND_API_KEY: "re_test", EMAIL: cf }, m, refuse)).toBe(true);
+    expect(cf.send).toHaveBeenCalledTimes(1);
+    const never = vi.fn() as unknown as typeof fetch;
+    expect(await sendMail({ EMAIL: cf }, m, never)).toBe(true);
+    expect(never).not.toHaveBeenCalled();
+    expect(cf.send).toHaveBeenCalledTimes(2);
+    expect(await sendMail({}, m, refuse)).toBe(false);
+  });
+});
