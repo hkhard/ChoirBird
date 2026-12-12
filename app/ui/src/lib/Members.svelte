@@ -4,7 +4,7 @@
   // register is only on the conductor's computers (library `Members/`).
   import { api, type ConductorInfo, type Group, type Person, type Roster } from './api'
   import { untrack } from 'svelte'
-  import { t, i18n } from './i18n.svelte'
+  import { t, i18n, regError } from './i18n.svelte'
   import { confirmBox, dialog } from './prompts.svelte'
   import { invoke } from '@tauri-apps/api/core'
   import RegisterGroups from './RegisterGroups.svelte'
@@ -68,7 +68,7 @@
     }
   }
 
-  load().catch((e) => say(String(e), true))
+  load().catch((e) => say(regError(e), true))
   // A person window saved or deleted someone: show the register as it is.
   const unlisten = listen('register-changed', () => load().catch(() => {})).catch(() => undefined)
   onDestroy(() => void unlisten.then((u) => u?.()))
@@ -212,7 +212,7 @@
       closeCard(key)
       say(t('reg.saved', { name: saved.name }))
     } catch (e) {
-      say(String(e), true)
+      say(regError(e), true)
     }
   }
 
@@ -226,7 +226,7 @@
       await load()
       say(t('reg.deleted', { name }))
     } catch (e) {
-      say(String(e), true)
+      say(regError(e), true)
     }
   }
 
@@ -242,7 +242,7 @@
       if (r.unknown.length) bits.push(t('reg.importedUnknown', { cols: r.unknown.join(', ') }))
       say(bits.join(' '))
     } catch (e) {
-      say(String(e), true)
+      say(regError(e), true)
     }
   }
 
@@ -269,7 +269,7 @@
       await load()
       say(t('reg.fromAppDone', { n: added }))
     } catch (e) {
-      say(String(e), true)
+      say(regError(e), true)
     }
   }
 
@@ -278,7 +278,7 @@
       const path = await api.registerTemplate(i18n.lang)
       if (path) say(t('reg.templateSaved', { path }))
     } catch (e) {
-      say(String(e), true)
+      say(regError(e), true)
     }
   }
 
@@ -287,14 +287,14 @@
       const path = await api.registerExport(choir === NO_CHOIR ? '' : choir, i18n.lang)
       if (path) say(t('reg.exported', { path }))
     } catch (e) {
-      say(String(e), true)
+      say(regError(e), true)
     }
   }
 
   async function mailShown() {
     const url = await api.registerMailto(shown.map((p) => p.id)).catch(() => '')
     if (!url) return say(t('reg.noMail'), true)
-    await invoke('conductor_open_mail', { url }).catch((e) => say(String(e), true))
+    await invoke('conductor_open_mail', { url }).catch((e) => say(regError(e), true))
   }
 
   function key(e: KeyboardEvent) {

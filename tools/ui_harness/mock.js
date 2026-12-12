@@ -440,6 +440,7 @@ exports.setup = async function setup(page, dir) {
           return out
         },
         register_import: ({ choir }) => {
+          if (store.importError) throw store.importError
           const add = store.importRegister ?? []
           for (const [i, p] of add.entries()) store.register = [...(store.register ?? []), { id: 'a'.repeat(15) + i, choir, part: '', phone: '', email: '', street: '', postcode: '', city: '', birthday: '', since: '', status: 'active', notes: '', member_id: '', updated: 1, ...p }]
           return { added: add.length, duplicates: 1, nameless: 0, unknown: ['Skostorlek'] }

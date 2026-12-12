@@ -699,7 +699,7 @@ const sv = {
   'exposure.secrets': 'Repetitionskoden har fått en ny hemlighet i {n} körer. Medlemmar som redan gått med påverkas inte.',
   'exposure.folder': 'Mappkörerna {list} signeras med nyckeln på körens kort, som också fanns i kopian. Skapa en ny mappkör och bjud in medlemmarna igen om någon annan kan ha sett synkmappen.',
   'exposure.ok': 'OK',
-  'cfg.registerHint': 'Grupperna ändrar du i medlemsregistret, under Grupper (menyn Conductor, Groups and Roles).',
+  'cfg.registerHint': 'Grupperna ändrar du i medlemsregistret, under Grupper (menyn Dirigent, Grupper och roller).',
   'cfg.transferTitle': 'Mappkörer på en annan dator',
   'cfg.transferFrom': 'På datorn som har körerna',
   'cfg.transferCopy': 'Kopiera flyttkod',
@@ -898,6 +898,17 @@ const sv = {
   'reg.date.before_birth': '{field}: det är före födelsedagen.',
   'reg.importedNameless': '{n} rader utan namn hoppades över.',
   'reg.importedUnknown': 'Kolumner som inte lästes: {cols}.',
+  'reg.err.name': 'Personen behöver ett namn.',
+  'reg.err.groupName': 'Gruppen behöver ett namn.',
+  'reg.err.empty': 'Filen är tom.',
+  'reg.err.noName': 'Filen har ingen kolumn med namn. Lägg till en kolumn Namn, eller Förnamn och Efternamn.',
+  'reg.err.tooBig': 'Filen är för stor för ett medlemsregister.',
+  'reg.err.notExcel': 'Filen är inte en Excel-arbetsbok (.xlsx) eller CSV.',
+  'reg.err.noSheet': 'Arbetsboken har inget blad.',
+  'reg.err.damaged': 'Arbetsboken är skadad och kunde inte läsas.',
+  'reg.err.oneWindow': 'Bara ett fönster i taget på den här enheten.',
+  'reg.err.noMail': 'E-postprogrammet kunde inte öppnas.',
+  'reg.err.other': 'Det gick inte. ({e})',
   'reg.exported': 'Sparad: {path}',
   'reg.back': 'Tillbaka till listan',
   'reg.mailOne': 'Mejla {name}',
@@ -1135,7 +1146,6 @@ const en: Record<Key, string> = {
   'read.appearance': 'Appearance',
   'read.transpose': 'Transpose',
   'read.concertPitch': 'Concert pitch',
-  'lib.importFailed': '“{name}” could not be imported. The file may be damaged or of a kind ChoirBird cannot open. ({e})',
   'read.semitones': '{n} semitones',
   'read.parts': 'Parts in notation',
   'read.pageMode': 'Page view',
@@ -1830,6 +1840,17 @@ const en: Record<Key, string> = {
   'reg.date.before_birth': '{field}: that is before the birthday.',
   'reg.importedNameless': '{n} rows without a name were skipped.',
   'reg.importedUnknown': 'Columns not read: {cols}.',
+  'reg.err.name': 'The person needs a name.',
+  'reg.err.groupName': 'The group needs a name.',
+  'reg.err.empty': 'The file is empty.',
+  'reg.err.noName': 'The file has no column with names. Add a column Name, or First name and Last name.',
+  'reg.err.tooBig': 'The file is too big for a member register.',
+  'reg.err.notExcel': 'The file is not an Excel workbook (.xlsx) or CSV.',
+  'reg.err.noSheet': 'The workbook has no sheet.',
+  'reg.err.damaged': 'The workbook is damaged and could not be read.',
+  'reg.err.oneWindow': 'Only one window at a time on this device.',
+  'reg.err.noMail': 'The email program could not be opened.',
+  'reg.err.other': 'That did not work. ({e})',
   'reg.exported': 'Saved: {path}',
   'reg.back': 'Back to the list',
   'reg.mailOne': 'Email {name}',
@@ -1925,6 +1946,27 @@ export function t(key: Key, vars?: Record<string, string | number>): string {
   let s = dicts[i18n.lang][key] ?? sv[key] ?? key
   if (vars) for (const [k, v] of Object.entries(vars)) s = s.replaceAll(`{${k}}`, String(v))
   return s
+}
+
+/** NFR-10: the member register's backend errors (English, "register: …")
+ *  in the UI's language. Unknown ones keep their text inside a translated
+ *  sentence. */
+export function regError(e: unknown): string {
+  const s = String(e).replace(/^Error:\s*/, '')
+  const known: [RegExp, Key][] = [
+    [/a name is needed/, 'reg.err.name'],
+    [/a group needs a name/, 'reg.err.groupName'],
+    [/the file is empty/, 'reg.err.empty'],
+    [/no name column/, 'reg.err.noName'],
+    [/too big/, 'reg.err.tooBig'],
+    [/not an Excel workbook/, 'reg.err.notExcel'],
+    [/has no sheet/, 'reg.err.noSheet'],
+    [/workbook is damaged/, 'reg.err.damaged'],
+    [/one window only/, 'reg.err.oneWindow'],
+    [/mail link|copied text/, 'reg.err.noMail'],
+  ]
+  for (const [re, k] of known) if (re.test(s)) return t(k)
+  return t('reg.err.other', { e: s.replace(/^register:\s*/, '') })
 }
 
 /** NFR-08 text size: the iOS system text size (Dynamic Type, read through the

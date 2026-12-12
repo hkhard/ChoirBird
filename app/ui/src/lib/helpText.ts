@@ -589,7 +589,7 @@ function conductorSv(c: Ctx): Topic[] {
         { steps: [
           'Logga in under Inställningar, Konto och plan (första gången får du en gratis provperiod).',
           'Inställningar, Körer: skriv körens namn och välj Ny kör.',
-          'Menyn Choir, Choir and Members: bjud in medlemmar. E-posten innehåller en inbjudningskod och länken till appen, lösenordet eller övningskoden släpper in dem.',
+          'Menyn Dirigent, Kör och medlemmar: bjud in medlemmar. E-posten innehåller en inbjudningskod och länken till appen, lösenordet eller övningskoden släpper in dem.',
           'På repetitionen: visa övningskoden eller dess QR-kod, sångarna skannar den och är med. Du ser vilka som gått med och kan ta bort vem som helst.',
         ] },
         { p: 'Medlemmarna får allt du skickar direkt från dina datorer och från varandra. Inga noter lagras någonsin på en server, så det finns ingen mapp att ställa in för de här körerna.' },
@@ -600,7 +600,7 @@ function conductorSv(c: Ctx): Topic[] {
       title: 'Medlemsregister',
       keywords: 'register medlemmar lista adress telefon e-post stämma s1 a2 t1 b2 excel csv importera exportera gdpr styrelse kommitté grupp roll ordförande sekreterare kassör',
       blocks: [
-        { p: 'Medlemsregistret håller alla i dina körer: namn, stämma (S1, A2, T1, B2 …), telefon, e-post, adress, födelsedag, medlem sedan, status och anteckningar. Öppna det med menyn Conductor, Member Register (' + mod + '+Skift+M).' },
+        { p: 'Medlemsregistret håller alla i dina körer: namn, stämma (S1, A2, T1, B2 …), telefon, e-post, adress, födelsedag, medlem sedan, status och anteckningar. Öppna det med menyn Dirigent, Medlemsregister (' + mod + '+Skift+M).' },
         { steps: [
           'Lägg till person, eller Importera från Excel: välj din Excel-arbetsbok (.xlsx) eller en CSV. Svenska eller engelska kolumnnamn fungerar (Namn, Stämma, Telefon, E-post, Adress …). Den som redan finns i registret läggs inte till igen.',
           'Mall för Excel: sparar en arbetsbok med rätt kolumner, en exempelrad och ett blad som förklarar varje kolumn. Fyll i, spara och importera.',
@@ -611,7 +611,7 @@ function conductorSv(c: Ctx): Topic[] {
         ] },
         { p: 'Förutom stämmorna kan du ha grupper som styrelse, festkommitté eller stämledare, var och en med egna roller (Ordförande, Sekreterare, Kassör …).' },
         { steps: [
-          'Välj Grupper överst i registret (eller menyn Conductor, Groups and Roles). Lägg till de vanliga grupperna (senare: Conductor Settings, Körer, Skapa de vanliga grupperna) eller egna, och skriv varje grupps roller, en per rad, i den ordning de ska visas.',
+          'Välj Grupper överst i registret (eller menyn Dirigent, Grupper och roller). Lägg till de vanliga grupperna (senare: Inställningar, Körer, Skapa de vanliga grupperna) eller egna, och skriv varje grupps roller, en per rad, i den ordning de ska visas.',
           'Varje grupp visar sina roller och vem som har dem, eller Vakant. Välj Vakant, sedan en person, och Lägg till. Byt roll i menyn bredvid namnet, eller ta bort någon ur gruppen med ×.',
           'Du kan också öppna en person och välja rollen i varje grupp, eller Medlem, eller Inte med. Varje rad i Medlemmar har Ändra och Ta bort.',
           'En person öppnas i ett eget fönster, fritt från huvudfönstret: öppna flera och lägg dem bredvid varandra, eller på en annan skärm. Spara eller Avbryt stänger fönstret, och registret visar ändringen direkt.',
@@ -627,7 +627,7 @@ function conductorSv(c: Ctx): Topic[] {
       blocks: [
         { steps: [
           'Öppna listan i biblioteket.',
-          `Menyn Choir, Send to the Choir (${mod}+Skift+S), och välj kören.`,
+          `Menyn Dirigent, Skicka till kören (${mod}+Skift+S), och välj kören.`,
           'Skicka igen efter en ändring: medlemmarna får den nya versionen och behåller sina egna anteckningar.',
         ] },
         { p: 'Instruktioner (per lista och per stycke) och repetitionsanteckningar följer med. Byter du namn på en skickad lista byter den namn hos medlemmarna. Raderar du den får du frågan om den ska tas bort från deras enheter också (deras noter finns kvar).' },
@@ -640,7 +640,7 @@ function conductorSv(c: Ctx): Topic[] {
       keywords: 'redigera noter rätta tonhöjd notvärde paus bindebåge sångtext taktart tangenter musescore sibelius dorico finale ångra',
       blocks: [
         { steps: [
-          `Öppna ett stycke och välj menyn Conductor, Edit Notes (${mod}+E). Skanningen finns till vänster och noterna till höger.`,
+          `Öppna ett stycke och välj menyn Dirigent, Redigera noter (${mod}+E). Skanningen finns till vänster och noterna till höger.`,
           'Klicka på en not eller använd piltangenterna. Byt tonhöjd med bokstäverna A till G, notvärde med siffertangenterna och förtecken i paletten.',
           'Lägg till noter, lägg en ters till ett ackord, ta bort noter, skriv sångtext not för not eller byt taktart i paletten.',
           'Ångra och gör om som vanligt. "Som från början" går tillbaka till noterna före den första rättningen.',
@@ -699,7 +699,7 @@ function tourSv(c: Ctx): TourStep[] {
     { target: 'scores', title: '2. Öppna och spela', body: `${tap} ett stycke för att öppna det och starta uppspelningen. I Mixern väljer du din stämma och hör den framlyft, eller tar bort den och sjunger den själv.` },
     { target: 'setlists', title: '3. Listor', body: 'Samla styckena till en konsert i en lista och lägg dem i ordning.' },
     c.conductor
-      ? { target: 'choir', title: '4. Dina körer', body: 'Allt om dina körer finns i menyn Conductor högst upp: medlemmar, medlemsregistret, att skicka listor och övningskoden. Medlemmarna får listorna direkt från din dator.' }
+      ? { target: 'choir', title: '4. Dina körer', body: 'Allt om dina körer finns i menyn Dirigent högst upp: medlemmar, medlemsregistret, att skicka listor och repetitionskoden. Medlemmarna får listorna direkt från din dator.' }
       : { target: 'choir', title: '4. Din kör', body: 'Gå med i din kör med dirigentens inbjudningskod. Listor och repetitionsanteckningar kommer sedan av sig själva.' },
     { target: 'help', title: '5. Alla dina enheter, och hjälp', body: `Håll biblioteket lika på alla dina enheter, och säkert. ${where}` },
   ]

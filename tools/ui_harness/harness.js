@@ -2018,6 +2018,32 @@ const H = Number(process.env.H || 1133)
     })
   })
 
+  await step('nfr_10 the member register says what went wrong in the UI language, not the backend\'s English', async () => {
+    await page.evaluate(() => localStorage.setItem('cantor.lang', 'sv'))
+    try {
+      await setEdition('conductor')
+      await page.evaluate(() => {
+        window.__store.conductor = { registered: true, server: 'https://ch.example', name: 'Hans', email: 'h@example.org', account_email: 'h@example.org', role: 'owner', public_key: 'PK', fingerprint: 'K7QM-2XPA', choirs: [{ choir_id: 'ch1', name: 'Kammarkören', folder: null, local: false }] }
+        window.__store.importError = 'register: no name column'
+      })
+      await menu('members')
+      const reg = page.locator('.register[role=dialog]')
+      await reg.waitFor()
+      await reg.locator('button:has-text("Importera från Excel")').click()
+      await reg.locator('[role=status] >> text=Filen har ingen kolumn med namn.').waitFor()
+      if (/register:|no name column/.test(await reg.innerText())) throw new Error('backend English shown')
+      await page.evaluate(() => (window.__store.importError = 'register: something new'))
+      await reg.locator('button:has-text("Importera från Excel")').click()
+      await reg.locator('[role=status] >> text=Det gick inte. (something new)').waitFor()
+    } finally {
+      await page.evaluate(() => {
+        localStorage.setItem('cantor.lang', 'en')
+        delete window.__store.importError
+      })
+      await setEdition('choir')
+    }
+  })
+
   await step('cond_23 groups besides the voice parts: a Groups view where the conductor creates, edits and removes groups and their roles, and puts people in them; members are edited and deleted from the list', async () => {
     await setEdition('conductor')
     await page.evaluate(() => {

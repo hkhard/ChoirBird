@@ -5,7 +5,7 @@
   // roles and removed here; people are added to a group, moved to another
   // role and taken out of it here too.
   import { api, type ConductorChoir, type Group, type Person } from './api'
-  import { t, i18n } from './i18n.svelte'
+  import { t, i18n, regError } from './i18n.svelte'
   import { confirmBox } from './prompts.svelte'
   import { invoke } from '@tauri-apps/api/core'
 
@@ -81,7 +81,7 @@
       await reload()
       say(t('reg.groupSaved', { name: g.name }))
     } catch (e) {
-      say(String(e), true)
+      say(regError(e), true)
     }
   }
 
@@ -93,7 +93,7 @@
       await reload()
       say(t('reg.groupDeleted', { name: g.name }))
     } catch (e) {
-      say(String(e), true)
+      say(regError(e), true)
     }
   }
 
@@ -103,7 +103,7 @@
       await reload()
       say(t('reg.groupsAdded', { n: added.length }))
     } catch (e) {
-      say(String(e), true)
+      say(regError(e), true)
     }
   }
 
@@ -116,7 +116,7 @@
       await reload()
       say(role === null ? t('reg.leftGroup', { name: p.name, group: g.name }) : t('reg.inGroup', { name: p.name, group: g.name, role: role || t('reg.plainMember') }))
     } catch (e) {
-      say(String(e), true)
+      say(regError(e), true)
     }
   }
 
@@ -137,7 +137,7 @@
   async function mailGroup(g: Group) {
     const url = await api.registerMailto(inGroup(g).map((p) => p.id)).catch(() => '')
     if (!url) return say(t('reg.noMail'), true)
-    await invoke('conductor_open_mail', { url }).catch((e) => say(String(e), true))
+    await invoke('conductor_open_mail', { url }).catch((e) => say(regError(e), true))
   }
 </script>
 

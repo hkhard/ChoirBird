@@ -7,7 +7,7 @@
   import { untrack } from 'svelte'
   import { listen } from '@tauri-apps/api/event'
   import { api, type ConductorInfo, type Group, type Person, type Roster } from './api'
-  import { t } from './i18n.svelte'
+  import { t, regError } from './i18n.svelte'
   import { confirmBox, dialog } from './prompts.svelte'
   import Dialog from './Dialog.svelte'
   import PersonCard from './PersonCard.svelte'
@@ -40,7 +40,7 @@
       else person = { ...p, groups: p.groups ?? [] }
     }
   }
-  load().catch((e) => say(String(e), true))
+  load().catch((e) => say(regError(e), true))
   api
     .conductorInfo()
     .then((i) => {
@@ -76,7 +76,7 @@
       say(t('reg.saved', { name: saved.name }))
       await close()
     } catch (e) {
-      say(String(e), true)
+      say(regError(e), true)
     }
   }
 
@@ -86,7 +86,7 @@
       await api.registerDelete(p.id)
       await close()
     } catch (e) {
-      say(String(e), true)
+      say(regError(e), true)
     }
   }
 

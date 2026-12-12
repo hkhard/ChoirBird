@@ -24,6 +24,7 @@ mod guard;
 ))]
 mod homr_recognizer;
 mod m4a;
+mod menu_lang;
 mod msix_check;
 mod p2p;
 #[cfg(target_os = "android")]
@@ -567,7 +568,10 @@ fn show_help_book() -> bool {
 /// The choir actions (members, the member register, sending, the rehearsal
 /// code) are in it too, not as buttons in the window. A `None` label is a
 /// separator.
-#[cfg(all(any(target_os = "macos", target_os = "windows"), feature = "conductor"))]
+#[cfg_attr(
+    not(all(any(target_os = "macos", target_os = "windows"), feature = "conductor")),
+    allow(dead_code)
+)]
 const CONDUCTOR_MENU: &[(&str, Option<&str>, Option<&str>)] = &[
     ("cond-edit-notes", Some("Edit Notes"), Some("CmdOrCtrl+E")),
     ("cond-staves", Some("Staves and Arrangement…"), None),
@@ -1452,8 +1456,14 @@ fn convert_score(
 struct UiLang(std::sync::atomic::AtomicBool);
 
 #[tauri::command]
-fn set_ui_lang(lang: String, ui: State<'_, UiLang>) {
+fn set_ui_lang(lang: String, ui: State<'_, UiLang>, app: tauri::AppHandle) {
     ui.0.store(lang == "sv", std::sync::atomic::Ordering::Relaxed);
+    // NFR-10: the menu bar follows the page's language.
+    #[cfg(all(any(target_os = "macos", target_os = "windows"), feature = "conductor"))]
+    if let Some(m) = app.try_state::<menu_lang::MenuTexts>() {
+        m.apply(lang == "sv");
+    }
+    let _ = &app;
 }
 
 /// LIB-10: is on-device note recognition in this build, and what is queued.
@@ -3830,6 +3840,7 @@ pub fn run() {
                     )?;
                 }
                 app.manage(ConductorMenu(std::sync::Mutex::new(items)));
+                app.manage(menu_lang::MenuTexts::of(&menu));
                 app.set_menu(menu)?;
                 app.on_menu_event(|h, e| {
                     if e.id() == "help-book" {
