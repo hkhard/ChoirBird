@@ -698,6 +698,22 @@
     // HELP-01: Help > ConductorBird Help on Windows (F1), and Show Introduction.
     const unlistenHelp = listen('open-help', () => (helpOpen = true)).catch(() => undefined)
     const unlistenTour = listen('show-tour', startTour).catch(() => undefined)
+    // COND-19: once, what was replaced after an older library sync had
+    // copied this computer's keys and secrets into the shared folder.
+    const showExposure = async () => {
+      const e = await api.exposureTake().catch(() => null)
+      if (!e) return
+      const details = [
+        t('exposure.copied', { list: e.paths.join(', ') }),
+        e.p2p_reset ? t('exposure.p2p') : '',
+        e.key_replaced ? t('exposure.key') : '',
+        e.choirs_done.length ? t('exposure.secrets', { n: e.choirs_done.length }) : '',
+        e.folder_choirs.length ? t('exposure.folder', { list: e.folder_choirs.join(', ') }) : '',
+      ].filter(Boolean)
+      await choose(t('exposure.title'), [{ label: t('exposure.ok') }], details)
+    }
+    showExposure()
+    const unlistenExposure = listen('exposure', showExposure).catch(() => undefined)
     // Files dropped in through the Files app arrive while Cantor is in the
     // background: look again when it comes back.
     // DATA-02: sync with the chosen folder on launch and when coming back.
@@ -726,6 +742,7 @@
       unlistenSettings.then((f) => f?.())
       unlistenHelp.then((f) => f?.())
       unlistenTour.then((f) => f?.())
+      unlistenExposure.then((f) => f?.())
     }
   })
   // Imports (also from the share sheet) can add setlists.

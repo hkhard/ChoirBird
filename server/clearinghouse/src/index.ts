@@ -476,6 +476,27 @@ async function route(req: Request, env: Env): Promise<Response> {
     return json({ ok: true });
   }
 
+  // COND-19: POST /v1/devices/key {public_key, signature}: this Mac swaps
+  // its Ed25519 signing key (the old one leaked). The new key signs
+  // "choirbird-key-rotate\n<device id>\n<new key>" to prove it is held.
+  // Members trust exactly the keys /keys lists, so they follow at their
+  // next pull; the account key that new members receive moves with it.
+  if (r[0] === "devices" && r.length === 2 && r[1] === "key" && m === "POST") {
+    const c = await conductorOnly(req, env);
+    const body = await readJson(req);
+    const pub = str(body, "public_key", 100);
+    if (!/^[A-Za-z0-9_-]{43}$/.test(pub)) fail(400, "bad_field", "public_key must be a base64url Ed25519 key.");
+    const sig = str(body, "signature", 200);
+    if (!(await verifyEd25519(pub, `choirbird-key-rotate\n${c.device_id}\n${pub}`, sig)))
+      fail(400, "bad_signature", "The new key did not sign the swap.");
+    const old = await env.DB.prepare("SELECT public_key FROM devices WHERE id = ?").bind(c.device_id).first<{ public_key: string }>();
+    await env.DB.batch([
+      env.DB.prepare("UPDATE devices SET public_key = ? WHERE id = ?").bind(pub, c.device_id),
+      env.DB.prepare("UPDATE conductors SET public_key = ? WHERE id = ? AND public_key = ?").bind(pub, c.id, old?.public_key ?? ""),
+    ]);
+    return json({ keys: await activeKeys(env, c.id) });
+  }
+
   // COND-16: score admins. GET lists them with the seats; the owner adds
   // (POST {email}) and removes (DELETE /v1/admins/:email) them.
   if (r[0] === "admins" && r.length === 1 && m === "GET") {
@@ -767,6 +788,16 @@ async function route(req: Request, env: Env): Promise<Response> {
   if (r[0] === "choirs" && r.length >= 3) {
     const choirId = p(2);
     const sub = r[2];
+
+    // COND-19: POST /v1/choirs/:id/rehearsal-secret: a new secret for the
+    // rehearsal code (the old one leaked). Members who joined stay joined.
+    if (sub === "rehearsal-secret" && r.length === 3 && m === "POST") {
+      const c = await conductorOnly(req, env);
+      await ownChoir(env, c, choirId);
+      const secret = base32Encode(randomBytes(20));
+      await env.DB.prepare("UPDATE choirs SET rehearsal_secret = ? WHERE id = ?").bind(secret, choirId).run();
+      return json({ choir_id: choirId, rehearsal_secret: secret });
+    }
 
     // COND-10: PUT /v1/choirs/:id/settings {code_step: 30 | 60 | 180}
     if (sub === "settings" && r.length === 3 && m === "PUT") {

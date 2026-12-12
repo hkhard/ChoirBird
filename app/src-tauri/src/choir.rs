@@ -138,7 +138,7 @@ pub fn memberships_path(paths: &Paths) -> PathBuf {
     paths.user.join(".choir").join("memberships.json")
 }
 
-fn conductor_path(paths: &Paths) -> PathBuf {
+pub(crate) fn conductor_path(paths: &Paths) -> PathBuf {
     paths.user.join(".conductor").join("conductor.json")
 }
 
@@ -210,7 +210,7 @@ mod keychain {
     }
 }
 
-fn load_conductor(p: &std::path::Path) -> ConductorState {
+pub(crate) fn load_conductor(p: &std::path::Path) -> ConductorState {
     let mut st = ConductorState::load(p);
     // Folders saved before quotes were stripped ("'/Users/…/ChoirBird/").
     for f in st.folders.values_mut() {
@@ -240,7 +240,7 @@ fn load_conductor(p: &std::path::Path) -> ConductorState {
     st
 }
 
-fn save_conductor(st: &ConductorState, p: &std::path::Path) -> Result<(), String> {
+pub(crate) fn save_conductor(st: &ConductorState, p: &std::path::Path) -> Result<(), String> {
     #[cfg(all(any(target_os = "macos", target_os = "windows"), not(test)))]
     {
         for (what, v) in [

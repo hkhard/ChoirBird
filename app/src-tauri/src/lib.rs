@@ -15,6 +15,7 @@ mod android_pdf;
 mod audio;
 mod choir;
 mod convert;
+mod exposure;
 mod folder;
 mod guard;
 #[cfg(all(
@@ -3676,6 +3677,23 @@ pub fn run() {
             );
             // COND-20: the peer-to-peer node serves this device's sets
             // while the app is open.
+            // COND-19: replace what an older library sync copied out of
+            // this computer: the p2p key now (before the node starts), the
+            // signing key and rehearsal secrets over the network.
+            exposure::detect(&paths);
+            {
+                let (h, p) = (app.handle().clone(), paths.clone());
+                tauri::async_runtime::spawn_blocking(move || {
+                    use tauri::Emitter;
+                    match exposure::repair(&p, &choir::Http) {
+                        Ok(Some(_)) => {
+                            let _ = h.emit("exposure", ());
+                        }
+                        Ok(None) => {}
+                        Err(e) => log::warn!("exposure repair: {e}"),
+                    }
+                });
+            }
             app.manage(p2p::P2p);
             p2p::start(app.handle(), paths.user.clone());
             // COND-20: a silent push wakes the app to serve sets.
@@ -3989,6 +4007,7 @@ pub fn run() {
             set_track_info,
             sync_now,
             choose_sync_folder,
+            exposure::exposure_take,
             forget_sync_folder,
             sync_folder_name,
             set_order,

@@ -619,6 +619,44 @@ impl<'a, T: Transport> Client<'a, T> {
         .map(|_| ())
     }
 
+    /// COND-19: a new rehearsal secret for `choir` (the old one leaked).
+    pub fn new_rehearsal_secret(&self, key: &str, choir: &str) -> Result<String, ApiError> {
+        need_id(choir)?;
+        #[derive(Deserialize)]
+        struct R {
+            rehearsal_secret: String,
+        }
+        let r: R = self.json(
+            "POST",
+            &format!("/v1/choirs/{choir}/rehearsal-secret"),
+            Some(key),
+            None,
+        )?;
+        Ok(r.rehearsal_secret)
+    }
+
+    /// COND-19: swap this device's signing key for `public` (the old one
+    /// leaked); `signature` is [`crate::sign::ConductorKey::sign_rotation`].
+    /// Returns the account's device keys afterwards.
+    pub fn rotate_device_key(
+        &self,
+        key: &str,
+        public: &str,
+        signature: &str,
+    ) -> Result<Vec<String>, ApiError> {
+        #[derive(Deserialize)]
+        struct R {
+            keys: Vec<String>,
+        }
+        let r: R = self.json(
+            "POST",
+            "/v1/devices/key",
+            Some(key),
+            Some(serde_json::json!({ "public_key": public, "signature": signature })),
+        )?;
+        Ok(r.keys)
+    }
+
     /// COND-11: join with the room's QR pass and the singer's own name.
     pub fn pass_join(
         &self,

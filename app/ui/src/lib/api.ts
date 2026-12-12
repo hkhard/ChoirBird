@@ -12,6 +12,15 @@ async function fileBody(f: File): Promise<Uint8Array | { data: string }> {
   return { data: btoa(bin) }
 }
 
+/** COND-19: what an older library sync copied out, and what was replaced. */
+export interface Exposure {
+  paths: string[]
+  p2p_reset: boolean
+  key_replaced: boolean
+  choirs_done: string[]
+  folder_choirs: string[]
+}
+
 export interface ScoreEntry {
   /** Score id "<dir>:<stem>" (0 = bundled demo, 1 = your library). */
   file: string
@@ -322,6 +331,8 @@ export const api = {
   choirLeave: (choir: string) => invoke<void>('choir_leave', { choir }),
   choirSetFolder: (choir: string, folder: string | null) => invoke<void>('choir_set_folder', { choir, folder }),
   choirSync: () => invoke<ChoirSyncReport>('choir_sync'),
+  /** COND-19: the one-time report after leaked keys were replaced. */
+  exposureTake: () => invoke<Exposure | null>('exposure_take'),
   conductorInfo: () => invoke<ConductorInfo>('conductor_info'),
   conductorRegister: (server: string, code: string, name: string, email: string) =>
     invoke<ConductorInfo>('conductor_register', { server, code, name, email }),

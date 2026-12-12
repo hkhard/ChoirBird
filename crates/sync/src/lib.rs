@@ -262,6 +262,29 @@ impl SyncFolder {
         }
     }
 
+    /// COND-19: library paths that an earlier version sent to a shared
+    /// folder although they belong to this computer (keys, the conductor's
+    /// settings and secrets), as `<library>/.sync/state.json` remembers
+    /// them. Read it before the next [`Self::sync`], which forgets them.
+    pub fn exposed(library_dir: &Path) -> Vec<String> {
+        let Ok(s) = std::fs::read_to_string(library_dir.join(STATE_DIR).join(STATE_FILE)) else {
+            return Vec::new();
+        };
+        let Ok(state) = serde_json::from_str::<State>(&s) else {
+            return Vec::new();
+        };
+        let mut out: Vec<String> = state
+            .regs
+            .keys()
+            .filter(|k| k.len() == 2 && k[0] == "file" && excluded(&k[1]))
+            .map(|k| k[1].clone())
+            .chain(state.files.keys().filter(|r| excluded(r)).cloned())
+            .collect();
+        out.sort();
+        out.dedup();
+        out
+    }
+
     /// Sync the library in `library_dir`: send local changes since the last
     /// sync, then merge every device's log and write the merged library.
     /// Idempotent; safe while other devices sync against the same folder.

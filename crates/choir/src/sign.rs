@@ -96,6 +96,13 @@ impl ConductorKey {
         let sig = self.0.sign(pass_message(choir, exp).as_bytes());
         format!("v1.{choir}.{exp}.{}", B64.encode(sig.to_bytes()))
     }
+    /// COND-19: proof that this (new) key is held, for swapping device
+    /// `device`'s key at the clearinghouse: a signature over
+    /// "choirbird-key-rotate\n<device>\n<this public key>", base64url.
+    pub fn sign_rotation(&self, device: &str) -> String {
+        let msg = format!("choirbird-key-rotate\n{device}\n{}", self.public());
+        B64.encode(self.0.sign(msg.as_bytes()).to_bytes())
+    }
     /// The bundle with `signature.json` added (or replaced).
     pub fn sign_bundle(
         &self,
@@ -297,6 +304,19 @@ pub fn verify_bundle(bundle: &[u8], trusted: &[&str]) -> Result<Verified, Verify
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cond_19_a_key_swap_proof_is_the_new_key_signing_the_device_and_itself() {
+        let k = ConductorKey::generate().unwrap();
+        let sig = B64.decode(k.sign_rotation("dev_1")).unwrap();
+        let sig = Signature::from_slice(&sig).unwrap();
+        let pk: [u8; 32] = B64.decode(k.public()).unwrap().try_into().unwrap();
+        let vk = VerifyingKey::from_bytes(&pk).unwrap();
+        // The exact message the clearinghouse checks (POST /v1/devices/key).
+        let msg = format!("choirbird-key-rotate\ndev_1\n{}", k.public());
+        assert!(vk.verify(msg.as_bytes(), &sig).is_ok());
+        assert!(vk.verify(b"choirbird-key-rotate\ndev_2\nx", &sig).is_err());
+    }
 
     #[test]
     fn cond_21_a_change_signed_by_another_key_or_altered_is_refused() {

@@ -1535,3 +1535,71 @@ describe("COND-20 peer-to-peer sets (metadata only)", () => {
     await expectError(await endpoint(m.device_key, ch.choir_id, "nope"), 400, "bad_endpoint");
   });
 });
+
+// COND-19: a signing key or rehearsal secret that reached a shared folder
+// is replaced without members joining again: the clearinghouse is the
+// directory of the conductor's device keys (members trust exactly the
+// keys it lists), so a Mac swaps its key and members follow.
+describe("COND-19 replacing a leaked key or secret", () => {
+  async function keyPair() {
+    const kp = (await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"])) as CryptoKeyPair;
+    const pub = b64url(new Uint8Array((await crypto.subtle.exportKey("raw", kp.publicKey)) as ArrayBuffer));
+    const sign = async (msg: string) =>
+      b64url(new Uint8Array(await crypto.subtle.sign("Ed25519", kp.privateKey, new TextEncoder().encode(msg))));
+    return { pub, sign };
+  }
+  const rotateMsg = (deviceId: string, pub: string) => `choirbird-key-rotate\n${deviceId}\n${pub}`;
+
+  it("cond_19 a Mac replaces its signing key and members trust only the new one", async () => {
+    const { c, ch, m } = await setup();
+    const deviceId = (c as unknown as { device_id: string }).device_id;
+    const k = await keyPair();
+    const res = await call("POST", "/v1/devices/key", { key: c.key, body: { public_key: k.pub, signature: await k.sign(rotateMsg(deviceId, k.pub)) } });
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as Json).keys).toEqual([k.pub]);
+    const keys = await call("GET", `/v1/choirs/${ch.choir_id}/keys`, { key: m.device_key });
+    expect(((await keys.json()) as Json).keys).toEqual([k.pub]);
+    // New members learn the new key when they join.
+    const row = await env.DB.prepare("SELECT public_key FROM conductors WHERE id = ?").bind(c.conductor_id).first<{ public_key: string }>();
+    expect(row!.public_key).toBe(k.pub);
+  });
+
+  it("cond_19 a key swap needs proof of the new key and a conductor's device", async () => {
+    const { c, m } = await setup();
+    const deviceId = (c as unknown as { device_id: string }).device_id;
+    const k = await keyPair();
+    const other = await keyPair();
+    // Signed by another key than the one offered.
+    await expectError(
+      await call("POST", "/v1/devices/key", { key: c.key, body: { public_key: k.pub, signature: await other.sign(rotateMsg(deviceId, k.pub)) } }),
+      400,
+      "bad_signature",
+    );
+    // Signed for another device.
+    await expectError(
+      await call("POST", "/v1/devices/key", { key: c.key, body: { public_key: k.pub, signature: await k.sign(rotateMsg("dev_other", k.pub)) } }),
+      400,
+      "bad_signature",
+    );
+    await expectError(await call("POST", "/v1/devices/key", { key: c.key, body: { public_key: "short", signature: "x" } }), 400, "bad_field");
+    await expectError(
+      await call("POST", "/v1/devices/key", { key: m.device_key, body: { public_key: k.pub, signature: await k.sign(rotateMsg(deviceId, k.pub)) } }),
+      403,
+    );
+    await expectError(await call("POST", "/v1/devices/key", { body: { public_key: k.pub, signature: "x" } }), 401);
+  });
+
+  it("cond_19 a choir gets a new rehearsal secret", async () => {
+    const { c, ch, m } = await setup();
+    const res = await call("POST", `/v1/choirs/${ch.choir_id}/rehearsal-secret`, { key: c.key });
+    expect(res.status).toBe(200);
+    const fresh = ((await res.json()) as Json).rehearsal_secret as string;
+    expect(fresh).toMatch(/^[A-Z2-7]{16,}$/);
+    expect(fresh).not.toBe(ch.rehearsal_secret);
+    const list = (await (await call("GET", "/v1/choirs", { key: c.key })).json()) as Json[];
+    expect(list.find((x) => x.choir_id === ch.choir_id)!.rehearsal_secret).toBe(fresh);
+    await expectError(await call("POST", `/v1/choirs/${ch.choir_id}/rehearsal-secret`, { key: m.device_key }), 403);
+    const stranger = await register("Bertil");
+    await expectError(await call("POST", `/v1/choirs/${ch.choir_id}/rehearsal-secret`, { key: stranger.key }), 403);
+  });
+});

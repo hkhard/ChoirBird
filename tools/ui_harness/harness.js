@@ -3097,6 +3097,33 @@ const H = Number(process.env.H || 1133)
     }
   })
 
+  await step('cond_19 after leaked keys were replaced the library says so once, with what was done', async () => {
+    await page.evaluate(() => {
+      localStorage.setItem('cantor.lang', 'en')
+      window.__store.exposure = {
+        paths: ['.conductor/conductor.json', 'p2p/p2p.key'],
+        p2p_reset: true,
+        key_replaced: true,
+        choirs_done: ['srv1', 'srv2'],
+        folder_choirs: ['Kören'],
+      }
+    })
+    await page.reload()
+    await page.waitForSelector('.splash', { state: 'detached' })
+    const dlg = page.locator('.dlg[role="dialog"]')
+    await dlg.waitFor()
+    const text = await dlg.innerText()
+    for (const want of ['were replaced', '.conductor/conductor.json', 'signing key is new', '2 choirs', 'Kören']) {
+      if (!text.includes(want)) throw new Error(`report lacks "${want}": ${text}`)
+    }
+    await dlg.getByRole('button', { name: 'OK' }).click()
+    await dlg.waitFor({ state: 'detached' })
+    await page.reload()
+    await page.waitForSelector('.splash', { state: 'detached' })
+    await page.waitForTimeout(400)
+    if (await page.locator('.dlg[role="dialog"]').count()) throw new Error('the report showed twice')
+  })
+
   await step('cond_18 on Windows the Conductor menu shortcuts work from the page: Ctrl+Shift+M opens the register, F1 the help', async () => {
     const ctx8 = await browser.newContext({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 1, hasTouch: false })
     const p8 = await ctx8.newPage()

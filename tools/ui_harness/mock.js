@@ -113,6 +113,12 @@ exports.setup = async function setup(page, dir) {
       const handlers = {
         edition: () => edition(),
         choir_memberships: () => store.memberships ?? [],
+        // COND-19: the one-time report after leaked keys were replaced.
+        exposure_take: () => {
+          const e = store.exposure ?? null
+          store.exposure = null
+          return e
+        },
         choir_pending_link: () => {
           const l = store.pendingLink ?? null
           store.pendingLink = null

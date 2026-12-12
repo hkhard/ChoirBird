@@ -230,3 +230,31 @@ fn cond_19_a_blob_another_log_still_needs_is_kept() {
     b.sync();
     assert!(b.has_file("Olaf.pdf"));
 }
+
+#[test]
+fn cond_19_what_an_older_version_sent_is_reported_until_the_next_sync() {
+    let shared = temp_dir("shared");
+    let a = Device::new(&shared, "A", 1_000);
+    library_files(&a);
+    a.sync();
+    assert!(cantor_sync::SyncFolder::exposed(&a.lib).is_empty());
+    // As state.json looked after an older version synced conductor.json and the p2p key.
+    let sp = a.lib.join(".sync/state.json");
+    let mut st: serde_json::Value = serde_json::from_slice(&std::fs::read(&sp).unwrap()).unwrap();
+    for rel in [".conductor/conductor.json", "p2p/p2p.key"] {
+        st["regs"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!([["file", rel], sha_hex(rel.as_bytes())]));
+    }
+    std::fs::write(&sp, serde_json::to_vec(&st).unwrap()).unwrap();
+    assert_eq!(
+        cantor_sync::SyncFolder::exposed(&a.lib),
+        vec![
+            ".conductor/conductor.json".to_string(),
+            "p2p/p2p.key".to_string()
+        ]
+    );
+    a.at(2_000).sync();
+    assert!(cantor_sync::SyncFolder::exposed(&a.lib).is_empty());
+}
