@@ -704,6 +704,7 @@ name = "cantor-sync"
 version = "0.1.0"
 dependencies = [
  "cantor-annotations",
+ "redb",
  "serde",
  "serde_json",
  "sha2 0.11.1",

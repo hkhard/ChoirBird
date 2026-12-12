@@ -241,6 +241,19 @@ pub(crate) fn load_conductor(p: &std::path::Path) -> ConductorState {
 }
 
 pub(crate) fn save_conductor(st: &ConductorState, p: &std::path::Path) -> Result<(), String> {
+    // COND-19: the shared settings this save changes are stamped for the
+    // other computers (`shared_settings`).
+    let old = ConductorState::load(p);
+    write_conductor(st, p)?;
+    if let Some(lib) = p.parent().and_then(|d| d.parent()) {
+        if let Err(e) = crate::shared_settings::record(lib, &old, st) {
+            log::warn!("shared settings: {e}");
+        }
+    }
+    Ok(())
+}
+
+fn write_conductor(st: &ConductorState, p: &std::path::Path) -> Result<(), String> {
     #[cfg(all(any(target_os = "macos", target_os = "windows"), not(test)))]
     {
         for (what, v) in [
@@ -1293,8 +1306,28 @@ fn device_name() -> String {
     "Mac".into()
 }
 
+/// COND-19: the account's server choirs again (at start and after a
+/// library sync), so a choir made or renamed on another computer shows.
+pub(crate) fn refresh_server_choirs(user: &std::path::Path) {
+    let p = user.join(".conductor").join("conductor.json");
+    if !p.is_file() {
+        return;
+    }
+    let mut st = load_conductor(&p);
+    if !st.registered() {
+        return;
+    }
+    let before = st.choirs.clone();
+    take_server_choirs(&mut st, &Http);
+    if st.choirs != before {
+        if let Err(e) = save_conductor(&st, &p) {
+            log::warn!("server choirs: {e}");
+        }
+    }
+}
+
 /// After signing in: the account's server choirs, beside the folder choirs.
-fn take_server_choirs<T: Transport>(st: &mut ConductorState, t: &T) {
+pub(crate) fn take_server_choirs<T: Transport>(st: &mut ConductorState, t: &T) {
     if let Ok(list) = Client::new(&st.server, t).choirs(&st.api_key) {
         // A server from before the secret was listed: keep the one we had.
         let old: Vec<client::Choir> = st.choirs.clone();

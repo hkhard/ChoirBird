@@ -10,6 +10,8 @@ cantor-annotations = { path = "../annotations" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 sha2 = "0.11"
+# COND-19: the local settings database (pure Rust, MIT OR Apache-2.0).
+redb = "4"
 
 [dev-dependencies]
 cantor-library = { path = "../library" }

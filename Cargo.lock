@@ -469,6 +469,7 @@ version = "0.1.0"
 dependencies = [
  "cantor-annotations",
  "cantor-library",
+ "redb",
  "serde",
  "serde_json",
  "sha2 0.11.1",

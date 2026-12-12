@@ -74,6 +74,8 @@
 //!   all as new, so the same document annotated on two unsynced devices ends
 //!   up with both copies.
 
+pub mod settings;
+
 use cantor_annotations::{Document, DOCUMENT_VERSION};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -836,18 +838,20 @@ fn excluded(rel: &str) -> bool {
 
 /// COND-19: whether `data` is JSON with a non-empty secret field anywhere.
 fn holds_secret(data: &[u8]) -> bool {
-    fn walk(v: &Value) -> bool {
-        match v {
-            Value::Object(m) => m.iter().any(|(k, v)| {
-                let k = k.to_ascii_lowercase();
-                let set = !(v.is_null() || v.as_str() == Some(""));
-                (set && SECRET_FIELDS.contains(&k.as_str())) || walk(v)
-            }),
-            Value::Array(a) => a.iter().any(walk),
-            _ => false,
-        }
+    serde_json::from_slice::<Value>(data).is_ok_and(|v| holds_secret_value(&v))
+}
+
+/// COND-19: whether `v` has a non-empty secret field anywhere.
+pub(crate) fn holds_secret_value(v: &Value) -> bool {
+    match v {
+        Value::Object(m) => m.iter().any(|(k, v)| {
+            let k = k.to_ascii_lowercase();
+            let set = !(v.is_null() || v.as_str() == Some(""));
+            (set && SECRET_FIELDS.contains(&k.as_str())) || holds_secret_value(v)
+        }),
+        Value::Array(a) => a.iter().any(holds_secret_value),
+        _ => false,
     }
-    serde_json::from_slice::<Value>(data).is_ok_and(|v| walk(&v))
 }
 
 /// A Set of a file register, from a raw log line (any app version).

@@ -38,6 +38,7 @@ mod scan_clean;
 #[cfg(target_os = "ios")]
 mod scrolltop_ios;
 mod share;
+mod shared_settings;
 mod space;
 
 use cantor_audio::{Engine, Preset, SoundFontSynth};
@@ -2656,6 +2657,24 @@ fn set_track_info(
 }
 
 /// DATA-02: this device's stable id for the sync log (created once).
+/// This library's sync device id, if it has one (`create`: make one).
+pub(crate) fn device_id_at(library: &std::path::Path, create: bool) -> Option<String> {
+    let p = library.join(".sync").join("device-id");
+    if let Ok(s) = std::fs::read_to_string(&p) {
+        let s = s.trim().to_string();
+        if cantor_sync::valid_device_id(&s) {
+            return Some(s);
+        }
+    }
+    create.then(|| {
+        device_id(&Paths {
+            user: library.to_path_buf(),
+            scores: PathBuf::new(),
+            soundfont: PathBuf::new(),
+        })
+    })
+}
+
 fn device_id(paths: &Paths) -> String {
     let p = paths.user.join(".sync").join("device-id");
     if let Ok(s) = std::fs::read_to_string(&p) {
@@ -2725,7 +2744,16 @@ async fn sync_now(app: tauri::AppHandle) -> Result<SyncStatus, String> {
     let id = device_id(&paths);
     let name = shared.file_name().map(|n| n.to_string_lossy().to_string());
     let r = tauri::async_runtime::spawn_blocking(move || {
-        cantor_sync::SyncFolder::open(&shared, &id)?.sync(&user)
+        let r = cantor_sync::SyncFolder::open(&shared, &id)?.sync(&user)?;
+        // COND-19: the conductor's shared settings, then the account's
+        // server choirs (a choir made on another computer shows here).
+        match shared_settings::exchange(&user, &shared, &id) {
+            Ok(changed) if !changed.is_empty() => log::info!("shared settings: {changed:?}"),
+            Ok(_) => {}
+            Err(e) => log::warn!("shared settings: {e}"),
+        }
+        choir::refresh_server_choirs(&user);
+        Ok::<_, String>(r)
     })
     .await
     .map_err(|e| e.to_string())??;
@@ -3692,6 +3720,8 @@ pub fn run() {
                         Ok(None) => {}
                         Err(e) => log::warn!("exposure repair: {e}"),
                     }
+                    // COND-19: choirs made on another computer.
+                    choir::refresh_server_choirs(&p.user);
                 });
             }
             app.manage(p2p::P2p);
