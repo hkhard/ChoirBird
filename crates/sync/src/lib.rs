@@ -91,7 +91,8 @@ const STATE_FILE: &str = "state.json";
 const STATE_VERSION: u32 = 1;
 const STORE_FILE: &str = "library.json";
 const ANN_DIR: &str = "Annotations";
-/// Top-level library entries that are not library content (as in backup.rs, plus `.sync`).
+/// Top-level library entries that are not library content (as in backup.rs,
+/// plus `.sync` and COND-19 `p2p`, the peer-to-peer key and blob database).
 const EXCLUDED_DIRS: &[&str] = &[
     "Export",
     "Inbox",
@@ -99,6 +100,44 @@ const EXCLUDED_DIRS: &[&str] = &[
     ".imported",
     ".incoming",
     STATE_DIR,
+    "p2p",
+];
+/// COND-19: a top-level entry starting with `.` belongs to this computer
+/// (`.conductor`, `.choir`, `.sync` ...), except these, which hold library
+/// content (kept forScore and MusicXML originals).
+const SHARED_DOT_DIRS: &[&str] = &[".originals", ".forscore"];
+/// COND-19: keys, databases, bookmarks and logs never leave the computer.
+const PRIVATE_EXTS: &[&str] = &[
+    "key",
+    "pem",
+    "pfx",
+    "p12",
+    "der",
+    "db",
+    "db-wal",
+    "db-shm",
+    "db-journal",
+    "sqlite",
+    "sqlite3",
+    "redb",
+    "bookmark",
+    "log",
+    "tmp",
+];
+/// COND-19: a JSON file holding one of these fields (non-empty) is withheld:
+/// secrets must never reach a shared folder, whatever the file is called.
+const SECRET_FIELDS: &[&str] = &[
+    "api_key",
+    "signing_seed",
+    "folder_seed",
+    "rehearsal_secret",
+    "device_key",
+    "private_key",
+    "secret_key",
+    "secret",
+    "seed",
+    "password",
+    "token",
 ];
 const MAX_LAYERS: usize = 4096;
 
@@ -243,6 +282,14 @@ impl SyncFolder {
                 state.device, self.device
             ));
         }
+        // COND-19: what an older version recorded of private files is
+        // forgotten (no delete is sent for it) and taken out of this
+        // device's log, with blobs nothing else needs.
+        state.regs.retain(|k, _| {
+            !(k.first().is_some_and(|f| f == "file") && k.len() == 2 && excluded(&k[1]))
+        });
+        state.files.retain(|r, _| !excluded(r));
+        self.purge_private()?;
         let mut report = SyncReport::default();
         let scan = self.scan(lib, &state)?;
         let ops = self.diff(&scan, &mut state);
@@ -269,6 +316,56 @@ impl SyncFolder {
         let json = serde_json::to_vec(&state).map_err(|e| err("sync state", e))?;
         write_atomic(lib, &state_path, &json)?;
         Ok(report)
+    }
+
+    /// COND-19: drop this device's log lines about private files (an older
+    /// version sent them), then delete their blobs unless another line in
+    /// any log still names the same bytes. Only this device writes its log,
+    /// so rewriting it (temp file plus rename) is safe.
+    fn purge_private(&self) -> Result<(), String> {
+        let path = self.log_path();
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            return Ok(());
+        };
+        let mut keep = String::with_capacity(text.len());
+        let mut dropped: BTreeSet<String> = BTreeSet::new();
+        let mut any = false;
+        for line in text.split_inclusive('\n') {
+            match file_line(line) {
+                Some((rel, h)) if excluded(&rel) => {
+                    any = true;
+                    dropped.extend(h);
+                }
+                _ => keep.push_str(line),
+            }
+        }
+        if !any {
+            return Ok(());
+        }
+        let tmp = path.with_extension(format!("jsonl.tmp-{}", std::process::id()));
+        std::fs::write(&tmp, keep.as_bytes()).map_err(|e| err(tmp.display(), e))?;
+        std::fs::rename(&tmp, &path).map_err(|e| err(path.display(), e))?;
+        let dir = self.root.join("devices");
+        let rd = std::fs::read_dir(&dir).map_err(|e| err(dir.display(), e))?;
+        for e in rd.flatten() {
+            if !e.file_name().to_string_lossy().ends_with(".jsonl") {
+                continue;
+            }
+            let Ok(t) = std::fs::read_to_string(e.path()) else {
+                continue;
+            };
+            for line in t.lines() {
+                if let Some((rel, Some(h))) = file_line(line) {
+                    if !excluded(&rel) {
+                        dropped.remove(&h);
+                    }
+                }
+            }
+        }
+        for h in dropped.iter().filter(|h| is_hash(h)) {
+            let _ = std::fs::remove_file(self.blob_path(h));
+        }
+        Ok(())
     }
 
     fn blob_path(&self, hash: &str) -> PathBuf {
@@ -337,6 +434,10 @@ impl SyncFolder {
                     Some(c) if synced == Some(c.hash.as_str()) => c.hash.clone(),
                     _ => {
                         let data = std::fs::read(&path).map_err(|e| err(&rel, e))?;
+                        if rel.to_ascii_lowercase().ends_with(".json") && holds_secret(&data) {
+                            scan.withheld.insert(rel);
+                            continue;
+                        }
                         let h = sha(&data);
                         if synced != Some(h.as_str()) {
                             self.put_blob(&data)?;
@@ -443,6 +544,10 @@ impl SyncFolder {
             if now == was || (k[0] == "ann" && now.is_none()) {
                 continue;
             }
+            // COND-19: a withheld file is not deleted elsewhere either.
+            if k[0] == "file" && scan.withheld.contains(&k[1]) {
+                continue;
+            }
             ops.push((
                 clock.tick(),
                 Op::Set {
@@ -537,6 +642,9 @@ impl SyncFolder {
                 continue;
             }
             let rel = &k[1];
+            if scan.withheld.contains(rel) {
+                continue;
+            }
             let path = lib.join(rel);
             match v.as_ref().and_then(Value::as_str) {
                 Some(h) if files.get(rel).map(String::as_str) == Some(h) => {}
@@ -686,14 +794,52 @@ fn write_atomic(lib: &Path, path: &Path, data: &[u8]) -> Result<(), String> {
     std::fs::rename(&tmp, path).map_err(|e| err(path.display(), e))
 }
 
+/// Not library content, or (COND-19) private to this computer: never sent,
+/// and records of it from other devices are ignored.
 fn excluded(rel: &str) -> bool {
     let top = rel.split('/').next().unwrap_or("");
+    let ext = rel
+        .rsplit('/')
+        .next()
+        .and_then(|n| n.rsplit_once('.'))
+        .map(|(_, e)| e.to_ascii_lowercase())
+        .unwrap_or_default();
     EXCLUDED_DIRS.contains(&top)
-        || top.starts_with(".before-restore-")
-        || rel.ends_with(".tmp")
-        || rel == ".perf.log"
+        || (top.starts_with('.') && !SHARED_DOT_DIRS.contains(&top))
+        || PRIVATE_EXTS.contains(&ext.as_str())
         || rel == "library.json.bak"
         || rel.split('/').any(|p| p == ".DS_Store")
+}
+
+/// COND-19: whether `data` is JSON with a non-empty secret field anywhere.
+fn holds_secret(data: &[u8]) -> bool {
+    fn walk(v: &Value) -> bool {
+        match v {
+            Value::Object(m) => m.iter().any(|(k, v)| {
+                let k = k.to_ascii_lowercase();
+                let set = !(v.is_null() || v.as_str() == Some(""));
+                (set && SECRET_FIELDS.contains(&k.as_str())) || walk(v)
+            }),
+            Value::Array(a) => a.iter().any(walk),
+            _ => false,
+        }
+    }
+    serde_json::from_slice::<Value>(data).is_ok_and(|v| walk(&v))
+}
+
+/// A Set of a file register, from a raw log line (any app version).
+fn file_line(line: &str) -> Option<(String, Option<String>)> {
+    let l: Value = serde_json::from_str(line).ok()?;
+    let set = l.get("op")?;
+    if set.get("kind")?.as_str()? != "set" {
+        return None;
+    }
+    let k = set.get("key")?.as_array()?;
+    if k.len() != 2 || k[0].as_str()? != "file" {
+        return None;
+    }
+    let h = set.get("value").and_then(Value::as_str).map(String::from);
+    Some((k[1].as_str()?.to_string(), h))
 }
 
 /// A relative library path that is safe to write and is a synced file.
@@ -1003,6 +1149,8 @@ enum LocalDoc {
 #[derive(Default)]
 struct Scan {
     files: BTreeMap<String, String>,
+    /// COND-19: JSON files holding a secret: kept here, never sent.
+    withheld: BTreeSet<String>,
     store: StoreScan,
     docs: BTreeMap<String, LocalDoc>,
 }
