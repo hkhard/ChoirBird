@@ -88,13 +88,19 @@ the artifacts are `ChoirBird-windows-installer`,
 `%APPDATA%\se.nikielhard.choirbird`, and it declares `choirbird://`, so
 the join page's "Open in ChoirBird" reaches it.
 
-**Before the first upload (product owner):** reserve the name ChoirBird in
-Partner Center (Apps and games > New product > MSIX or PWA app), then read
-Product management > Product identity. `pack.ps1` assumes
-`HansKstelHrd.ChoirBird` and the same publisher as ConductorBird; if
-Partner Center gives another Package/Identity/Name, change the default in
-`tools/msix/pack.ps1` (or pass `-IdentityName`) before uploading. Record
-the Store ID and package family name here.
+Identity (Partner Center > ChoirBird > Product identity, reserved
+2026-12-12; the defaults `pack.ps1 -Edition choir` uses):
+
+| Field | Value |
+|---|---|
+| Package/Identity/Name | `HansKstelHrd.ChoirBird` |
+| Package/Identity/Publisher | `CN=089E6FE2-A728-4499-AA57-1C2585F2247A` |
+| PublisherDisplayName | Hans Kästel Hård |
+| Package family name | `HansKstelHrd.ChoirBird_9r650mh13pdhy` |
+| Store ID | `9NVN3WZWJFBQ` |
+
+The package CI built (`ChoirBird-msix`, run 49031910206) installed in the
+test VM with exactly this family name. Upload `ChoirBird.msixbundle`.
 
 Listing: category Music, **Free**, no in-app purchase. Notes for
 certification: `runFullTrust` (Tauri desktop app) and

@@ -9,9 +9,9 @@ writes out/msix/ConductorBird_<version>_<arch>.msix (ChoirBird_... for
 
 Needs the Windows SDK (makeappx.exe), present on GitHub's windows runners.
 The identity defaults to the Partner Center product identity of the
-edition: ConductorBird is Store ID 9NSSPNNBM9WR; ChoirBird's name is the
-same pattern and must be checked against Partner Center once the name is
-reserved (docs/microsoft-store.md). None of it is secret.
+edition: ConductorBird is Store ID 9NSSPNNBM9WR, ChoirBird 9NVN3WZWJFBQ
+(both HansKstelHrd.<App>, same publisher; docs/microsoft-store.md). None of
+it is secret.
 The version is <major>.<minor>.<build>.0 from tauri.conf.json, with build =
 GITHUB_RUN_NUMBER: the Store needs a higher version for every submission
 and a revision of 0.
