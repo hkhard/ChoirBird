@@ -145,6 +145,35 @@ npm run dev
    (same tax code), put the live price ids in `wrangler.jsonc`, add the live
    webhook endpoint (step 3 in live mode), `wrangler secret put` the live
    `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET`, then `npx wrangler deploy`.
+   Status 2026-12-13: not done. The Stripe CLI on the Mac is logged in to
+   the sandbox only (`NikielHard sandbox`), so live mode needs the owner in
+   the Dashboard. In order:
+   1. Dashboard, top left: leave the sandbox for the live account. Finish
+      **Activate payments** (business details, bank account, ID). Then
+      Settings > Managed Payments: accept the terms (step 1 above, live).
+   2. Product catalogue > Add product: "ConductorBird plan", tax code
+      `txcd_10103000`, two recurring prices in EUR, **tax inclusive**:
+      9.95 monthly and 95.00 yearly. Copy both `price_...` ids.
+      (Or with a live key in the CLI: `stripe login` and choose the live
+      account, then `stripe products create --live ...` and
+      `stripe prices create --live --product prod_... --currency eur
+      --unit-amount 995 --tax-behavior inclusive -d "recurring[interval]=month"`,
+      and the same with `9500` and `year`.)
+   3. Settings > Billing > Customer portal, in live mode: as step 2 above.
+   4. Developers > Webhooks > Add endpoint, in live mode: as step 3 above.
+      Copy the live `whsec_...`.
+   5. Developers > API keys > Create restricted key (live): write access to
+      Checkout Sessions, Customer portal, Refunds and Subscriptions, read
+      access to Invoices (invoice payments); that is every call in
+      `src/stripe.ts` and `src/index.ts`. Or use the live secret key.
+   6. In `server/clearinghouse`: `npx wrangler secret put STRIPE_SECRET_KEY`
+      (the live `rk_live_...`) and `npx wrangler secret put
+      STRIPE_WEBHOOK_SECRET` (the live `whsec_...`); put the two live price
+      ids in `wrangler.jsonc` (`STRIPE_PRICE_MONTHLY`, `STRIPE_PRICE_YEARLY`),
+      `npm test`, `npx wrangler deploy`, commit `wrangler.jsonc`.
+   7. Buy one monthly plan with a real card from ConductorBird, check the
+      webhook delivery and that the plan shows, then cancel within 30 days
+      in the app to check the refund.
 7. Optional: once real sales work, remove emails from
    `SIMULATED_PURCHASES` so the "Renew for a year (test)" button disappears.
 

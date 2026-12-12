@@ -67,13 +67,11 @@ Remove with `Get-AppxPackage HansKstelHrd.ConductorBird | Remove-AppxPackage`.
    - `unvirtualizedResources`: the app keeps the conductor's member
      register and library in `%APPDATA%`, shared with the same app
      installed from our own installer, and must not lose it on uninstall.
-6. Store listing in Swedish and English: description, at least one
-   screenshot, privacy policy URL (required: the app holds members'
-   personal data), support contact. `https://nikielhard.se/en/conductorbird/privacy`
-   does not exist yet (404 on 2026-12-12), and ChoirBird's page says the app
-   collects nothing, which is not true of ConductorBird (account email,
-   Stripe plan, the member register kept on the conductor's computers).
-   ConductorBird needs its own page.
+6. Store listing in Swedish and English: the texts, certification notes
+   and screenshots are in `docs/store/microsoft-store-listing.md`. Privacy
+   policy `https://nikielhard.se/en/conductorbird/privacy` (live since
+   2026-12-13, with `/se/`); it covers the account email, the Stripe plan
+   and the member register kept on the conductor's computers.
 7. Submit. Certification usually takes a few days.
 
 ## ChoirBird (DESK-01)
@@ -106,8 +104,9 @@ Listing: category Music, **Free**, no in-app purchase. Notes for
 certification: `runFullTrust` (Tauri desktop app) and
 `unvirtualizedResources` (the singer's library in `%APPDATA%`, shared with
 the installer's app, kept on uninstall). Privacy policy: ChoirBird's
-existing page (the app collects nothing; joining a choir sends name and
-part to the conductor).
+existing page (updated 2026-12-13: nothing is collected unless the singer
+joins a choir; then name, part, device name, device key, address and push
+token, and scores go device to device).
 
 ## Not covered
 
