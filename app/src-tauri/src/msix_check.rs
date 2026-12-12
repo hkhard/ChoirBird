@@ -1,7 +1,9 @@
-//! COND-24: the Microsoft Store package (`msix/AppxManifest.xml`, packed by
-//! `tools/msix/pack.ps1`) has to agree with the ConductorBird build it
-//! wraps. Nothing here runs in the app; the checks keep the manifest, the
-//! icons and the Tauri config from drifting apart.
+//! COND-24 / DESK-01: the Microsoft Store packages
+//! (`msix/<edition>/AppxManifest.xml`, packed by `tools/msix/pack.ps1`)
+//! have to agree with the build each one wraps: ConductorBird
+//! (`tauri.conductor.conf.json`) and the free ChoirBird (`tauri.conf.json`).
+//! Nothing here runs in the app; the checks keep the manifests, the icons
+//! and the Tauri configs from drifting apart.
 
 #![cfg(test)]
 
@@ -11,8 +13,31 @@ fn dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
-fn manifest() -> String {
-    std::fs::read_to_string(dir().join("msix/AppxManifest.xml")).expect("msix/AppxManifest.xml")
+/// An edition's folder under `msix/` and the Tauri config of its build.
+#[derive(Clone, Copy)]
+struct Edition {
+    folder: &'static str,
+    config: &'static str,
+    app: &'static str,
+    data_id: &'static str,
+}
+
+const CONDUCTOR: Edition = Edition {
+    folder: "conductor",
+    config: "tauri.conductor.conf.json",
+    app: "ConductorBird",
+    data_id: "se.nikielhard.conductorbird",
+};
+const CHOIR: Edition = Edition {
+    folder: "choir",
+    config: "tauri.conf.json",
+    app: "ChoirBird",
+    data_id: "se.nikielhard.choirbird",
+};
+
+fn manifest(e: Edition) -> String {
+    let p = dir().join("msix").join(e.folder).join("AppxManifest.xml");
+    std::fs::read_to_string(&p).unwrap_or_else(|_| panic!("{}", p.display()))
 }
 
 /// Every value of `name="..."` in the manifest.
@@ -36,33 +61,52 @@ fn png_size(p: &Path) -> (u32, u32) {
     (be(16), be(20))
 }
 
-fn conductor_conf() -> serde_json::Value {
-    let s = std::fs::read_to_string(dir().join("tauri.conductor.conf.json")).unwrap();
-    serde_json::from_str(&s).unwrap()
+fn conf(e: Edition) -> serde_json::Value {
+    let base: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(dir().join("tauri.conf.json")).unwrap())
+            .unwrap();
+    if e.config == "tauri.conf.json" {
+        return base;
+    }
+    let over: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(dir().join(e.config)).unwrap()).unwrap();
+    // Tauri merges a --config file over tauri.conf.json key by key.
+    fn merge(a: &mut serde_json::Value, b: &serde_json::Value) {
+        match (a, b) {
+            (serde_json::Value::Object(a), serde_json::Value::Object(b)) => {
+                for (k, v) in b {
+                    merge(a.entry(k.clone()).or_insert(serde_json::Value::Null), v);
+                }
+            }
+            (a, b) => *a = b.clone(),
+        }
+    }
+    let mut m = base;
+    merge(&mut m, &over);
+    m
 }
 
-#[test]
-fn cond_24_msix_starts_the_conductor_exe_as_a_full_trust_app() {
-    let m = manifest();
+fn starts_the_exe_as_a_full_trust_app(e: Edition) {
+    let m = manifest(e);
     // Cargo's binary name is what both the NSIS installer and the MSIX ship.
     let exe = format!("{}.exe", env!("CARGO_PKG_NAME"));
     assert_eq!(attrs(&m, "Executable"), vec![exe.as_str()]);
     assert!(m.contains("EntryPoint=\"Windows.FullTrustApplication\""));
     assert!(m.contains("<rescap:Capability Name=\"runFullTrust\" />"));
-    let product = conductor_conf()["productName"]
-        .as_str()
-        .unwrap()
-        .to_string();
-    assert_eq!(product, "ConductorBird");
-    assert!(m.contains(&format!("<DisplayName>{product}</DisplayName>")));
+    let c = conf(e);
+    assert_eq!(c["productName"].as_str(), Some(e.app));
+    assert_eq!(c["identifier"].as_str(), Some(e.data_id));
+    assert!(m.contains(&format!("<DisplayName>{}</DisplayName>", e.app)));
+    assert!(m.contains(&format!("Application Id=\"{}\"", e.app)));
+    // The data folder the comment promises is the app's own.
+    assert!(m.contains(&format!("%APPDATA%\\{}", e.data_id)));
 }
 
-#[test]
-fn cond_24_msix_keeps_data_where_the_installer_app_keeps_it() {
+fn keeps_data_where_the_installer_app_keeps_it(e: Edition) {
     // Without these two lines Windows redirects %APPDATA% into the package
-    // and deletes it on uninstall: the register would vanish, and would not
-    // carry over from the NSIS install.
-    let m = manifest();
+    // and deletes it on uninstall: the library (and the conductor's
+    // register) would vanish, and would not carry over from the NSIS install.
+    let m = manifest(e);
     assert!(m.contains(
         "<desktop6:FileSystemWriteVirtualization>disabled</desktop6:FileSystemWriteVirtualization>"
     ));
@@ -71,18 +115,19 @@ fn cond_24_msix_keeps_data_where_the_installer_app_keeps_it() {
     assert!(m.contains("MinVersion=\"10.0.19041.0\""));
 }
 
-#[test]
-fn cond_24_msix_declares_the_conductorbird_link_scheme() {
-    let conf = conductor_conf();
-    let schemes = conf["plugins"]["deep-link"]["desktop"]["schemes"]
+fn declares_the_link_schemes(e: Edition) {
+    let c = conf(e);
+    let schemes = c["plugins"]["deep-link"]["desktop"]["schemes"]
         .as_array()
         .unwrap();
-    let declared = protocols(&manifest());
+    let declared = protocols(&manifest(e));
+    assert_eq!(declared.len(), schemes.len(), "{declared:?}");
     for s in schemes {
         let s = s.as_str().unwrap();
         assert!(
             declared.iter().any(|d| d == s),
-            "{s} not declared in the MSIX manifest"
+            "{s} not declared in the {} MSIX manifest",
+            e.app
         );
     }
 }
@@ -98,9 +143,8 @@ fn protocols(m: &str) -> Vec<String> {
         .collect()
 }
 
-#[test]
-fn cond_24_msix_logos_exist_at_the_sizes_the_manifest_names() {
-    let m = manifest();
+fn logos_exist_at_the_sizes_the_manifest_names(e: Edition) {
+    let m = manifest(e);
     let want = [
         ("Square44x44Logo", (44, 44)),
         ("Square71x71Logo", (71, 71)),
@@ -111,17 +155,17 @@ fn cond_24_msix_logos_exist_at_the_sizes_the_manifest_names() {
     for (name, size) in want {
         let file = format!("Assets\\{name}.png");
         assert!(m.contains(&file), "manifest does not name {file}");
-        assert_eq!(
-            png_size(&dir().join("msix/Assets").join(format!("{name}.png"))),
-            size,
-            "{name}"
-        );
+        let p = dir()
+            .join("msix")
+            .join(e.folder)
+            .join("Assets")
+            .join(format!("{name}.png"));
+        assert_eq!(png_size(&p), size, "{} {name}", e.app);
     }
 }
 
-#[test]
-fn cond_24_msix_template_has_only_the_fields_pack_fills() {
-    let m = manifest();
+fn template_has_only_the_fields_pack_fills(e: Edition) {
+    let m = manifest(e);
     // Tokens like @VERSION@: an '@', capitals and '_', an '@'.
     let mut fields: Vec<&str> = Vec::new();
     let b = m.as_bytes();
@@ -159,4 +203,57 @@ fn cond_24_msix_template_has_only_the_fields_pack_fills() {
             "pack.ps1 does not fill @{f}@"
         );
     }
+    // pack.ps1 knows the edition and reads its folder.
+    assert!(pack.contains(&format!("'{}'", e.folder)));
+    assert!(pack.contains("\"msix/$Edition\""));
+}
+
+#[test]
+fn cond_24_msix_starts_the_conductor_exe_as_a_full_trust_app() {
+    starts_the_exe_as_a_full_trust_app(CONDUCTOR);
+}
+
+#[test]
+fn cond_24_msix_keeps_data_where_the_installer_app_keeps_it() {
+    keeps_data_where_the_installer_app_keeps_it(CONDUCTOR);
+}
+
+#[test]
+fn cond_24_msix_declares_the_conductorbird_link_scheme() {
+    declares_the_link_schemes(CONDUCTOR);
+}
+
+#[test]
+fn cond_24_msix_logos_exist_at_the_sizes_the_manifest_names() {
+    logos_exist_at_the_sizes_the_manifest_names(CONDUCTOR);
+}
+
+#[test]
+fn cond_24_msix_template_has_only_the_fields_pack_fills() {
+    template_has_only_the_fields_pack_fills(CONDUCTOR);
+}
+
+#[test]
+fn desk_01_choirbird_msix_starts_the_exe_as_a_full_trust_app() {
+    starts_the_exe_as_a_full_trust_app(CHOIR);
+}
+
+#[test]
+fn desk_01_choirbird_msix_keeps_the_library_where_the_installer_app_keeps_it() {
+    keeps_data_where_the_installer_app_keeps_it(CHOIR);
+}
+
+#[test]
+fn desk_01_choirbird_msix_declares_the_choirbird_link_scheme() {
+    declares_the_link_schemes(CHOIR);
+}
+
+#[test]
+fn desk_01_choirbird_msix_logos_exist_at_the_sizes_the_manifest_names() {
+    logos_exist_at_the_sizes_the_manifest_names(CHOIR);
+}
+
+#[test]
+fn desk_01_choirbird_msix_template_has_only_the_fields_pack_fills() {
+    template_has_only_the_fields_pack_fills(CHOIR);
 }

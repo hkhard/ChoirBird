@@ -539,7 +539,7 @@ fn setlist_own_scores_in(paths: &Paths, id: &str) -> Vec<OwnScore> {
 /// HELP-03: open the app's Help Book in the Mac's Help Viewer. False when
 /// there is none (a development run, Windows); the caller then opens the
 /// in-app help instead.
-#[cfg(all(any(target_os = "macos", target_os = "windows"), feature = "conductor"))]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 fn show_help_book() -> bool {
     #[cfg(target_os = "macos")]
     {
@@ -1459,7 +1459,7 @@ struct UiLang(std::sync::atomic::AtomicBool);
 fn set_ui_lang(lang: String, ui: State<'_, UiLang>, app: tauri::AppHandle) {
     ui.0.store(lang == "sv", std::sync::atomic::Ordering::Relaxed);
     // NFR-10: the menu bar follows the page's language.
-    #[cfg(all(any(target_os = "macos", target_os = "windows"), feature = "conductor"))]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     if let Some(m) = app.try_state::<menu_lang::MenuTexts>() {
         m.apply(lang == "sv");
     }
@@ -3782,54 +3782,67 @@ pub fn run() {
             // COND-12: on a Mac, ConductorBird's Settings live where every
             // Mac app has them: the app-name menu, "Settings…" with Cmd+,.
             // COND-18: on Windows, first in the File menu, with Ctrl+,.
-            #[cfg(all(any(target_os = "macos", target_os = "windows"), feature = "conductor"))]
+            // DESK-01: ChoirBird on a Mac or Windows PC gets the same menu
+            // bar without the conductor's parts (Settings, Conductor menu).
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
             {
-                use tauri::menu::{Menu, MenuItemBuilder, MenuItemKind, PredefinedMenuItem};
+                #[cfg(feature = "conductor")]
+                use tauri::menu::PredefinedMenuItem;
+                use tauri::menu::{Menu, MenuItemBuilder, MenuItemKind};
                 use tauri::Emitter;
                 let h = app.handle();
                 let menu = Menu::default(h)?;
-                let settings = MenuItemBuilder::with_id("settings", "Settings…")
-                    .accelerator("CmdOrCtrl+,")
-                    .build(h)?;
-                // Mac: after "About ConductorBird" and its separator.
-                // Windows: at the top of File.
-                let at = if cfg!(target_os = "macos") { 2 } else { 0 };
-                if let Some(MenuItemKind::Submenu(first)) = menu.items()?.first() {
-                    first.insert(&settings, at)?;
-                    first.insert(&PredefinedMenuItem::separator(h)?, at + 1)?;
-                }
-                // COND-22: the conductor's tools in one clear menu. Items
-                // that do not apply where the user is are greyed out by
-                // `conductor_menu`; a chosen item goes to the page as a
-                // `conductor-action` event.
-                let mut items = Vec::new();
-                let conductor = tauri::menu::Submenu::new(h, "Conductor", true)?;
-                for (id, label, keys) in CONDUCTOR_MENU {
-                    let Some(label) = label else {
-                        conductor.append(&PredefinedMenuItem::separator(h)?)?;
-                        continue;
-                    };
-                    let mut b = MenuItemBuilder::with_id(*id, *label).enabled(false);
-                    if let Some(k) = keys {
-                        b = b.accelerator(*k);
+                #[cfg(feature = "conductor")]
+                {
+                    let settings = MenuItemBuilder::with_id("settings", "Settings…")
+                        .accelerator("CmdOrCtrl+,")
+                        .build(h)?;
+                    // Mac: after "About ConductorBird" and its separator.
+                    // Windows: at the top of File.
+                    let at = if cfg!(target_os = "macos") { 2 } else { 0 };
+                    if let Some(MenuItemKind::Submenu(first)) = menu.items()?.first() {
+                        first.insert(&settings, at)?;
+                        first.insert(&PredefinedMenuItem::separator(h)?, at + 1)?;
                     }
-                    let item = b.build(h)?;
-                    conductor.append(&item)?;
-                    items.push(item);
+                    // COND-22: the conductor's tools in one clear menu. Items
+                    // that do not apply where the user is are greyed out by
+                    // `conductor_menu`; a chosen item goes to the page as a
+                    // `conductor-action` event.
+                    let mut items = Vec::new();
+                    let conductor = tauri::menu::Submenu::new(h, "Conductor", true)?;
+                    for (id, label, keys) in CONDUCTOR_MENU {
+                        let Some(label) = label else {
+                            conductor.append(&PredefinedMenuItem::separator(h)?)?;
+                            continue;
+                        };
+                        let mut b = MenuItemBuilder::with_id(*id, *label).enabled(false);
+                        if let Some(k) = keys {
+                            b = b.accelerator(*k);
+                        }
+                        let item = b.build(h)?;
+                        conductor.append(&item)?;
+                        items.push(item);
+                    }
+                    // After Edit (Mac: app, File, Edit; Windows: File, Edit).
+                    let at = if cfg!(target_os = "macos") { 3 } else { 2 };
+                    menu.insert(&conductor, at.min(menu.items()?.len()))?;
+                    app.manage(ConductorMenu(std::sync::Mutex::new(items)));
                 }
-                // After Edit (Mac: app, File, Edit; Windows: File, Edit).
-                let at = if cfg!(target_os = "macos") { 3 } else { 2 };
-                menu.insert(&conductor, at.min(menu.items()?.len()))?;
-                // HELP-01/03: Help > ConductorBird Help (Cmd+? on a Mac, F1
-                // on Windows) and Help > Show Introduction.
+                // HELP-01/03: Help > ConductorBird Help (ChoirBird Help; Cmd+?
+                // on a Mac, F1 on Windows) and Help > Show Introduction.
                 if let Some(MenuItemKind::Submenu(help)) = menu.get(tauri::menu::HELP_SUBMENU_ID) {
                     let keys = if cfg!(target_os = "macos") {
                         "Cmd+Shift+/"
                     } else {
                         "F1"
                     };
+                    let book = if cfg!(feature = "conductor") {
+                        "ConductorBird Help"
+                    } else {
+                        "ChoirBird Help"
+                    };
                     help.insert(
-                        &MenuItemBuilder::with_id("help-book", "ConductorBird Help")
+                        &MenuItemBuilder::with_id("help-book", book)
                             .accelerator(keys)
                             .build(h)?,
                         0,
@@ -3839,7 +3852,6 @@ pub fn run() {
                         1,
                     )?;
                 }
-                app.manage(ConductorMenu(std::sync::Mutex::new(items)));
                 app.manage(menu_lang::MenuTexts::of(&menu));
                 app.set_menu(menu)?;
                 app.on_menu_event(|h, e| {

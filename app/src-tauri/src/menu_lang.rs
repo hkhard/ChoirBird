@@ -8,10 +8,7 @@
 
 /// The Swedish text of an English menu label, as macOS and Windows word it
 /// in Swedish ("Arkiv", "Klistra in"). `&` mnemonics are ignored.
-#[cfg_attr(
-    not(all(any(target_os = "macos", target_os = "windows"), feature = "conductor")),
-    allow(dead_code)
-)]
+#[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
 pub fn sv(en: &str) -> Option<String> {
     let plain = en.replace('&', "");
     let plain = plain.trim();
@@ -56,6 +53,7 @@ pub fn sv(en: &str) -> Option<String> {
         // ConductorBird's own.
         "Settings…" => "Inställningar…",
         "ConductorBird Help" => "ConductorBird Hjälp",
+        "ChoirBird Help" => "ChoirBird Hjälp",
         "Show Introduction" => "Visa introduktionen",
         "Edit Notes" => "Redigera noter",
         "Staves and Arrangement…" => "Notsystem och arrangemang…",
@@ -75,10 +73,10 @@ pub fn sv(en: &str) -> Option<String> {
 
 /// Every item of the menu bar with its English text, kept so the language
 /// can switch both ways.
-#[cfg(all(any(target_os = "macos", target_os = "windows"), feature = "conductor"))]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 pub struct MenuTexts(pub std::sync::Mutex<Vec<(tauri::menu::MenuItemKind<tauri::Wry>, String)>>);
 
-#[cfg(all(any(target_os = "macos", target_os = "windows"), feature = "conductor"))]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 impl MenuTexts {
     pub fn of(menu: &tauri::menu::Menu<tauri::Wry>) -> Self {
         fn walk(
@@ -142,6 +140,7 @@ mod tests {
         }
         for l in [
             "Conductor",
+            "ChoirBird Help",
             "Settings…",
             "ConductorBird Help",
             "Show Introduction",

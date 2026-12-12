@@ -1,4 +1,4 @@
-# ConductorBird in the Microsoft Store (COND-24)
+# ConductorBird and ChoirBird in the Microsoft Store (COND-24, DESK-01)
 
 ConductorBird for Windows ships in the Microsoft Store as an MSIX bundle
 (x64 and Arm64). The Store signs the package, so we buy no code signing
@@ -21,8 +21,9 @@ and `tools/msix/bundle.ps1`; the package must match them exactly.
 
 ## How the package is built
 
-- `app/src-tauri/msix/AppxManifest.xml`: the manifest template, and
-  `msix/Assets/` the logos (made from `icons-conductor/icon.png`).
+- `app/src-tauri/msix/<edition>/AppxManifest.xml`: the manifest template
+  of `conductor` or `choir`, and `msix/<edition>/Assets/` its logos (made
+  from `icons-conductor/icon.png` and `icons/`).
 - `.github/workflows/windows.yml`: each installer job also packs its exe
   (`tools/msix/pack.ps1`), and the `msix-bundle` job joins them
   (`tools/msix/bundle.ps1`). The artifact `ConductorBird-msix` holds:
@@ -74,6 +75,33 @@ Remove with `Get-AppxPackage HansKstelHrd.ConductorBird | Remove-AppxPackage`.
    Stripe plan, the member register kept on the conductor's computers).
    ConductorBird needs its own page.
 7. Submit. Certification usually takes a few days.
+
+## ChoirBird (DESK-01)
+
+ChoirBird for Windows is free and ships the same way as its own Store
+product, beside ConductorBird. The same CI jobs build it after
+ConductorBird (`pack.ps1 -Edition choir`, `bundle.ps1 -Edition choir`);
+the artifacts are `ChoirBird-windows-installer`,
+`ChoirBird-windows-arm64-installer` and `ChoirBird-msix`
+(`ChoirBird.msixbundle`, `ChoirBird-test-signed.msixbundle`,
+`ChoirBird-test.cer`). Its library stays in the real
+`%APPDATA%\se.nikielhard.choirbird`, and it declares `choirbird://`, so
+the join page's "Open in ChoirBird" reaches it.
+
+**Before the first upload (product owner):** reserve the name ChoirBird in
+Partner Center (Apps and games > New product > MSIX or PWA app), then read
+Product management > Product identity. `pack.ps1` assumes
+`HansKstelHrd.ChoirBird` and the same publisher as ConductorBird; if
+Partner Center gives another Package/Identity/Name, change the default in
+`tools/msix/pack.ps1` (or pass `-IdentityName`) before uploading. Record
+the Store ID and package family name here.
+
+Listing: category Music, **Free**, no in-app purchase. Notes for
+certification: `runFullTrust` (Tauri desktop app) and
+`unvirtualizedResources` (the singer's library in `%APPDATA%`, shared with
+the installer's app, kept on uninstall). Privacy policy: ChoirBird's
+existing page (the app collects nothing; joining a choir sends name and
+part to the conductor).
 
 ## Not covered
 

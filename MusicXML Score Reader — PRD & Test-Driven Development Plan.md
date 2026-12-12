@@ -213,6 +213,12 @@ members receive what the conductor publishes. Design: `docs/conductorbird.md`.
 | HELP-02 | P1 | A five-step introduction on first start that points at the main controls (import, open and play, setlists, choir, devices and help) with a spotlight and a short card; Back, Next, Skip, Escape; shown once and startable again from Help; honours reduced motion | First start shows step 1 of 5 on the Import button; Next walks to the Help button; Done or Skip does not show it again after a reload; Help > Show the introduction starts it again; keyboard only works |
 | HELP-03 | P1 | ConductorBird's help in the operating system's own help: on macOS a Help Book in the app (Help menu > ConductorBird Help, Cmd+?, Help Viewer with search, also found by the Help menu's search field), in English and Swedish from the same text as the in-app help; on Windows Help > ConductorBird Help (F1) opens the help | The built app has the Help Book with an index and the Info.plist keys; Help > ConductorBird Help opens it in Help Viewer; on Windows F1 opens the help |
 
+### Desktop (DESK), added 2026-12-12
+
+| ID | Pri | Requirement | Acceptance criteria |
+| --- | --- | --- | --- |
+| DESK-01 | P1 | ChoirBird, free, on the Mac and on Windows (x64 and Arm64), as its own app beside ConductorBird: same bundle id and data folder as the other ChoirBird apps (`se.nikielhard.choirbird`), the `choirbird://` link, no conductor parts. On Windows an NSIS installer and an MSIX bundle for its own Microsoft Store product, built by CI with ConductorBird; on the Mac a signed .app with its Help Book. The menu bar (both apps) follows the UI language | The ChoirBird MSIX manifest names the cargo exe as a full-trust app, keeps the library in the real %APPDATA%\se.nikielhard.choirbird, declares exactly the app's link schemes and has every logo at its size; CI uploads ChoirBird installers and `ChoirBird-msix`; the Mac build shows Help > ChoirBird Help and Swedish menus when the UI is Swedish; every menu label has a Swedish text |
+
 ### Band: chord symbols and instrumentalists (BAND)
 
 Groundwork for the future Cantor Band edition, built in the free client. Count-in and click already exist (PLAY-06, PERF-03). None of these are P0, so the v1 gate does not change.

@@ -1,7 +1,9 @@
-// HELP-03: build ConductorBird's macOS Help Book from the same text as the
-// in-app help (app/ui/src/lib/helpText.ts), in English and Swedish.
+// HELP-03: build the macOS Help Book of ConductorBird (or, DESK-01, of
+// ChoirBird) from the same text as the in-app help
+// (app/ui/src/lib/helpText.ts), in English and Swedish.
 //
-//   node tools/helpbook.mjs <dir>     writes <dir>/ConductorBird.help
+//   node tools/helpbook.mjs <dir> [conductor|choir]
+//                                  writes <dir>/ConductorBird.help or ChoirBird.help
 //
 // The app's Info.plist then names it (CFBundleHelpBookFolder /
 // CFBundleHelpBookName, set by tools/conductor.sh), so Help > ConductorBird
@@ -15,15 +17,29 @@ import { fileURLToPath } from 'node:url'
 const here = dirname(fileURLToPath(import.meta.url))
 const { helpTopics } = await import(join(here, '../app/ui/src/lib/helpText.ts'))
 
-const BOOK_ID = 'se.nikielhard.conductorbird.help'
-const TITLE = { en: 'ConductorBird Help', sv: 'Hjälp för ConductorBird' }
+const EDITIONS = {
+  conductor: {
+    app: 'ConductorBird',
+    icon: 'icons-conductor/32x32.png',
+    intro: {
+      en: 'ConductorBird shows your sheet music, plays every part and sends setlists to your choir. Choose a topic.',
+      sv: 'ConductorBird visar dina noter, spelar alla stämmor och skickar listor till din kör. Välj ett ämne.',
+    },
+  },
+  choir: {
+    app: 'ChoirBird',
+    icon: 'icons/32x32.png',
+    intro: {
+      en: 'ChoirBird shows your sheet music and plays every part, so you can practise your own. Choose a topic.',
+      sv: 'ChoirBird visar dina noter och spelar alla stämmor, så att du kan öva på din egen. Välj ett ämne.',
+    },
+  },
+}
+let E = EDITIONS.conductor
+const TITLE = { get en() { return `${E.app} Help` }, get sv() { return `Hjälp för ${E.app}` } }
 const TOPICS = { en: 'Topics', sv: 'Ämnen' }
 const TIP = { en: 'Tip', sv: 'Tips' }
 const HOME = { en: 'All topics', sv: 'Alla ämnen' }
-const INTRO = {
-  en: 'ConductorBird shows your sheet music, plays every part and sends setlists to your choir. Choose a topic.',
-  sv: 'ConductorBird visar dina noter, spelar alla stämmor och skickar listor till din kör. Välj ett ämne.',
-}
 
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 
@@ -70,26 +86,32 @@ function topicHtml(lang, tp) {
   return page(lang, tp.title, parts.join('\n'), { keywords: tp.keywords, description: first.slice(0, 160) })
 }
 
-export function build(outDir) {
-  const book = join(outDir, 'ConductorBird.help')
+/** The book's id, also CFBundleHelpBookName in the app's Info.plist. */
+export const bookId = (edition = 'conductor') => `se.nikielhard.${EDITIONS[edition].app.toLowerCase()}.help`
+
+export function build(outDir, edition = 'conductor') {
+  if (!EDITIONS[edition]) throw new Error(`unknown edition ${edition}`)
+  E = EDITIONS[edition]
+  const conductor = edition === 'conductor'
+  const book = join(outDir, `${E.app}.help`)
   if (existsSync(book)) rmSync(book, { recursive: true })
   const res = join(book, 'Contents', 'Resources')
   for (const lang of ['en', 'sv']) {
     const dir = join(res, `${lang}.lproj`)
     mkdirSync(dir, { recursive: true })
-    const topics = helpTopics(lang, { platform: 'mac', conductor: true })
+    const topics = helpTopics(lang, { platform: 'mac', conductor })
     writeFileSync(join(dir, 'style.css'), CSS)
-    copyFileSync(join(here, '../app/src-tauri/icons-conductor/32x32.png'), join(dir, 'icon.png'))
+    copyFileSync(join(here, '../app/src-tauri', E.icon), join(dir, 'icon.png'))
     const list = topics.map((tp) => `<li><a href="${tp.id}.html">${esc(tp.title)}</a></li>`).join('\n')
     writeFileSync(
       join(dir, 'index.html'),
-      page(lang, TITLE[lang], `<h1>${esc(TITLE[lang])}</h1>\n<p>${esc(INTRO[lang])}</p>\n<h2>${esc(TOPICS[lang])}</h2>\n<ul class="topics">\n${list}\n</ul>`, { home: true }),
+      page(lang, TITLE[lang], `<h1>${esc(TITLE[lang])}</h1>\n<p>${esc(E.intro[lang])}</p>\n<h2>${esc(TOPICS[lang])}</h2>\n<ul class="topics">\n${list}\n</ul>`, { home: true }),
     )
     for (const tp of topics) writeFileSync(join(dir, `${tp.id}.html`), topicHtml(lang, tp))
     // The search index Help Viewer and the Help menu search use.
     try {
-      execFileSync('/usr/bin/hiutil', ['-I', 'corespotlight', '-Caf', join(dir, 'ConductorBird.cshelpindex'), dir], { stdio: 'pipe' })
-      execFileSync('/usr/bin/hiutil', ['-I', 'lsm', '-Caf', join(dir, 'ConductorBird.helpindex'), dir], { stdio: 'pipe' })
+      execFileSync('/usr/bin/hiutil', ['-I', 'corespotlight', '-Caf', join(dir, `${E.app}.cshelpindex`), dir], { stdio: 'pipe' })
+      execFileSync('/usr/bin/hiutil', ['-I', 'lsm', '-Caf', join(dir, `${E.app}.helpindex`), dir], { stdio: 'pipe' })
     } catch (e) {
       throw new Error(`hiutil failed for ${lang}: ${e.stderr?.toString() ?? e}`)
     }
@@ -101,16 +123,16 @@ export function build(outDir) {
 <plist version="1.0">
 <dict>
   <key>CFBundleDevelopmentRegion</key><string>en</string>
-  <key>CFBundleIdentifier</key><string>${BOOK_ID}</string>
+  <key>CFBundleIdentifier</key><string>${bookId(edition)}</string>
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
-  <key>CFBundleName</key><string>ConductorBird</string>
+  <key>CFBundleName</key><string>${E.app}</string>
   <key>CFBundlePackageType</key><string>BNDL</string>
   <key>CFBundleShortVersionString</key><string>1</string>
   <key>CFBundleSignature</key><string>hbwr</string>
   <key>CFBundleVersion</key><string>1</string>
   <key>HPDBookAccessPath</key><string>index.html</string>
-  <key>HPDBookIndexPath</key><string>ConductorBird.cshelpindex</string>
-  <key>HPDBookTitle</key><string>ConductorBird Help</string>
+  <key>HPDBookIndexPath</key><string>${E.app}.cshelpindex</string>
+  <key>HPDBookTitle</key><string>${E.app} Help</string>
   <key>HPDBookType</key><string>3</string>
 </dict>
 </plist>
@@ -122,8 +144,8 @@ export function build(outDir) {
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const out = process.argv[2]
   if (!out) {
-    console.error('usage: node tools/helpbook.mjs <dir>')
+    console.error('usage: node tools/helpbook.mjs <dir> [conductor|choir]')
     process.exit(2)
   }
-  console.log('help book: ' + build(out))
+  console.log('help book: ' + build(out, process.argv[3] ?? 'conductor'))
 }

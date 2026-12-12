@@ -1,7 +1,9 @@
 name: windows
 
-# COND-18: ConductorBird on Windows 11. GitHub-hosted runner (public repo):
-# no secrets and no private scores here.
+# COND-18: ConductorBird on Windows 11, and (DESK-01) the free ChoirBird.
+# GitHub-hosted runner (public repo): no secrets and no private scores here.
+# Each job builds ConductorBird first and packs it, then ChoirBird (the same
+# exe path, so the order matters).
 on:
   push:
     branches: [main]
@@ -36,13 +38,14 @@ jobs:
         # Note recognition (cantor-homr) needs ONNX Runtime linked: a later
         # COND-18 step. Everything else must pass on Windows.
         run: cargo test --workspace --exclude cantor-homr
-      - name: ConductorBird compiles
+      - name: ConductorBird and ChoirBird compile
         working-directory: app/src-tauri
         shell: bash
         # Private bundled scores are git-ignored; the build needs the folder.
         run: |
           mkdir -p resources/scores
           cargo clippy --features conductor -- -D warnings
+          cargo clippy -- -D warnings
       - name: Installer (unsigned)
         working-directory: app/src-tauri
         shell: bash
@@ -50,12 +53,25 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ConductorBird-windows-installer
-          path: app/src-tauri/target/release/bundle/nsis/*.exe
+          path: app/src-tauri/target/release/bundle/nsis/ConductorBird_*.exe
           retention-days: 14
       # COND-24: the same exe, packed as an MSIX for the Microsoft Store.
       - name: MSIX (x64)
         shell: pwsh
-        run: tools/msix/pack.ps1 -Arch x64 -Exe app/src-tauri/target/release/cantor-app.exe -OutDir msix-out
+        run: tools/msix/pack.ps1 -Edition conductor -Arch x64 -Exe app/src-tauri/target/release/cantor-app.exe -OutDir msix-out
+      # DESK-01: the free ChoirBird, the same way.
+      - name: ChoirBird installer (unsigned)
+        working-directory: app/src-tauri
+        shell: bash
+        run: npx --yes @tauri-apps/cli@2 build --bundles nsis
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ChoirBird-windows-installer
+          path: app/src-tauri/target/release/bundle/nsis/ChoirBird_*.exe
+          retention-days: 14
+      - name: ChoirBird MSIX (x64)
+        shell: pwsh
+        run: tools/msix/pack.ps1 -Edition choir -Arch x64 -Exe app/src-tauri/target/release/cantor-app.exe -OutDir msix-out
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: msix-x64
@@ -91,11 +107,23 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ConductorBird-windows-arm64-installer
-          path: app/src-tauri/target/aarch64-pc-windows-msvc/release/bundle/nsis/*.exe
+          path: app/src-tauri/target/aarch64-pc-windows-msvc/release/bundle/nsis/ConductorBird_*.exe
           retention-days: 14
       - name: MSIX (arm64)
         shell: pwsh
-        run: tools/msix/pack.ps1 -Arch arm64 -Exe app/src-tauri/target/aarch64-pc-windows-msvc/release/cantor-app.exe -OutDir msix-out
+        run: tools/msix/pack.ps1 -Edition conductor -Arch arm64 -Exe app/src-tauri/target/aarch64-pc-windows-msvc/release/cantor-app.exe -OutDir msix-out
+      - name: ChoirBird installer (unsigned, arm64)
+        working-directory: app/src-tauri
+        shell: bash
+        run: npx --yes @tauri-apps/cli@2 build --bundles nsis --target aarch64-pc-windows-msvc
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ChoirBird-windows-arm64-installer
+          path: app/src-tauri/target/aarch64-pc-windows-msvc/release/bundle/nsis/ChoirBird_*.exe
+          retention-days: 14
+      - name: ChoirBird MSIX (arm64)
+        shell: pwsh
+        run: tools/msix/pack.ps1 -Edition choir -Arch arm64 -Exe app/src-tauri/target/aarch64-pc-windows-msvc/release/cantor-app.exe -OutDir msix-out
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: msix-arm64
@@ -120,9 +148,16 @@ jobs:
           path: msix-in
       - name: Bundle and test-sign
         shell: pwsh
-        run: tools/msix/bundle.ps1 -In msix-in -Out msix-store
+        run: |
+          tools/msix/bundle.ps1 -Edition conductor -In msix-in -Out msix-store
+          tools/msix/bundle.ps1 -Edition choir -In msix-in -Out msix-store-choir
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ConductorBird-msix
           path: msix-store/*
+          retention-days: 14
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ChoirBird-msix
+          path: msix-store-choir/*
           retention-days: 14
