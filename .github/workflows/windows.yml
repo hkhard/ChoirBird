@@ -52,6 +52,15 @@ jobs:
           name: ConductorBird-windows-installer
           path: app/src-tauri/target/release/bundle/nsis/*.exe
           retention-days: 14
+      # COND-24: the same exe, packed as an MSIX for the Microsoft Store.
+      - name: MSIX (x64)
+        shell: pwsh
+        run: tools/msix/pack.ps1 -Arch x64 -Exe app/src-tauri/target/release/cantor-app.exe -OutDir msix-out
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: msix-x64
+          path: msix-out/*.msix
+          retention-days: 1
 
   # COND-18: Windows on Arm (Snapdragon laptops, Windows VMs on Apple
   # silicon) gets a native installer rather than x64 under emulation.
@@ -83,4 +92,37 @@ jobs:
         with:
           name: ConductorBird-windows-arm64-installer
           path: app/src-tauri/target/aarch64-pc-windows-msvc/release/bundle/nsis/*.exe
+          retention-days: 14
+      - name: MSIX (arm64)
+        shell: pwsh
+        run: tools/msix/pack.ps1 -Arch arm64 -Exe app/src-tauri/target/aarch64-pc-windows-msvc/release/cantor-app.exe -OutDir msix-out
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: msix-arm64
+          path: msix-out/*.msix
+          retention-days: 1
+
+  # COND-24: one .msixbundle (x64 + Arm64) for Partner Center, unsigned (the
+  # Store signs it), plus a copy signed with a throwaway certificate for
+  # installing by hand in a test VM.
+  msix-bundle:
+    if: github.repository == 'hkhard/ChoirBird'
+    needs: [build, installer-arm64]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: msix-*
+          merge-multiple: true
+          path: msix-in
+      - name: Bundle and test-sign
+        shell: pwsh
+        run: tools/msix/bundle.ps1 -In msix-in -Out msix-store
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ConductorBird-msix
+          path: msix-store/*
           retention-days: 14

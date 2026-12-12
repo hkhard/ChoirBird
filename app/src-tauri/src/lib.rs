@@ -23,6 +23,7 @@ mod guard;
 ))]
 mod homr_recognizer;
 mod m4a;
+mod msix_check;
 mod p2p;
 #[cfg(target_os = "android")]
 mod push_android;

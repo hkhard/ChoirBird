@@ -15,7 +15,7 @@ while IFS='|' read -r _ id pri _; do
   # Rust tests (fn <id>_...), UI acceptance steps (step('<id> ...') in
   # tools/ui_harness/harness.js, run by the CI "ui" job) and clearinghouse
   # Vitest tests (it('<id> ...') / test('<id> ...') in server/clearinghouse/test).
-  count=$({ grep -rhoE "fn ${prefix}_[a-z0-9_]+" crates 2>/dev/null || true
+  count=$({ grep -rhoE "fn ${prefix}_[a-z0-9_]+" crates app/src-tauri/src 2>/dev/null || true
             grep -hoE "step\('${prefix} [^']+'" tools/ui_harness/*.js 2>/dev/null || true
             grep -hoE "(it|test)\([\"']${prefix} [^\"']+" server/clearinghouse/test/*.ts 2>/dev/null || true; } | sort -u | wc -l | xargs)
   printf '%-8s %-3s %s tests\n' "$id" "$pri" "$count"
