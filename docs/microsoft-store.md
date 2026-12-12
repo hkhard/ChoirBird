@@ -1,0 +1,83 @@
+# ConductorBird in the Microsoft Store (COND-24)
+
+ConductorBird for Windows ships in the Microsoft Store as an MSIX bundle
+(x64 and Arm64). The Store signs the package, so we buy no code signing
+certificate and users see no SmartScreen warning. Plans are still bought
+with Stripe in the browser: Store policy 10.8.1 lets a non-game PC app use
+its own payment, and Microsoft takes no share of it.
+
+## Identity (Partner Center > ConductorBird > Product identity)
+
+| Field | Value |
+|---|---|
+| Package/Identity/Name | `HansKstelHrd.ConductorBird` |
+| Package/Identity/Publisher | `CN=089E6FE2-A728-4499-AA57-1C2585F2247A` |
+| PublisherDisplayName | Hans Kästel Hård |
+| Package family name | `HansKstelHrd.ConductorBird_9r650mh13pdhy` |
+| Store ID | `9NSSPNNBM9WR` |
+
+None of these are secret. They are the defaults in `tools/msix/pack.ps1`
+and `tools/msix/bundle.ps1`; the package must match them exactly.
+
+## How the package is built
+
+- `app/src-tauri/msix/AppxManifest.xml`: the manifest template, and
+  `msix/Assets/` the logos (made from `icons-conductor/icon.png`).
+- `.github/workflows/windows.yml`: each installer job also packs its exe
+  (`tools/msix/pack.ps1`), and the `msix-bundle` job joins them
+  (`tools/msix/bundle.ps1`). The artifact `ConductorBird-msix` holds:
+  - `ConductorBird.msixbundle`: unsigned; **upload this** to Partner Center.
+  - `ConductorBird-test-signed.msixbundle` and `ConductorBird-test.cer`: for
+    installing by hand on a test PC (below). Never upload these.
+- Version: `<major>.<minor>.<CI run number>.0` from `tauri.conf.json`. Every
+  Store submission needs a higher version than the last, which a later CI
+  run gives.
+- The app's data stays in the real `%APPDATA%\se.nikielhard.conductorbird`
+  (file system write virtualization off, capability
+  `unvirtualizedResources`): the same folder the NSIS installer's app uses,
+  so a conductor who moves from the installer to the Store keeps the
+  register, and uninstalling does not delete it.
+- Private scores in `app/src-tauri/resources/scores` are never packed.
+
+## Test install on a Windows PC or VM
+
+In an administrator PowerShell, once per certificate (each CI run makes a
+new one):
+
+```powershell
+Import-Certificate -FilePath ConductorBird-test.cer -CertStoreLocation Cert:\LocalMachine\TrustedPeople
+Add-AppxPackage ConductorBird-test-signed.msixbundle
+```
+
+Remove with `Get-AppxPackage HansKstelHrd.ConductorBird | Remove-AppxPackage`.
+
+## Submission in Partner Center
+
+1. Pricing and availability: **Free**. The subscription is sold outside the
+   Store; say so in the description and the certification notes.
+2. Properties: category Music; the app needs internet for sign-in, choirs
+   and purchase, and works offline otherwise.
+3. Age ratings: the questionnaire (no user-to-user content shown publicly;
+   it handles personal data of choir members).
+4. Packages: upload `ConductorBird.msixbundle`.
+5. Restricted capabilities, explain in "Submission options > Notes for
+   certification":
+   - `runFullTrust`: a desktop (Win32) app built with Tauri.
+   - `unvirtualizedResources`: the app keeps the conductor's member
+     register and library in `%APPDATA%`, shared with the same app
+     installed from our own installer, and must not lose it on uninstall.
+6. Store listing in Swedish and English: description, at least one
+   screenshot, privacy policy URL (required: the app holds members'
+   personal data), support contact. `https://nikielhard.se/en/conductorbird/privacy`
+   does not exist yet (404 on 2026-12-12), and ChoirBird's page says the app
+   collects nothing, which is not true of ConductorBird (account email,
+   Stripe plan, the member register kept on the conductor's computers).
+   ConductorBird needs its own page.
+7. Submit. Certification usually takes a few days.
+
+## Not covered
+
+- WebView2: Windows 11 has it; Windows 10 has had it through Windows Update
+  since 2021. A PC without it shows an error at start.
+- The direct-download NSIS installer is still unsigned and still meets
+  SmartScreen.
