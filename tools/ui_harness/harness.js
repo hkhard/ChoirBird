@@ -1319,6 +1319,31 @@ const H = Number(process.env.H || 1133)
   // COND-23: ConductorBird's choir actions are in the native Conductor menu; a
   // chosen item reaches the page as a `conductor-action` event.
   const menu = (a) => page.evaluate((x) => window.__emit('conductor-action', x), a)
+  await step('cond_02 ConductorBird shows its own name and its C-and-bird mark: library, About, help; ChoirBird keeps its own', async () => {
+    await setEdition('conductor')
+    const mark = await page.getAttribute('header img.mark', 'src')
+    if (mark !== '/conductorbird-mark.svg') throw new Error('library mark ' + mark)
+    const pill = await page.getAttribute('header button.aboutbtn', 'aria-label')
+    if (pill !== 'About ConductorBird') throw new Error('About pill ' + pill)
+    await page.click('header button.aboutbtn')
+    if ((await page.getAttribute('.about img', 'src')) !== '/conductorbird-mark.svg') throw new Error('About mark')
+    const about = await page.locator('.about').innerText()
+    if (!about.includes('ConductorBird') || /ChoirBird shows your scores/.test(about)) throw new Error('About text: ' + about.slice(0, 200))
+    await page.locator('.about button', { hasText: 'Close' }).first().click()
+    // The help that both editions share names the running one.
+    const help = await page.evaluate(async () => {
+      const m = await import('/src/lib/helpText.ts')
+      return JSON.stringify(m.helpTopics('en', { platform: 'mac', conductor: true }))
+    })
+    const stray = help.match(/[^.]{0,60}ChoirBird (offers|refuses)[^.]{0,20}/)
+    if (stray) throw new Error('ConductorBird help says: ' + stray[0])
+    // The mark image exists.
+    const ok = await page.evaluate(async () => (await fetch('/conductorbird-mark.svg')).ok)
+    if (!ok) throw new Error('conductorbird-mark.svg missing')
+    await setEdition('choir')
+    if ((await page.getAttribute('header img.mark', 'src')) !== '/choirbird-mark.svg') throw new Error('ChoirBird lost its mark')
+    if ((await page.getAttribute('header button.aboutbtn', 'aria-label')) !== 'About ChoirBird') throw new Error('ChoirBird About pill')
+  })
   await step('set_03 instructions per score: write, bar reference jumps, member gets their part', async () => {
     await setEdition('conductor')
     await page.click('[role=tab] >> text=All scores')

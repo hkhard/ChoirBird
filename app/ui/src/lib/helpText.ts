@@ -73,7 +73,7 @@ function en(c: Ctx): Topic[] {
             ? { p: 'From another app (Gmail, Drive, Files): use Share, then ChoirBird.' }
             : { p: 'You can also drag files onto the window.' },
         touch ? { h: 'Scan paper music', p: `${tap} Import, then Scan with the camera. Photograph each page, name the piece, and it is saved as a PDF.` } : {},
-        { h: 'Notes from a PDF', p: 'A PDF can be played once its notes are known. If a MusicXML file of the same piece is in the library, ChoirBird offers to combine them, so the cursor follows the music in the PDF while it plays.' },
+        { h: 'Notes from a PDF', p: `A PDF can be played once its notes are known. If a MusicXML file of the same piece is in the library, ${app} offers to combine them, so the cursor follows the music in the PDF while it plays.` },
       ],
     },
     {
@@ -155,7 +155,7 @@ function devicesEn(c: Ctx): Topic {
   const title = 'Your library on all your devices'
   const what = { p: 'Sync keeps your scores, PDFs, markings, setlists and mixes the same on every device that uses the same folder. Each device writes only its own changes, so cloud services never make "conflicted copies". When two devices change the same thing, the latest change wins. Markings from both are kept.' }
   const rules = { h: 'Good to know', steps: [
-    'Use the folder only for your own library. Never use a choir\'s shared folder (ChoirBird refuses it), or everybody in the choir would get your whole library.',
+    `Use the folder only for your own library. Never use a choir's shared folder (${APP(c)} refuses it), or everybody in the choir would get your whole library.`,
     'Sync runs when you open the app, when you come back to it, and with "Sync now".',
     'The first sync on a new device can take a while: the cloud service downloads the files in the background. Open the app again later and press "Sync now".',
     'Sync is not a backup: a piece deleted on one device is deleted on the others. Make a backup now and then as well.',
@@ -411,7 +411,7 @@ function sv(c: Ctx): Topic[] {
             ? { p: 'Från en annan app (Gmail, Drive, Filer): använd Dela och välj ChoirBird.' }
             : { p: 'Du kan också dra filer till fönstret.' },
         touch ? { h: 'Skanna noter på papper', p: `${tap} Importera och sedan Skanna med kameran. Fotografera varje sida, namnge stycket, så sparas det som en PDF.` } : {},
-        { h: 'Noter ur en PDF', p: 'En PDF kan spelas när dess noter är kända. Om en MusicXML-fil av samma stycke finns i biblioteket föreslår ChoirBird att slå ihop dem, så att markören följer noterna i PDF:en under uppspelningen.' },
+        { h: 'Noter ur en PDF', p: `En PDF kan spelas när dess noter är kända. Om en MusicXML-fil av samma stycke finns i biblioteket föreslår ${app} att slå ihop dem, så att markören följer noterna i PDF:en under uppspelningen.` },
       ],
     },
     {
@@ -493,7 +493,7 @@ function devicesSv(c: Ctx): Topic {
   const title = 'Ditt bibliotek på alla dina enheter'
   const what = { p: 'Synkningen håller dina noter, PDF:er, anteckningar, listor och mixar lika på varje enhet som använder samma mapp. Varje enhet skriver bara sina egna ändringar, så molntjänsterna gör aldrig "konfliktkopior". Ändrar två enheter samma sak vinner den senaste ändringen. Anteckningar från båda finns kvar.' }
   const rules = { h: 'Bra att veta', steps: [
-    'Använd mappen bara för ditt eget bibliotek. Använd aldrig en körs delade mapp (ChoirBird vägrar), annars skulle alla i kören få hela ditt bibliotek.',
+    `Använd mappen bara för ditt eget bibliotek. Använd aldrig en körs delade mapp (${APP(c)} vägrar), annars skulle alla i kören få hela ditt bibliotek.`,
     'Synkningen sker när du öppnar appen, när du kommer tillbaka till den och med "Synka nu".',
     'Första synkningen på en ny enhet kan ta en stund: molntjänsten laddar ner filerna i bakgrunden. Öppna appen igen lite senare och tryck på "Synka nu".',
     'Synkning är ingen säkerhetskopia: ett stycke som raderas på en enhet raderas på de andra. Gör en säkerhetskopia då och då också.',

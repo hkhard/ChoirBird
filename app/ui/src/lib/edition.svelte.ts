@@ -28,3 +28,8 @@ export function conductorContentVisible(sl: Setlist | null | undefined): boolean
 export function appName(): string {
   return isConductor() ? 'ConductorBird' : 'ChoirBird'
 }
+
+/** The app's mark (its icon) for this edition, as shown in the app. */
+export function appMark(): string {
+  return isConductor() ? '/conductorbird-mark.svg' : '/choirbird-mark.svg'
+}

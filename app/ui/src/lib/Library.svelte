@@ -33,7 +33,7 @@
   import SyncProgress from './SyncProgress.svelte'
   import ConductorSettings from './ConductorSettings.svelte'
   import Members from './Members.svelte'
-  import { isConductor, conductorContentVisible, appName } from './edition.svelte'
+  import { isConductor, conductorContentVisible, appName, appMark } from './edition.svelte'
   import { isNoRoom, roomText } from './roomError'
   import Help from './Help.svelte'
   import Tour from './Tour.svelte'
@@ -1258,7 +1258,7 @@
 <main class="library" bind:this={scrollerEl} class:editing={editMode} class:cols={layout === 'columns'}>
   <SyncProgress />
   <header>
-    <img class="mark" src="/choirbird-mark.svg" alt="" width="64" height="64" />
+    <img class="mark" src={appMark()} alt="" width="64" height="64" />
     <div class="titles">
       <h1>{appName()}</h1>
       <p class="sub">{t('lib.subtitle')}</p>

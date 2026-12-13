@@ -1,6 +1,7 @@
 <script lang="ts">
   // NFR-09: About, with the licences of what Cantor is built on.
   import { t, i18n, setLang, textSize, setTextScale, pickerAccept, android, barCursor, setBarCursor } from './i18n.svelte'
+  import { appMark, appName } from './edition.svelte'
   import { backedUp } from './backupNudge'
   import { api } from './api'
   import { confirmBox } from './prompts.svelte'
@@ -109,8 +110,8 @@
 
 <div class="sheetbg" role="presentation" onclick={onclose}></div>
 <div class="about glass" role="dialog" aria-label={t('about.title')}>
-  <img src="/choirbird-mark.svg" alt="" width="56" height="56" />
-  <h3>ChoirBird</h3>
+  <img src={appMark()} alt="" width="56" height="56" />
+  <h3>{appName()}</h3>
   <p>{t('about.body')}</p>
   <label class="lang"
     >{t('about.language')}

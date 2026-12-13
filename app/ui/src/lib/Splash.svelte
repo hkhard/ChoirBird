@@ -6,6 +6,7 @@
   // reduced motion, and then the still picture instead of the animation).
   import { onMount } from 'svelte'
   import { t } from './i18n.svelte'
+  import { appMark, isConductor } from './edition.svelte'
 
   let { ready }: { ready: boolean } = $props()
 
@@ -35,7 +36,8 @@
 
 {#if !gone}
   <div class="splash" class:leaving role="status" aria-live="polite" aria-label={t('splash.loading')}>
-    <img src={reduce ? '/choirbird-mark.svg' : '/songbird-flap.gif'} alt="" width="320" height="320" />
+    <!-- ConductorBird has no flapping animation: its still mark. -->
+    <img src={reduce || isConductor() ? appMark() : '/songbird-flap.gif'} alt="" width="320" height="320" />
   </div>
 {/if}
 

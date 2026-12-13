@@ -2,6 +2,8 @@
 // (navigator.language) unless the user picks one; the choice is kept in
 // localStorage. `t()` reads reactive state, so switching re-renders.
 
+import { appName, isConductor } from './edition.svelte'
+
 const sv = {
   'common.cancel': 'Avbryt',
   'common.save': 'Spara',
@@ -12,7 +14,7 @@ const sv = {
   'lib.import': '＋ Importera',
   'lib.importing': 'Importerar …',
   'lib.imported': 'Importerade {n} fil(er)',
-  'lib.importFailed': '”{name}” kunde inte importeras. Filen kan vara skadad eller av en sort ChoirBird inte kan öppna. ({e})',
+  'lib.importFailed': '”{name}” kunde inte importeras. Filen kan vara skadad eller av en sort {app} inte kan öppna. ({e})',
   'lib.fromFiles': 'Från filer',
   'lib.scan': 'Skanna med kameran',
   'lib.scanning': 'Skannar …',
@@ -55,7 +57,7 @@ const sv = {
   'lib.edit': 'Info',
   'lib.removeConfirm': 'Ta bort "{title}" från ditt bibliotek?',
   'lib.noHits': 'Inga träffar.',
-  'lib.about': 'Om ChoirBird',
+  'lib.about': 'Om {app}',
   'lib.aboutShort': 'Om',
   'set.add': 'Lägg till i lista',
   'lib.actionsFor': 'Mer för {title}',
@@ -137,14 +139,14 @@ const sv = {
   'read.annotate': 'Anteckna',
   'read.more': 'Mer',
   'conv.start': 'Läs in noterna',
-  'conv.startHint': 'ChoirBird läser noterna ur PDF:en här på enheten. Det tar någon minut per sida och fortsätter medan du gör annat.',
+  'conv.startHint': '{app} läser noterna ur PDF:en här på enheten. Det tar någon minut per sida och fortsätter medan du gör annat.',
   'conv.progress': 'Läser noterna… sida {page} av {pages}',
   'conv.queued': 'Väntar på att läsa noterna…',
   'conv.done': '{title} är klar: noterna är inlästa.',
   'conv.failed': 'Kunde inte läsa noterna i {title}: {error}',
   'staves.button': 'Stämmor',
   'staves.title': 'Vilka notsystem är det?',
-  'staves.intro': 'ChoirBird ser {n} notsystem men inte vilka instrument det är. Välj det som stämmer, så låter varje notsystem rätt.',
+  'staves.intro': '{app} ser {n} notsystem men inte vilka instrument det är. Välj det som stämmer, så låter varje notsystem rätt.',
   'staves.staff': 'Notsystem {n}',
   'staves.clef.G': 'diskantklav',
   'staves.clef.8': 'diskantklav med 8',
@@ -218,7 +220,7 @@ const sv = {
   'perf.prevPiece': 'Föregående stycke',
   'perf.nextPiece': 'Nästa stycke',
   'perf.gotoPiece': 'Gå till stycke',
-  'splash.loading': 'ChoirBird startar',
+  'splash.loading': '{app} startar',
   'read.barTaps': 'Tryck flyttar en takt',
   'read.swipe': 'Svep för att vända blad',
   'read.prevBar': 'Föregående takt',
@@ -637,18 +639,20 @@ const sv = {
   'set.choirHead': 'Kör',
   'set.noChoirGroup': 'Inte skickade till någon kör',
   'set.ownGroup': 'Egna listor',
-  'about.title': 'Om ChoirBird',
+  'about.title': 'Om {app}',
   'about.body':
     'ChoirBird visar dina noter och spelar varje stämma med eget instrument, så att du kan öva din stämma.',
+  'about.body.conductor':
+    'ConductorBird förbereder musiken för din kör och skickar repertoarlistor, instruktioner och repetitionsanteckningar till sångarna, som övar i ChoirBird.',
   'about.licence': 'Licens',
-  'about.licenceBody': 'ChoirBird är fri programvara under GNU Affero General Public License, version 3 (AGPL-3.0), med ett tillägg som tillåter distribution via appbutiker. Du får använda, studera, ändra och dela den. Det finns ingen garanti.',
+  'about.licenceBody': '{app} är fri programvara under GNU Affero General Public License, version 3 (AGPL-3.0), med ett tillägg som tillåter distribution via appbutiker. Du får använda, studera, ändra och dela den. Det finns ingen garanti.',
   'about.source': 'Källkod för den här versionen:',
   'about.version': 'Version:',
   'about.allOthers': 'Övriga komponenter',
   'about.licences': 'Licenser',
   'about.language': 'Språk',
   'about.textSize': 'Textstorlek',
-  'about.barCursor': 'Taktmarkör på PDF som ChoirBird läst',
+  'about.barCursor': 'Taktmarkör på PDF som {app} läst',
   'about.barCursorOn': 'Visa takten',
   'about.barCursorOff': 'Bara raden',
   'a11y.page': 'Notsida {n}',
@@ -957,7 +961,7 @@ const en: Record<Key, string> = {
   'lib.import': '＋ Import',
   'lib.importing': 'Importing …',
   'lib.imported': 'Imported {n} file(s)',
-  'lib.importFailed': '“{name}” could not be imported. The file may be damaged or of a kind ChoirBird cannot open. ({e})',
+  'lib.importFailed': '“{name}” could not be imported. The file may be damaged or of a kind {app} cannot open. ({e})',
   'lib.fromFiles': 'From files',
   'lib.scan': 'Scan with the camera',
   'lib.scanning': 'Scanning …',
@@ -1000,7 +1004,7 @@ const en: Record<Key, string> = {
   'lib.edit': 'Info',
   'lib.removeConfirm': 'Remove "{title}" from your library?',
   'lib.noHits': 'No matches.',
-  'lib.about': 'About ChoirBird',
+  'lib.about': 'About {app}',
   'lib.aboutShort': 'About',
   'set.add': 'Add to setlist',
   'lib.actionsFor': 'More for {title}',
@@ -1082,14 +1086,14 @@ const en: Record<Key, string> = {
   'read.annotate': 'Annotate',
   'read.more': 'More',
   'conv.start': 'Read the notes',
-  'conv.startHint': 'ChoirBird reads the notes from the PDF here on the device. It takes a minute or so per page and carries on while you do other things.',
+  'conv.startHint': '{app} reads the notes from the PDF here on the device. It takes a minute or so per page and carries on while you do other things.',
   'conv.progress': 'Reading the notes… page {page} of {pages}',
   'conv.queued': 'Waiting to read the notes…',
   'conv.done': '{title} is ready: the notes are read.',
   'conv.failed': 'Could not read the notes in {title}: {error}',
   'staves.button': 'Staves',
   'staves.title': 'What are these staves?',
-  'staves.intro': 'ChoirBird sees {n} staves but not which instruments they are. Choose what fits, and each staff will sound right.',
+  'staves.intro': '{app} sees {n} staves but not which instruments they are. Choose what fits, and each staff will sound right.',
   'staves.staff': 'Staff {n}',
   'staves.clef.G': 'treble clef',
   'staves.clef.8': 'treble clef with 8',
@@ -1163,7 +1167,7 @@ const en: Record<Key, string> = {
   'perf.prevPiece': 'Previous piece',
   'perf.nextPiece': 'Next piece',
   'perf.gotoPiece': 'Go to piece',
-  'splash.loading': 'ChoirBird is starting',
+  'splash.loading': '{app} is starting',
   'read.barTaps': 'Tap moves one bar',
   'read.swipe': 'Swipe to turn pages',
   'read.prevBar': 'Previous bar',
@@ -1582,17 +1586,19 @@ const en: Record<Key, string> = {
   'set.choirHead': 'Choir',
   'set.noChoirGroup': 'Not sent to a choir',
   'set.ownGroup': 'Your own setlists',
-  'about.title': 'About ChoirBird',
+  'about.title': 'About {app}',
   'about.body': 'ChoirBird shows your scores and plays every part with its own instrument, so you can rehearse your line.',
+  'about.body.conductor':
+    'ConductorBird prepares the music for your choir and sends setlists, instructions and rehearsal notes to your singers, who practise in ChoirBird.',
   'about.licence': 'Licence',
-  'about.licenceBody': 'ChoirBird is free software under the GNU Affero General Public License, version 3 (AGPL-3.0), with an added permission for app store distribution. You may use, study, change and share it. There is no warranty.',
+  'about.licenceBody': '{app} is free software under the GNU Affero General Public License, version 3 (AGPL-3.0), with an added permission for app store distribution. You may use, study, change and share it. There is no warranty.',
   'about.source': 'Source code for this version:',
   'about.version': 'Version:',
   'about.allOthers': 'Other components',
   'about.licences': 'Licences',
   'about.language': 'Language',
   'about.textSize': 'Text size',
-  'about.barCursor': 'Bar marker on PDFs read by ChoirBird',
+  'about.barCursor': 'Bar marker on PDFs read by {app}',
   'about.barCursorOn': 'Show the bar',
   'about.barCursorOff': 'Line only',
   'a11y.page': 'Score page {n}',
@@ -1943,7 +1949,16 @@ export function t(key: Key, vars?: Record<string, string | number>): string {
     const alt = `${key}.desktop` as Key
     if (alt in sv) key = alt
   }
+  // ConductorBird: "<key>.conductor" wins, for words only the conductor's
+  // edition needs (what the app is for).
+  if (isConductor()) {
+    const alt = `${key}.conductor` as Key
+    if (alt in sv) key = alt
+  }
   let s = dicts[i18n.lang][key] ?? sv[key] ?? key
+  // {app} is the running edition's name, so shared strings say
+  // ConductorBird in ConductorBird and ChoirBird in ChoirBird.
+  s = s.replaceAll('{app}', appName())
   if (vars) for (const [k, v] of Object.entries(vars)) s = s.replaceAll(`{${k}}`, String(v))
   return s
 }
