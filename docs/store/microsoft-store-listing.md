@@ -95,7 +95,7 @@ YOUR CHOIR
 • If your conductor uses ConductorBird, join the choir with an invitation or the rehearsal code, and get setlists, instructions and rehearsal notes straight into ChoirBird.
 
 PRIVATE AND OFFLINE
-ChoirBird works without an internet connection, has no account and collects no data. Your scores stay on your computer or in a folder you choose.
+ChoirBird works without an internet connection and needs no account. It sends nothing unless you join a choir, and your scores stay on your computer or in a folder you choose.
 
 Mozart's Lacrymosa is included so you can try everything straight away.
 
@@ -112,7 +112,7 @@ Slower tempo without changing the pitch, loops, click and count-in
 Reads the notes from a PDF on your own computer
 Annotations with pen, highlighter, text and stamps
 Setlists, forScore import and export, practice track export
-Works offline, no account, no data collected
+Works offline, no account, sends nothing unless you join a choir
 ```
 
 **Search terms**
@@ -177,7 +177,7 @@ DIN KÖR
 • Använder din dirigent ConductorBird går du med i kören med en inbjudan eller repetitionskoden och får repertoarlistor, instruktioner och repetitionsanteckningar direkt i ChoirBird.
 
 PRIVAT OCH UTAN NÄT
-ChoirBird fungerar utan internet, har inget konto och samlar inte in några data. Dina noter stannar på datorn eller i en mapp som du väljer.
+ChoirBird fungerar utan internet och behöver inget konto. Appen skickar ingenting om du inte går med i en kör, och dina noter stannar på datorn eller i en mapp som du väljer.
 
 Mozarts Lacrymosa finns med så att du kan prova allt direkt.
 
@@ -194,7 +194,7 @@ Lägre tempo utan att tonhöjden ändras, slingor, klick och inräkning
 Läser noterna ur en PDF på din egen dator
 Anteckningar med penna, överstrykning, text och stämplar
 Repertoarlistor, import och export för forScore, övningsspår
-Fungerar utan nät, inget konto, inga data samlas in
+Fungerar utan nät, inget konto, skickar inget om du inte går med i en kör
 ```
 
 **Search terms**
