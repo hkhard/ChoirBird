@@ -82,11 +82,15 @@ Status 2026-12-13:
 
 - ChoirBird: submission 1152921505702693567 **submitted for
   certification** (all sections complete, en-us and sv-se listings).
-- ConductorBird: submission 1 in draft. Packages, pricing (free),
-  properties (Music + Education, privacy URL, website, support, "purchases
-  outside the Store" declared) and the en-us/sv-se listings are complete.
-  Left: the IARC questionnaire, the Submission options notes, then submit
-  once Stripe is live (`docs/stripe.md`).
+- ConductorBird: submission 1152921505702693850 **submitted for
+  certification** with package 0.1.100.0 (x64 + arm64, CI run 49111308676,
+  commit eac50e2, which shows ConductorBird's own name and mark). Pricing
+  free, properties (Music + Education, privacy URL, website, support,
+  "purchases outside the Store" declared), IARC rating, restricted
+  capability justifications, certification notes and en-us/sv-se listings
+  all complete. Stripe is in live mode (`docs/stripe.md`).
+- Tip: if Packages stays on "Analyzing package" for many minutes, reload
+  the page. The upload was already done and Save became active.
 
 ## ChoirBird (DESK-01)
 
