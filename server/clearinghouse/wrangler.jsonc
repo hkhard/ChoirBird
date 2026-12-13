@@ -16,8 +16,8 @@
     //   npx wrangler secret put STRIPE_SECRET_KEY
     //   npx wrangler secret put STRIPE_WEBHOOK_SECRET
     // Without the key POST /v1/checkout answers 503 not_configured.
-    "STRIPE_PRICE_MONTHLY": "price_1Uhs1XKPtdNrwG5CKoP3efaZ",
-    "STRIPE_PRICE_YEARLY": "price_1Uhs1YKPtdNrwG5C3KQFbdN3"
+    "STRIPE_PRICE_MONTHLY": "price_1UmA623vrCG677sNcdtJccBw",
+    "STRIPE_PRICE_YEARLY": "price_1UmA613vrCG677sNLbpXzXrF"
   },
   "d1_databases": [
     {
