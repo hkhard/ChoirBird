@@ -74,6 +74,20 @@ Remove with `Get-AppxPackage HansKstelHrd.ConductorBird | Remove-AppxPackage`.
    and the member register kept on the conductor's computers.
 7. Submit. Certification usually takes a few days.
 
+Listings go in fastest through Store listings > Export listings, then
+`python3 tools/store/ms_listing.py choir|conductor <exported.csv>
+<shots dir> <out dir>`, then Import listings > Upload folder with `<out dir>`.
+
+Status 2026-12-13:
+
+- ChoirBird: submission 1152921505702693567 **submitted for
+  certification** (all sections complete, en-us and sv-se listings).
+- ConductorBird: submission 1 in draft. Packages, pricing (free),
+  properties (Music + Education, privacy URL, website, support, "purchases
+  outside the Store" declared) and the en-us/sv-se listings are complete.
+  Left: the IARC questionnaire, the Submission options notes, then submit
+  once Stripe is live (`docs/stripe.md`).
+
 ## ChoirBird (DESK-01)
 
 ChoirBird for Windows is free and ships the same way as its own Store
