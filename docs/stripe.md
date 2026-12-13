@@ -145,6 +145,11 @@ npm run dev
    (same tax code), put the live price ids in `wrangler.jsonc`, add the live
    webhook endpoint (step 3 in live mode), `wrangler secret put` the live
    `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET`, then `npx wrangler deploy`.
+   **Done 2026-12-13:** live prices `price_1UmA623vrCG677sNcdtJccBw` (monthly)
+   and `price_1UmA613vrCG677sNLbpXzXrF` (yearly) are deployed, and
+   `POST /v1/checkout` returns a `cs_live_` Checkout link for both plans.
+   Not yet seen: a live webhook delivery (check Developers > Webhooks after
+   the first real subscription).
    Status 2026-12-13: not done. The Stripe CLI on the Mac is logged in to
    the sandbox only (`NikielHard sandbox`), so live mode needs the owner in
    the Dashboard. In order:
