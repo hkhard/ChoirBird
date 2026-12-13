@@ -150,9 +150,7 @@ npm run dev
    `POST /v1/checkout` returns a `cs_live_` Checkout link for both plans.
    Not yet seen: a live webhook delivery (check Developers > Webhooks after
    the first real subscription).
-   Status 2026-12-13: not done. The Stripe CLI on the Mac is logged in to
-   the sandbox only (`NikielHard sandbox`), so live mode needs the owner in
-   the Dashboard. In order:
+   How it was done (the owner, in the Dashboard):
    1. Dashboard, top left: leave the sandbox for the live account. Finish
       **Activate payments** (business details, bank account, ID). Then
       Settings > Managed Payments: accept the terms (step 1 above, live).
