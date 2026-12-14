@@ -13,8 +13,8 @@ shows the instructions and notes. Two ways to carry the bundle:
 1. **The clearinghouse**: a small Cloudflare Worker (`server/clearinghouse`)
    with D1 (tables) and R2 (bundle files). It also handles invitations.
 2. **A shared folder**: Dropbox, Google Drive or any folder their own apps
-   sync. No server at all, but members still join through the clearinghouse
-   once, to get the conductor's key.
+   sync. No server at all: members join from the choir card in the folder
+   and compare a check code (see "Without a server" below).
 
 ```mermaid
 flowchart LR
