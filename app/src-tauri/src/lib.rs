@@ -41,6 +41,7 @@ mod scrolltop_ios;
 mod share;
 mod shared_settings;
 mod space;
+mod update;
 
 use cantor_audio::{Engine, Preset, SoundFontSynth};
 use cantor_timeline::channels::{choir_from_title, plan_channels_for, Choir};
@@ -3700,6 +3701,9 @@ pub fn run() {
             // COND-19: native folder dialog on Mac and Windows.
             #[cfg(desktop)]
             app.handle().plugin(tauri_plugin_dialog::init())?;
+            // COND-25: ConductorBird for Mac updates itself (after asking).
+            #[cfg(all(target_os = "macos", feature = "conductor"))]
+            update::install_plugin(app)?;
             if cfg!(debug_assertions) {
                 app.handle().plugin(
                     tauri_plugin_log::Builder::default()
@@ -3803,6 +3807,15 @@ pub fn run() {
                     if let Some(MenuItemKind::Submenu(first)) = menu.items()?.first() {
                         first.insert(&settings, at)?;
                         first.insert(&PredefinedMenuItem::separator(h)?, at + 1)?;
+                        // COND-25: "Check for Updates…" under "About
+                        // ConductorBird", where Mac apps put it.
+                        if cfg!(target_os = "macos") && update::enabled() {
+                            first.insert(
+                                &MenuItemBuilder::with_id("check-updates", "Check for Updates…")
+                                    .build(h)?,
+                                1,
+                            )?;
+                        }
                     }
                     // COND-22: the conductor's tools in one clear menu. Items
                     // that do not apply where the user is are greyed out by
@@ -3863,6 +3876,8 @@ pub fn run() {
                         let _ = h.emit("show-tour", ());
                     } else if e.id() == "settings" {
                         let _ = h.emit("open-settings", ());
+                    } else if e.id() == "check-updates" {
+                        let _ = h.emit("check-updates", ());
                     } else if e.id().as_ref().starts_with("cond-") {
                         let _ = h.emit(
                             "conductor-action",
@@ -4036,6 +4051,10 @@ pub fn run() {
             rename_setlist,
             scroll_top_ready,
             conductor_menu,
+            update::update_check,
+            update::update_skip,
+            update::update_install,
+            update::update_enabled,
             note_undo,
             note_original,
             bar_check,
@@ -4869,5 +4888,32 @@ mod cond_22_app {
             std::fs::read(dir.join(".originals/Ave.mxl")).unwrap(),
             b"first"
         );
+    }
+}
+
+#[cfg(test)]
+mod nfr_14 {
+    /// NFR-14: one version number for every build of both editions on every
+    /// platform, kept in tauri.conf.json (the App Store / TestFlight
+    /// number). The edition configs must not override it, and the Windows
+    /// package takes it as is.
+    #[test]
+    fn nfr_14_one_version_for_every_edition_and_platform() {
+        let conf: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let v = conf["version"].as_str().unwrap();
+        let parts: Vec<&str> = v.split('.').collect();
+        assert_eq!(parts.len(), 3, "{v}");
+        assert!(parts.iter().all(|p| p.parse::<u32>().is_ok()), "{v}");
+        for extra in [
+            include_str!("../tauri.conductor.conf.json"),
+            include_str!("../tauri.homr.conf.json"),
+        ] {
+            let e: serde_json::Value = serde_json::from_str(extra).unwrap();
+            assert!(e.get("version").is_none());
+        }
+        let msix = include_str!("../../../tools/msix/pack.ps1");
+        assert!(!msix.contains("GITHUB_RUN_NUMBER"));
+        assert!(msix.contains("$($v[0]).$($v[1]).$($v[2]).0"));
     }
 }

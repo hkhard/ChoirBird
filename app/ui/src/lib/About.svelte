@@ -84,8 +84,10 @@
   // the public repository (or tag) of the exact version before any release
   // outside the maintainer's own devices (docs/ROADMAP.md, phase 0).
   const SOURCE_URL = 'https://github.com/hkhard/ChoirBird'
-  // The exact source of this build: a tag (v0.2.0) or a commit.
-  const VERSION = __CANTOR_VERSION__
+  // NFR-14: the version, the same number as the App Store, TestFlight and
+  // the Mac's own About box. The exact source (a tag such as v1.2.7, or a
+  // commit) is in the link below.
+  const VERSION = __APP_VERSION__
   const SOURCE_REF_URL = `${SOURCE_URL}/tree/${__CANTOR_REF__}`
 
   const licences = $derived([

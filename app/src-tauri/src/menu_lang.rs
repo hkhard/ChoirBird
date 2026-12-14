@@ -52,6 +52,7 @@ pub fn sv(en: &str) -> Option<String> {
         "Bring All to Front" => "Lägg alla överst",
         // ConductorBird's own.
         "Settings…" => "Inställningar…",
+        "Check for Updates…" => "Sök efter uppdateringar…",
         "ConductorBird Help" => "ConductorBird Hjälp",
         "ChoirBird Help" => "ChoirBird Hjälp",
         "Show Introduction" => "Visa introduktionen",
@@ -142,6 +143,7 @@ mod tests {
             "Conductor",
             "ChoirBird Help",
             "Settings…",
+            "Check for Updates…",
             "ConductorBird Help",
             "Show Introduction",
         ] {

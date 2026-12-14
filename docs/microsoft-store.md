@@ -30,9 +30,11 @@ and `tools/msix/bundle.ps1`; the package must match them exactly.
   - `ConductorBird.msixbundle`: unsigned; **upload this** to Partner Center.
   - `ConductorBird-test-signed.msixbundle` and `ConductorBird-test.cer`: for
     installing by hand on a test PC (below). Never upload these.
-- Version: `<major>.<minor>.<CI run number>.0` from `tauri.conf.json`. Every
-  Store submission needs a higher version than the last, which a later CI
-  run gives.
+- Version: `tauri.conf.json`'s version with a revision of 0 (1.2.7 gives
+  1.2.7.0), the same number as on iPad, Mac and Android (NFR-14). Every
+  Store submission needs a higher version than the last, so bump
+  `tauri.conf.json` (and tag) before packing a new submission. (Up to
+  0.1.100.0 the third part was the CI run number.)
 - The app's data stays in the real `%APPDATA%\se.nikielhard.conductorbird`
   (file system write virtualization off, capability
   `unvirtualizedResources`): the same folder the NSIS installer's app uses,

@@ -48,6 +48,11 @@ fi
 feature_args=()
 [ -n "$features" ] && feature_args=(--features "$features")
 lower=$(echo "$app_name" | tr 'A-Z' 'a-z')
+# NFR-14: the version is tauri.conf.json's (the TestFlight number); the build
+# number is the commit count, as on iPad and Android. The Mac's About box
+# shows "Version 1.2.7 (376)".
+APP_VERSION=$(sed -n 's/^  "version": "\(.*\)",/\1/p' tauri.conf.json | head -1)
+configs+=(--config "{\"bundle\":{\"macOS\":{\"bundleVersion\":\"$(git rev-list --count HEAD)\"}}}")
 
 identity() {
   local want="${DESKTOP_SIGN:-${CONDUCTOR_SIGN:-}}"
@@ -83,7 +88,7 @@ build() {
   fi
   codesign --force --deep "${opts[@]}" --sign "$id" "$app"
   codesign --verify --deep --strict "$app"
-  echo "built $PWD/$app"
+  echo "built $PWD/$app ($APP_VERSION)"
 }
 
 case "${1:-dev}" in

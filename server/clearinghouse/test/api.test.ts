@@ -1639,3 +1639,61 @@ describe("COND-16 mail through Resend", () => {
     expect(await sendMail({}, m, refuse)).toBe(false);
   });
 });
+
+// COND-25: ConductorBird for Mac asks for the newest release. Releases are
+// rows the release script (tools/release_mac.sh) writes with wrangler.
+describe("COND-25 Mac updates", () => {
+  const add = (version: string, arch = "aarch64", url = `https://nikielhard.se/downloads/conductorbird/ConductorBird_${version}_${arch}.app.tar.gz`) =>
+    env.DB.prepare(
+      "INSERT INTO releases (app, target, arch, version, major, minor, patch, url, signature, notes_en, notes_sv, pub_date) VALUES ('conductorbird', 'darwin', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+      .bind(arch, version, ...version.split(".").map(Number), url, `sig-${version}`, `Fixes in ${version}`, `Rättningar i ${version}`, "2026-12-14T10:00:00Z")
+      .run();
+  const ask = (arch: string, version: string, lang = "") =>
+    call("GET", `/v1/update/conductorbird/darwin/${arch}/${version}${lang ? `?lang=${lang}` : ""}`);
+
+  it("cond_25 nothing newer answers 204, a newer release its version, url, signature and notes", async () => {
+    expect((await ask("aarch64", "0.1.5")).status).toBe(204);
+    await add("0.1.9");
+    await add("0.1.10");
+    expect((await ask("aarch64", "0.1.10")).status).toBe(204);
+    expect((await ask("aarch64", "0.1.11")).status).toBe(204);
+    const res = await ask("aarch64", "0.1.9");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    const j = (await res.json()) as Json;
+    // 0.1.10 is newer than 0.1.9: numbers, not text.
+    expect(j).toEqual({
+      version: "0.1.10",
+      notes: "Fixes in 0.1.10",
+      pub_date: "2026-12-14T10:00:00Z",
+      url: "https://nikielhard.se/downloads/conductorbird/ConductorBird_0.1.10_aarch64.app.tar.gz",
+      signature: "sig-0.1.10",
+    });
+    expect(((await (await ask("aarch64", "0.1.2", "sv")).json()) as Json).notes).toBe("Rättningar i 0.1.10");
+  });
+
+  it("cond_25 a universal release serves both arches; another arch's release does not", async () => {
+    await add("0.2.0", "x86_64");
+    expect((await ask("aarch64", "0.1.10")).status).toBe(204);
+    expect(((await (await ask("x86_64", "0.1.10")).json()) as Json).version).toBe("0.2.0");
+    await add("0.3.0", "universal");
+    expect(((await (await ask("aarch64", "0.1.10")).json()) as Json).version).toBe("0.3.0");
+    expect(((await (await ask("x86_64", "0.2.0")).json()) as Json).version).toBe("0.3.0");
+  });
+
+  it("cond_25 a release not on https://nikielhard.se is never offered", async () => {
+    await add("0.9.0", "aarch64", "https://evil.example/ConductorBird.app.tar.gz");
+    await add("0.9.1", "aarch64", "http://nikielhard.se/downloads/x.tar.gz");
+    await add("0.9.2", "aarch64", "https://nikielhard.se.evil.example/x.tar.gz");
+    expect(((await (await ask("aarch64", "0.1.0")).json()) as Json).version).toBe("0.3.0");
+  });
+
+  it("cond_25 unknown app, target, arch or version is 400", async () => {
+    await expectError(await call("GET", "/v1/update/choirbird/darwin/aarch64/0.1.0"), 400, "bad_field");
+    await expectError(await call("GET", "/v1/update/conductorbird/windows/x86_64/0.1.0"), 400, "bad_field");
+    await expectError(await call("GET", "/v1/update/conductorbird/darwin/arm/0.1.0"), 400, "bad_field");
+    await expectError(await call("GET", "/v1/update/conductorbird/darwin/aarch64/1.0"), 400, "bad_field");
+    await expectError(await call("GET", "/v1/update/conductorbird/darwin/aarch64/1.0.0-beta"), 400, "bad_field");
+  });
+});

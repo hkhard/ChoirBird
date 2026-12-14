@@ -65,6 +65,11 @@ export default defineConfig({
   optimizeDeps: { exclude: ['verovio'] },
   define: {
     __CANTOR_VERSION__: JSON.stringify(V.version),
+    // NFR-14: the version every build carries (TestFlight, Mac, Windows,
+    // Android), so About shows the same number as the system's About box.
+    __APP_VERSION__: JSON.stringify(
+      JSON.parse(readFileSync(resolve(__dirname, '../src-tauri/tauri.conf.json'), 'utf8')).version,
+    ),
     __CANTOR_REF__: JSON.stringify(V.ref),
   },
   build: { target: 'safari16', chunkSizeWarningLimit: 9000 },

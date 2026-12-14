@@ -72,6 +72,9 @@ case "${1:-sim}" in
       exit 1
     fi
     VERSION="${TAG#v}"
+    # NFR-14: one version everywhere, kept in tauri.conf.json.
+    CONF="$(sed -n 's/^  "version": "\(.*\)",/\1/p' "$APP/tauri.conf.json" | head -1)"
+    [ "$CONF" = "$VERSION" ] || { echo "release: tag $TAG but tauri.conf.json says $CONF; bump it first" >&2; exit 1; }
     BUILD="$(git rev-list --count HEAD)"
     cd "$APP"
     CANTOR_VERSION="$TAG" cargo tauri ios build --target aarch64 \

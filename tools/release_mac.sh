@@ -1,0 +1,167 @@
+#!/usr/bin/env bash
+# COND-25: publish ConductorBird for Mac outside the App Store
+# (docs/mac-release.md).
+#
+#   tools/release_mac.sh --notes-en "What is new" --notes-sv "Vad som är nytt" [--dry-run] [--no-push]
+#
+# 1. Builds ConductorBird with tools/desktop.sh, at tauri.conf.json's
+#    version (NFR-14: the same number as TestFlight; HEAD must be tagged
+#    v<version>), signed with the Developer ID identity.
+# 2. Notarizes and staples it (keychain profile NOTARY_PROFILE, default
+#    "conductorbird-notary"; make it once with `xcrun notarytool
+#    store-credentials`).
+# 3. Packs ConductorBird_<version>_<arch>.app.tar.gz (the one file both the
+#    website download and the in-app updater use) and signs it with the
+#    update key (~/.tauri/conductorbird-updater.key, password in the
+#    Keychain item "conductorbird-updater-key"), bound to the version.
+# 4. Puts it on nikielhard.se: copies it to the site repo
+#    (SITE_DIR, default ~/dev/nikielhard) under downloads/conductorbird/,
+#    removes the older ones there, commits by path and pushes (Plesk
+#    deploys on push). Then waits until the file is served at full size.
+# 5. Only then tells the clearinghouse: a row in D1 `releases`
+#    (`wrangler d1 execute --remote`), so no Mac is offered a file that is
+#    not there yet.
+#
+# --dry-run builds, signs and packs, but uploads nothing and changes no
+# server. ALLOW_DEV_SIGN=1 lets a build without a Developer ID through, for
+# a dry run only (such a build is not notarized and other Macs refuse it).
+set -euo pipefail
+export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:$PATH"
+root="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$root"
+
+notes_en=""
+notes_sv=""
+dry=0
+push=1
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --notes-en) notes_en="$2"; shift 2 ;;
+    --notes-sv) notes_sv="$2"; shift 2 ;;
+    --dry-run) dry=1; shift ;;
+    --no-push) push=0; shift ;;
+    *) echo "usage: $0 --notes-en TEXT --notes-sv TEXT [--dry-run] [--no-push]" >&2; exit 2 ;;
+  esac
+done
+if [ "$dry" = 0 ] && { [ -z "$notes_en" ] || [ -z "$notes_sv" ]; }; then
+  echo "give the release notes in both languages: --notes-en and --notes-sv" >&2
+  exit 2
+fi
+
+site="${SITE_DIR:-$HOME/dev/nikielhard}"
+profile="${NOTARY_PROFILE:-conductorbird-notary}"
+key="$HOME/.tauri/conductorbird-updater.key"
+base_url="https://nikielhard.se/downloads/conductorbird"
+
+case "$(uname -m)" in
+  arm64) arch=aarch64 ;;
+  x86_64) arch=x86_64 ;;
+  *) echo "unknown Mac: $(uname -m)" >&2; exit 1 ;;
+esac
+
+version=$(sed -n 's/^  "version": "\(.*\)",/\1/p' app/src-tauri/tauri.conf.json | head -1)
+echo "ConductorBird $version for $arch"
+
+# Checks before the long build.
+# NFR-14 / AGPL 6(d): a release is a tagged commit, the tag is the version.
+if [ "$dry" = 0 ] && [ "$(git describe --tags --exact-match --match 'v[0-9]*' 2>/dev/null || true)" != "v$version" ]; then
+  echo "HEAD must be tagged v$version (bump tauri.conf.json's version, commit, tag)" >&2
+  exit 1
+fi
+[ -f "$key" ] || { echo "no update key at $key (docs/mac-release.md)" >&2; exit 1; }
+security find-generic-password -s conductorbird-updater-key >/dev/null 2>&1 ||
+  { echo "no Keychain item conductorbird-updater-key (the update key's password)" >&2; exit 1; }
+devid=$(security find-identity -v -p codesigning | grep '"Developer ID Application:' | head -1 | awk '{print $2}' || true)
+if [ -z "$devid" ]; then
+  if [ "$dry" = 1 ] && [ "${ALLOW_DEV_SIGN:-}" = 1 ]; then
+    echo "warning: no Developer ID Application certificate; this build only runs on this Mac" >&2
+  else
+    echo "no Developer ID Application certificate in the Keychain (docs/mac-release.md)" >&2
+    exit 1
+  fi
+else
+  export CONDUCTOR_SIGN="$devid"
+fi
+if [ -n "$(git status --porcelain -- app crates tools)" ]; then
+  echo "warning: uncommitted changes in app/, crates/ or tools/ go into this build" >&2
+fi
+
+# 1. Build (Help Book, signature, hardened runtime for Developer ID).
+bash tools/desktop.sh conductor build
+app="$root/app/src-tauri/target/release/bundle/macos/ConductorBird.app"
+built=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$app/Contents/Info.plist")
+[ "$built" = "$version" ] || { echo "built $built, expected $version" >&2; exit 1; }
+
+out="$root/app/src-tauri/target/release/mac-release"
+rm -rf "$out"
+mkdir -p "$out"
+
+# 2. Notarize and staple, so Gatekeeper lets a downloaded copy open.
+if [ -n "$devid" ]; then
+  ditto -c -k --keepParent "$app" "$out/notarize.zip"
+  xcrun notarytool submit "$out/notarize.zip" --keychain-profile "$profile" --wait
+  xcrun stapler staple "$app"
+  rm "$out/notarize.zip"
+  spctl --assess --type execute --verbose "$app"
+fi
+
+# 3. The update file and its signature, bound to the version.
+name="ConductorBird_${version}_${arch}.app.tar.gz"
+COPYFILE_DISABLE=1 tar -czf "$out/$name" -C "$(dirname "$app")" ConductorBird.app
+pw=$(security find-generic-password -s conductorbird-updater-key -w)
+TAURI_SIGNING_PRIVATE_KEY_PASSWORD="$pw" cargo tauri signer sign -f "$key" --app-version "$version" "$out/$name" >/dev/null
+unset pw
+sig=$(cat "$out/$name.sig")
+size=$(stat -f %z "$out/$name")
+echo "packed $out/$name ($((size / 1048576)) MB), signed"
+
+if [ "$dry" = 1 ]; then
+  echo "dry run: nothing uploaded, no server changed"
+  exit 0
+fi
+
+# 4. On the website (deployed by pushing the site repo).
+dest="$site/downloads/conductorbird"
+mkdir -p "$dest"
+(
+  cd "$site"
+  for old in downloads/conductorbird/ConductorBird_*.app.tar.gz; do
+    [ -e "$old" ] || continue
+    [ "$(basename "$old")" = "$name" ] && continue
+    git rm -q --cached --ignore-unmatch -- "$old"
+    rm -f -- "$old"
+  done
+)
+cp "$out/$name" "$dest/$name"
+# The download page links to this file (always the newest).
+printf '{"version":"%s","file":"%s","arch":"%s"}\n' "$version" "$name" "$arch" >"$dest/latest.json"
+(
+  cd "$site"
+  git add -- "downloads/conductorbird/$name" downloads/conductorbird/latest.json
+  git commit -q -m "ConductorBird $version for Mac ($arch): the build the app updates to (COND-25)" -- downloads/conductorbird
+  if [ "$push" = 1 ]; then
+    git pull -q --rebase --autostash
+    git push -q
+  fi
+)
+url="$base_url/$name"
+if [ "$push" = 0 ]; then
+  echo "not pushed: push $site, then run the D1 step in docs/mac-release.md"
+  exit 0
+fi
+echo "waiting for $url"
+for _ in $(seq 1 60); do
+  got=$(curl -sfI "$url" | tr -d '\r' | awk 'tolower($1)=="content-length:"{print $2}' || true)
+  [ "$got" = "$size" ] && break
+  sleep 10
+done
+[ "${got:-}" = "$size" ] || { echo "the site does not serve $url at $size bytes (got ${got:-nothing})" >&2; exit 1; }
+
+# 5. Tell the clearinghouse (only now that the file is there).
+q() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/''/g")"; }
+IFS=. read -r maj min pat <<<"$version"
+sql="INSERT OR REPLACE INTO releases (app, target, arch, version, major, minor, patch, url, signature, notes_en, notes_sv, pub_date) VALUES ('conductorbird', 'darwin', $(q "$arch"), $(q "$version"), $maj, $min, $pat, $(q "$url"), $(q "$sig"), $(q "$notes_en"), $(q "$notes_sv"), $(q "$(date -u +%Y-%m-%dT%H:%M:%SZ)"));"
+(cd server/clearinghouse && npx wrangler d1 execute choirbird-clearinghouse --remote --command "$sql" >/dev/null)
+server=$(sed -n 's/.*"PUBLIC_URL": "\(.*\)".*/\1/p' server/clearinghouse/wrangler.jsonc)
+code=$(curl -s -o /dev/null -w '%{http_code}' "$server/v1/update/conductorbird/darwin/$arch/0.0.1")
+echo "published ConductorBird $version: $url (clearinghouse answers $code to an old version)"

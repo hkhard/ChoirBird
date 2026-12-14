@@ -1344,6 +1344,58 @@ const H = Number(process.env.H || 1133)
     if ((await page.getAttribute('header img.mark', 'src')) !== '/choirbird-mark.svg') throw new Error('ChoirBird lost its mark')
     if ((await page.getAttribute('header button.aboutbtn', 'aria-label')) !== 'About ChoirBird') throw new Error('ChoirBird About pill')
   })
+  await step('cond_25 ConductorBird asks before it updates: Later, Skip this version, Update now; nothing downloads before yes', async () => {
+    await page.evaluate(() => {
+      window.__store.update = { enabled: true, offer: { version: '1.2.8', current: '1.2.7', notes: 'Faster note editing\nFixes for the register' } }
+      window.__store.updateChecks = []
+    })
+    await setEdition('conductor')
+    // The automatic check at start asks, in the page's language.
+    const dlg = page.locator('.dlg[role=dialog]')
+    await dlg.waitFor({ timeout: 6000 })
+    const text = await dlg.innerText()
+    if (!text.includes('ConductorBird 1.2.8 is available. You have 1.2.7.')) throw new Error('question: ' + text)
+    if (!text.includes('Faster note editing') || !text.includes('Fixes for the register')) throw new Error('notes missing: ' + text)
+    const checks = await page.evaluate(() => window.__store.updateChecks)
+    if (!checks.some((c) => c.manual === false && c.lang === 'en')) throw new Error('no automatic check: ' + JSON.stringify(checks))
+    const labels = await dlg.locator('button').allInnerTexts()
+    if (labels.join('|') !== 'Later|Skip this version|Update now') throw new Error('buttons ' + labels.join('|'))
+    // Later: nothing is downloaded, nothing remembered.
+    await dlg.locator('button', { hasText: 'Later' }).click()
+    await dlg.waitFor({ state: 'detached' })
+    let u = await page.evaluate(() => window.__store.update)
+    if (u.installs || u.skipped) throw new Error('Later did something: ' + JSON.stringify(u))
+    // Skip this version: remembered; the next automatic check stays quiet.
+    await page.evaluate(() => window.__emit('check-updates', null))
+    await dlg.waitFor()
+    await dlg.locator('button', { hasText: 'Skip this version' }).click()
+    await dlg.waitFor({ state: 'detached' })
+    u = await page.evaluate(() => window.__store.update)
+    if (u.skipped !== '1.2.8' || u.installs) throw new Error('skip: ' + JSON.stringify(u))
+    await page.evaluate(() => (window.__store.updateChecks = []))
+    await page.reload()
+    await page.waitForSelector('.splash', { state: 'detached' })
+    await page.waitForFunction(() => window.__store.updateChecks?.length >= 1, null, { timeout: 6000 })
+    await page.waitForTimeout(300)
+    if (await dlg.count()) throw new Error('a skipped version was offered again at start')
+    // From the menu it is offered anyway; Update now installs and says so.
+    await page.evaluate(() => window.__emit('check-updates', null))
+    await dlg.waitFor()
+    await dlg.locator('button', { hasText: 'Update now' }).click()
+    await page.waitForSelector('.notice >> text=Installing ConductorBird 1.2.8')
+    u = await page.evaluate(() => window.__store.update)
+    if (u.installs !== 1) throw new Error('installs ' + u.installs)
+    // Nothing newer: the menu says so.
+    await page.evaluate(() => {
+      window.__store.update.offer = null
+      window.__emit('check-updates', null)
+    })
+    await page.waitForSelector('.notice >> text=You have the newest version of ConductorBird (1.2.7).')
+    await page.evaluate(() => {
+      window.__store.update = null
+    })
+    await setEdition('choir')
+  })
   await step('set_03 instructions per score: write, bar reference jumps, member gets their part', async () => {
     await setEdition('conductor')
     await page.click('[role=tab] >> text=All scores')
@@ -2514,6 +2566,15 @@ const H = Number(process.env.H || 1133)
     if (!txt.includes('THIRD_PARTY_NOTICES.md')) throw new Error('no third-party notices')
     // The mock build has on-device note reading: homr and its data are credited.
     if (!txt.includes('homr') || !txt.includes('AGPL-3.0') || !txt.includes('DeepScoresV2')) throw new Error('homr not credited')
+    await page.click('.about button.primary')
+  })
+
+  await step('NFR-14 About shows the one version every build carries (tauri.conf.json, the TestFlight number)', async () => {
+    await page.click('header button[aria-label="About ChoirBird"]')
+    const txt = await page.locator('.about').innerText()
+    const conf = JSON.parse(fs.readFileSync(path.join(process.env.CANTOR_REPO || path.join(__dirname, '../..'), 'app/src-tauri/tauri.conf.json'), 'utf8'))
+    const m = /Version:\s*(\S+)/.exec(txt)
+    if (!m || m[1] !== conf.version) throw new Error(`About shows ${m && m[1]}, tauri.conf.json says ${conf.version}`)
     await page.click('.about button.primary')
   })
 

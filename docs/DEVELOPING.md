@@ -227,7 +227,10 @@ to get the exact source. Before handing out a build:
 
 ### TestFlight
 
-1. Tag the commit (`git tag -a v0.2.0 -m …`, push the tag).
+1. NFR-14: set the version in `app/src-tauri/tauri.conf.json` (one number
+   for every platform and both editions; the release scripts refuse a tag
+   that differs), commit, then tag the commit (`git tag -a v0.2.0 -m …`,
+   push the tag).
 2. App Store build of the tag in a clean worktree: `tools/ipad.sh release
    app-store-connect` (version = tag, build number = commit count; the
    bundled demo is Lacrymosa only).

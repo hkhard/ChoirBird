@@ -10,6 +10,8 @@ export interface DialogReq {
   details?: string[]
   /** 'choice': button labels, the last one is the primary action. */
   options?: { label: string; danger?: boolean }[]
+  /** 'choice': the label of the button that answers null (default Cancel). */
+  cancel?: string
   resolve: (v: string | null) => void
 }
 
@@ -49,10 +51,11 @@ export function confirmBox(message: string): Promise<boolean> {
   })
 }
 
-/** Several answers: resolves to the chosen option's index, or null (Cancel). */
-export function choose(message: string, options: { label: string; danger?: boolean }[], details: string[] = []): Promise<number | null> {
+/** Several answers: resolves to the chosen option's index, or null (Cancel,
+ *  or the `cancel` label such as "Later"). */
+export function choose(message: string, options: { label: string; danger?: boolean }[], details: string[] = [], cancel?: string): Promise<number | null> {
   return new Promise((resolve) => {
-    dialog.current = { kind: 'choice', message, value: '', details, options, resolve: (v) => resolve(v === null ? null : Number(v)) }
+    dialog.current = { kind: 'choice', message, value: '', details, options, cancel, resolve: (v) => resolve(v === null ? null : Number(v)) }
   })
 }
 

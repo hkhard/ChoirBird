@@ -40,7 +40,7 @@
     {/if}
     {#if dialog.current.kind === 'choice'}
       <div class="actions choice">
-        <button onclick={() => settle(null)}>{t('common.cancel')}</button>
+        <button onclick={() => settle(null)}>{dialog.current.cancel ?? t('common.cancel')}</button>
         {#each dialog.current.options ?? [] as o, i (i)}
           <button class:primary={!o.danger} class:danger={o.danger} onclick={() => settle(String(i))}>{o.label}</button>
         {/each}

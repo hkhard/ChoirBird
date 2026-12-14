@@ -12,6 +12,13 @@ async function fileBody(f: File): Promise<Uint8Array | { data: string }> {
   return { data: btoa(bin) }
 }
 
+/** COND-25: a newer ConductorBird, offered to the user. */
+export interface UpdateOffer {
+  version: string
+  current: string
+  notes: string
+}
+
 /** COND-19: what an older library sync copied out, and what was replaced. */
 export interface Exposure {
   paths: string[]
@@ -333,6 +340,11 @@ export const api = {
   choirSync: () => invoke<ChoirSyncReport>('choir_sync'),
   /** COND-19: the one-time report after leaked keys were replaced. */
   exposureTake: () => invoke<Exposure | null>('exposure_take'),
+  /** COND-25: ConductorBird for Mac updates itself, after asking. */
+  updateEnabled: () => invoke<boolean>('update_enabled'),
+  updateCheck: (manual: boolean, lang: string) => invoke<UpdateOffer | null>('update_check', { manual, lang }),
+  updateSkip: (version: string) => invoke<void>('update_skip', { version }),
+  updateInstall: () => invoke<void>('update_install'),
   conductorInfo: () => invoke<ConductorInfo>('conductor_info'),
   conductorRegister: (server: string, code: string, name: string, email: string) =>
     invoke<ConductorInfo>('conductor_register', { server, code, name, email }),

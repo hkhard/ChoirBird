@@ -67,6 +67,9 @@ case "${1:-}" in
     fi
     [ -f "$APP/gen/android/keystore.properties" ] || { echo "release: no upload key (gen/android/keystore.properties)" >&2; exit 1; }
     VERSION="${TAG#android-v}"
+    # NFR-14: one version everywhere, kept in tauri.conf.json.
+    CONF="$(sed -n 's/^  "version": "\(.*\)",/\1/p' "$APP/tauri.conf.json" | head -1)"
+    [ "$CONF" = "$VERSION" ] || { echo "release: tag $TAG but tauri.conf.json says $CONF; bump it first" >&2; exit 1; }
     CODE="$(git rev-list --count HEAD)"
     homr
     cd "$APP"

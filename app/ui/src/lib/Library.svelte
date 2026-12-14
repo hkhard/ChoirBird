@@ -26,6 +26,7 @@
   import { t, pickerAccept, android as androidApp } from './i18n.svelte'
   import { choirError } from './choirError'
   import { ask, choose, confirmBox, primeKeyboard } from './prompts.svelte'
+  import { offerUpdate } from './update.svelte'
   import { sortable } from './reorder'
   import Instructions from './Instructions.svelte'
   import RehearsalNotes from './RehearsalNotes.svelte'
@@ -698,6 +699,12 @@
     // HELP-01: Help > ConductorBird Help on Windows (F1), and Show Introduction.
     const unlistenHelp = listen('open-help', () => (helpOpen = true)).catch(() => undefined)
     const unlistenTour = listen('show-tour', startTour).catch(() => undefined)
+    // COND-25: ConductorBird for Mac: a newer version? Ask, then update.
+    // Once a day at start (the backend keeps the day), and from the menu.
+    // Other builds answer "nothing" without going on the network.
+    const sayUpdate = (s: string) => (notice = s)
+    const unlistenUpdate = listen('check-updates', () => offerUpdate(true, sayUpdate)).catch(() => undefined)
+    const updateTimer = setTimeout(() => offerUpdate(false, sayUpdate), 3000)
     // COND-19: once, what was replaced after an older library sync had
     // copied this computer's keys and secrets into the shared folder.
     const showExposure = async () => {
@@ -742,6 +749,8 @@
       unlistenSettings.then((f) => f?.())
       unlistenHelp.then((f) => f?.())
       unlistenTour.then((f) => f?.())
+      unlistenUpdate.then((f) => f?.())
+      clearTimeout(updateTimer)
       unlistenExposure.then((f) => f?.())
     }
   })

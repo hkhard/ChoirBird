@@ -90,6 +90,39 @@ function store(env: Env): BundleStore {
   return bundleStore(env) ?? fail(500, "no_storage", "The server has no bundle storage.");
 }
 
+/** COND-25: the apps and Macs that update themselves. */
+const UPDATE_APPS = ["conductorbird"];
+const UPDATE_TARGETS = ["darwin"];
+const UPDATE_ARCHES = ["aarch64", "x86_64"];
+const VERSION_RE = /^(\d{1,6})\.(\d{1,6})\.(\d{1,9})$/;
+/** Only builds kept on our own website are offered. */
+const RELEASE_URL_PREFIX = "https://nikielhard.se/";
+
+/** COND-25: the newest release for this Mac when it is newer than
+ *  `current` (Tauri updater format), else 204. */
+async function latestRelease(env: Env, app: string, target: string, arch: string, current: string, lang: string | null): Promise<Response> {
+  if (!UPDATE_APPS.includes(app)) fail(400, "bad_field", "Unknown app.");
+  if (!UPDATE_TARGETS.includes(target)) fail(400, "bad_field", "Unknown target.");
+  if (!UPDATE_ARCHES.includes(arch)) fail(400, "bad_field", "Unknown arch.");
+  const v = VERSION_RE.exec(current) ?? fail(400, "bad_field", "The version must be major.minor.patch.");
+  const [maj, min, pat] = [Number(v[1]), Number(v[2]), Number(v[3])];
+  const row = await env.DB.prepare(
+    `SELECT version, url, signature, notes_en, notes_sv, pub_date FROM releases
+     WHERE app = ? AND target = ? AND arch IN (?, 'universal')
+       AND substr(url, 1, ?) = ?
+       AND (major > ? OR (major = ? AND (minor > ? OR (minor = ? AND patch > ?))))
+     ORDER BY major DESC, minor DESC, patch DESC LIMIT 1`,
+  )
+    .bind(app, target, arch, RELEASE_URL_PREFIX.length, RELEASE_URL_PREFIX, maj, maj, min, min, pat)
+    .first<{ version: string; url: string; signature: string; notes_en: string; notes_sv: string; pub_date: string }>();
+  if (!row) return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
+  const notes = lang === "sv" && row.notes_sv ? row.notes_sv : row.notes_en;
+  return new Response(
+    JSON.stringify({ version: row.version, notes, pub_date: row.pub_date, url: row.url, signature: row.signature }),
+    { headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } },
+  );
+}
+
 const now = () => Math.floor(Date.now() / 1000);
 
 function checkId(v: string, what: string): string {
@@ -408,6 +441,11 @@ async function route(req: Request, env: Env): Promise<Response> {
 
   if (parts[0] !== "v1") fail(404, "not_found", "No such route.");
   const r = parts.slice(1);
+
+  // COND-25: GET /v1/update/conductorbird/darwin/<arch>/<version>
+  if (r.length === 5 && r[0] === "update" && m === "GET") {
+    return await latestRelease(env, r[1], r[2], r[3], r[4], url.searchParams.get("lang"));
+  }
 
   // POST /v1/conductors
   if (r.length === 1 && r[0] === "conductors" && m === "POST") {

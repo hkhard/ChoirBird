@@ -12,9 +12,9 @@ The identity defaults to the Partner Center product identity of the
 edition: ConductorBird is Store ID 9NSSPNNBM9WR, ChoirBird 9NVN3WZWJFBQ
 (both HansKstelHrd.<App>, same publisher; docs/microsoft-store.md). None of
 it is secret.
-The version is <major>.<minor>.<build>.0 from tauri.conf.json, with build =
-GITHUB_RUN_NUMBER: the Store needs a higher version for every submission
-and a revision of 0.
+NFR-14: the version is tauri.conf.json's version with a revision of 0
+(1.2.7 -> 1.2.7.0), the same number as on iPad, Mac and Android. The Store
+needs a higher version for every submission: bump tauri.conf.json first.
 #>
 param(
   [ValidateSet('conductor', 'choir')][string]$Edition = 'conductor',
@@ -37,8 +37,7 @@ $msix = Join-Path $tauri "msix/$Edition"
 
 if (-not $Version) {
   $v = (Get-Content (Join-Path $tauri 'tauri.conf.json') -Raw | ConvertFrom-Json).version.Split('.')
-  $build = if ($env:GITHUB_RUN_NUMBER) { $env:GITHUB_RUN_NUMBER } else { '0' }
-  $Version = "$($v[0]).$($v[1]).$build.0"
+  $Version = "$($v[0]).$($v[1]).$($v[2]).0"
 }
 
 $stage = Join-Path ([IO.Path]::GetTempPath()) "msix-$Arch-$([guid]::NewGuid())"

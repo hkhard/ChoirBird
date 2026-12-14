@@ -112,6 +112,25 @@ exports.setup = async function setup(page, dir) {
         edition() === 'conductor' || store.setlists.some((sl) => sl.origin && sl.items.some((it) => it.kind === 'score' && it.score === id))
       const handlers = {
         edition: () => edition(),
+        // COND-25: ConductorBird for Mac updates itself. A test sets
+        // store.update = { enabled, offer } and reads the calls back.
+        update_enabled: () => !!store.update?.enabled,
+        update_check: ({ manual, lang }) => {
+          store.updateChecks = [...(store.updateChecks ?? []), { manual, lang }]
+          if (!store.update?.enabled) return null
+          const o = store.update.offer ?? null
+          if (o && !manual && store.update.skipped === o.version) return null
+          return o
+        },
+        update_skip: ({ version }) => {
+          store.update = { ...(store.update ?? {}), skipped: version }
+        },
+        update_install: () => {
+          store.update = { ...(store.update ?? {}), installs: (store.update?.installs ?? 0) + 1 }
+          window.__emit('update-progress', { downloaded: 50, total: 100 })
+          window.__emit('update-progress', { downloaded: 100, total: 100 })
+        },
+        'plugin:app|version': () => '1.2.7',
         choir_memberships: () => store.memberships ?? [],
         // COND-19: the one-time report after leaked keys were replaced.
         exposure_take: () => {
