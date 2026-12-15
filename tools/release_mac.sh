@@ -2,7 +2,8 @@
 # COND-25: publish ConductorBird for Mac outside the App Store
 # (docs/mac-release.md).
 #
-#   tools/release_mac.sh --notes-en "What is new" --notes-sv "Vad som är nytt" [--dry-run] [--no-push]
+#   tools/release_mac.sh --notes-en "What is new" --notes-sv "Vad som är nytt" [--dry-run]
+#   tools/release_mac.sh --publish      (after the upload)
 #
 # 1. Builds ConductorBird with tools/desktop.sh, at tauri.conf.json's
 #    version (NFR-14: the same number as TestFlight; HEAD must be tagged
@@ -14,13 +15,16 @@
 #    website download and the in-app updater use) and signs it with the
 #    update key (~/.tauri/conductorbird-updater.key, password in the
 #    Keychain item "conductorbird-updater-key"), bound to the version.
-# 4. Puts it on nikielhard.se: copies it to the site repo
-#    (SITE_DIR, default ~/dev/nikielhard) under downloads/conductorbird/,
-#    removes the older ones there, commits by path and pushes (Plesk
-#    deploys on push). Then waits until the file is served at full size.
-# 5. Only then tells the clearinghouse: a row in D1 `releases`
-#    (`wrangler d1 execute --remote`), so no Mac is offered a file that is
-#    not there yet.
+# 4. Puts it in the site repo's downloads/conductorbird/ (SITE_DIR, default
+#    ~/dev/nikielhard). That folder is ignored by git: builds are never
+#    committed. The older builds there are removed. SITE_UPLOAD, if set, is
+#    a command that gets the folder and copies it to the server; without
+#    it the script stops and you upload the folder yourself, then run
+#    `--publish`.
+# 5. --publish (or straight after SITE_UPLOAD): waits until nikielhard.se
+#    serves the file at full size, and only then tells the clearinghouse: a
+#    row in D1 `releases` (`wrangler d1 execute --remote`), so no Mac is
+#    offered a file that is not there yet.
 #
 # --dry-run builds, signs and packs, but uploads nothing and changes no
 # server. ALLOW_DEV_SIGN=1 lets a build without a Developer ID through, for
@@ -33,17 +37,17 @@ cd "$root"
 notes_en=""
 notes_sv=""
 dry=0
-push=1
+publish=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --notes-en) notes_en="$2"; shift 2 ;;
     --notes-sv) notes_sv="$2"; shift 2 ;;
     --dry-run) dry=1; shift ;;
-    --no-push) push=0; shift ;;
-    *) echo "usage: $0 --notes-en TEXT --notes-sv TEXT [--dry-run] [--no-push]" >&2; exit 2 ;;
+    --publish) publish=1; shift ;;
+    *) echo "usage: $0 --notes-en TEXT --notes-sv TEXT [--dry-run] | $0 --publish" >&2; exit 2 ;;
   esac
 done
-if [ "$dry" = 0 ] && { [ -z "$notes_en" ] || [ -z "$notes_sv" ]; }; then
+if [ "$dry" = 0 ] && [ "$publish" = 0 ] && { [ -z "$notes_en" ] || [ -z "$notes_sv" ]; }; then
   echo "give the release notes in both languages: --notes-en and --notes-sv" >&2
   exit 2
 fi
@@ -60,6 +64,15 @@ case "$(uname -m)" in
 esac
 
 version=$(sed -n 's/^  "version": "\(.*\)",/\1/p' app/src-tauri/tauri.conf.json | head -1)
+out="$root/app/src-tauri/target/release/mac-release"
+
+if [ "$publish" = 1 ]; then
+  # After the upload: what the packing step wrote.
+  [ -f "$out/release.env" ] || { echo "nothing packed: run $0 --notes-en ... --notes-sv ... first" >&2; exit 1; }
+  # shellcheck disable=SC1091
+  . "$out/release.env"
+  sig=$(cat "$out/$name.sig")
+else
 echo "ConductorBird $version for $arch"
 
 # Checks before the long build.
@@ -92,7 +105,6 @@ app="$root/app/src-tauri/target/release/bundle/macos/ConductorBird.app"
 built=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$app/Contents/Info.plist")
 [ "$built" = "$version" ] || { echo "built $built, expected $version" >&2; exit 1; }
 
-out="$root/app/src-tauri/target/release/mac-release"
 rm -rf "$out"
 mkdir -p "$out"
 
@@ -120,35 +132,34 @@ if [ "$dry" = 1 ]; then
   exit 0
 fi
 
-# 4. On the website (deployed by pushing the site repo).
+# 4. On the website. The builds are not in git: they sit in the site
+#    repo's ignored downloads/ folder and are uploaded from there.
 dest="$site/downloads/conductorbird"
+git -C "$site" check-ignore -q downloads/conductorbird/x ||
+  { echo "downloads/ must be ignored in $site/.gitignore (the builds stay out of git)" >&2; exit 1; }
 mkdir -p "$dest"
-(
-  cd "$site"
-  for old in downloads/conductorbird/ConductorBird_*.app.tar.gz; do
-    [ -e "$old" ] || continue
-    [ "$(basename "$old")" = "$name" ] && continue
-    git rm -q --cached --ignore-unmatch -- "$old"
-    rm -f -- "$old"
-  done
-)
+for old in "$dest"/ConductorBird_*.app.tar.gz; do
+  [ -e "$old" ] || continue
+  [ "$(basename "$old")" = "$name" ] && continue
+  rm -f -- "$old"
+done
 cp "$out/$name" "$dest/$name"
 # The download page links to this file (always the newest).
 printf '{"version":"%s","file":"%s","arch":"%s"}\n' "$version" "$name" "$arch" >"$dest/latest.json"
-(
-  cd "$site"
-  git add -- "downloads/conductorbird/$name" downloads/conductorbird/latest.json
-  git commit -q -m "ConductorBird $version for Mac ($arch): the build the app updates to (COND-25)" -- downloads/conductorbird
-  if [ "$push" = 1 ]; then
-    git pull -q --rebase --autostash
-    git push -q
-  fi
-)
-url="$base_url/$name"
-if [ "$push" = 0 ]; then
-  echo "not pushed: push $site, then run the D1 step in docs/mac-release.md"
+# What --publish needs after the upload.
+{
+  printf 'version=%q\narch=%q\nname=%q\nsize=%q\n' "$version" "$arch" "$name" "$size"
+  printf 'notes_en=%q\nnotes_sv=%q\n' "$notes_en" "$notes_sv"
+} >"$out/release.env"
+if [ -n "${SITE_UPLOAD:-}" ]; then
+  # A command that copies the folder to /downloads/conductorbird/ on the site.
+  "$SITE_UPLOAD" "$dest"
+else
+  echo "now upload $dest to nikielhard.se/downloads/conductorbird/, then run: $0 --publish"
   exit 0
 fi
+fi
+url="$base_url/$name"
 echo "waiting for $url"
 for _ in $(seq 1 60); do
   got=$(curl -sfI "$url" | tr -d '\r' | awk 'tolower($1)=="content-length:"{print $2}' || true)

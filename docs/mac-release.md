@@ -84,11 +84,20 @@ tools/release_mac.sh --notes-en "Faster note editing. Fixes in the register." \
 It builds (at `tauri.conf.json`'s version, NFR-14; HEAD must be tagged
 `v<version>`, so a Mac release needs a version bump like any other),
 notarizes and
-staples, packs and signs `ConductorBird_<version>_<arch>.app.tar.gz`, puts
-it in `downloads/conductorbird/` on the site (removing the older one),
-pushes the site, waits until the file is served, then adds the row to D1.
-`--dry-run` stops before anything leaves the Mac; `--no-push` stops before
-the push.
+staples, packs and signs `ConductorBird_<version>_<arch>.app.tar.gz` and
+puts it, with `latest.json`, in the site repo's `downloads/conductorbird/`
+(removing the older build there). That folder is in the site's
+`.gitignore`: builds are stored in the site repo but never in git. Then
+upload the folder to `/downloads/conductorbird/` on nikielhard.se, and run
+
+```sh
+tools/release_mac.sh --publish
+```
+
+which waits until the site serves the file at full size and only then
+adds the row to D1. With `SITE_UPLOAD=<command>` the script runs that
+command on the folder itself and goes straight on to publish.
+`--dry-run` stops before anything leaves the Mac.
 
 The same file is the website download: Finder opens a `.tar.gz` with a
 double-click. Notarized and stapled, the app inside opens without a
@@ -109,10 +118,10 @@ npx wrangler d1 execute choirbird-clearinghouse --remote \
   this one). A universal build (`--target universal-apple-darwin`, with
   ONNX Runtime for both) would serve both; the clearinghouse already
   offers a `universal` row to either.
-- **Size:** about 160 MB per release (most of it the note-recognition
-  models). Each release adds that to the site repo's git history; a
-  download store outside git (Plesk FTP, or Cloudflare R2 on a
-  nikielhard.se path) would avoid it.
+- **The upload itself:** how the ignored `downloads/` folder reaches the
+  server is not scripted yet (git push does not carry it). Set
+  `SITE_UPLOAD` once that is settled. Not checked either: that a Plesk git
+  deploy leaves files outside git in place on the server.
 - **The download button** on the ConductorBird page still says the Mac
   version is coming soon. `downloads/conductorbird/latest.json` names the
   newest file for it.
