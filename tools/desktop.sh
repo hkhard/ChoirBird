@@ -39,6 +39,9 @@ case "$edition" in
   *) echo "usage: $0 choir|conductor dev|build|install" >&2; exit 2 ;;
 esac
 shift
+# COND-25 / DESK-01: both Mac apps come from nikielhard.se and update
+# themselves (only release builds check; docs/mac-release.md).
+features="${features:+$features,}self-update"
 if [ "${HOMR:-1}" != 0 ]; then
   features="${features:+$features,}homr-host"
   configs+=(--config tauri.homr.conf.json)

@@ -1396,6 +1396,24 @@ const H = Number(process.env.H || 1133)
     })
     await setEdition('choir')
   })
+  await step('desk_01 ChoirBird for Mac also asks before it updates, in its own name', async () => {
+    await page.evaluate(() => {
+      window.__store.update = { enabled: true, offer: { version: '1.2.8', current: '1.2.7', notes: '' } }
+    })
+    await page.evaluate(() => window.__emit('check-updates', null))
+    const dlg = page.locator('.dlg[role=dialog]')
+    await dlg.waitFor({ timeout: 6000 })
+    const text = await dlg.innerText()
+    if (!text.includes('ChoirBird 1.2.8 is available. You have 1.2.7. Download and install it now? ChoirBird restarts')) throw new Error('question: ' + text)
+    if (text.includes('ConductorBird')) throw new Error('ConductorBird named in ChoirBird: ' + text)
+    await dlg.locator('button', { hasText: 'Later' }).click()
+    await dlg.waitFor({ state: 'detached' })
+    const u = await page.evaluate(() => window.__store.update)
+    if (u.installs || u.skipped) throw new Error('Later did something: ' + JSON.stringify(u))
+    await page.evaluate(() => {
+      window.__store.update = null
+    })
+  })
   await step('set_03 instructions per score: write, bar reference jumps, member gets their part', async () => {
     await setEdition('conductor')
     await page.click('[role=tab] >> text=All scores')

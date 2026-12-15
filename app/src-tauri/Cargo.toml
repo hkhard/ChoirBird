@@ -65,9 +65,10 @@ security-framework = "3"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSResponder", "NSHelpManager"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSBundle", "NSString"] }
 objc2 = "0.6"
-# COND-25: ConductorBird for Mac, sold outside the App Store, updates
-# itself: asks the clearinghouse, asks the user, then downloads the signed
-# build from nikielhard.se and installs it (feature `conductor` only).
+# COND-25 / DESK-01: ChoirBird and ConductorBird for Mac, given out from
+# nikielhard.se outside the App Store, update themselves: ask the
+# clearinghouse, ask the user, then download the signed build and install
+# it (feature `self-update`, set by tools/desktop.sh on a Mac only).
 tauri-plugin-updater = { version = "2", optional = true }
 
 # COND-19: a native folder dialog on desktop (sync folder, choir folder).
@@ -112,4 +113,7 @@ homr = ["dep:cantor-homr", "dep:libc"]
 homr-host = ["homr", "cantor-homr/download"]
 # COND: the ConductorBird edition (conductor panels and editors; see
 # docs/conductorbird.md). Default is ChoirBird.
-conductor = ["dep:tauri-plugin-updater"]
+conductor = []
+# COND-25 / DESK-01: the Mac apps from nikielhard.se update themselves.
+# Never on iOS, Android or Windows (stores update those).
+self-update = ["dep:tauri-plugin-updater"]

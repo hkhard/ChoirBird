@@ -1,22 +1,25 @@
 #!/usr/bin/env bash
-# COND-25: publish ConductorBird for Mac outside the App Store
-# (docs/mac-release.md).
+# COND-25 / DESK-01: publish ConductorBird or ChoirBird for Mac outside the
+# App Store (docs/mac-release.md).
 #
-#   tools/release_mac.sh --notes-en "What is new" --notes-sv "Vad som är nytt" [--dry-run]
-#   tools/release_mac.sh --publish      (only if the wait for the site was cut short)
+#   tools/release_mac.sh --app conductor|choir --notes-en "What is new" --notes-sv "Vad som är nytt" [--dry-run]
+#   tools/release_mac.sh --app conductor|choir --publish      (only if the wait for the site was cut short)
 #
-# 1. Builds ConductorBird with tools/desktop.sh, at tauri.conf.json's
+# Both apps share the update key and the notarization profile; each has its
+# own files (downloads/<app>/) and its own releases at the clearinghouse.
+#
+# 1. Builds the app with tools/desktop.sh, at tauri.conf.json's
 #    version (NFR-14: the same number as TestFlight; HEAD must be tagged
 #    v<version>), signed with the Developer ID identity.
 # 2. Notarizes and staples it (keychain profile NOTARY_PROFILE, default
 #    "conductorbird-notary"; make it once with `xcrun notarytool
 #    store-credentials`).
-# 3. Packs ConductorBird_<version>_<arch>.app.tar.gz (the one file both the
+# 3. Packs <App>_<version>_<arch>.app.tar.gz (the one file both the
 #    website download and the in-app updater use) and signs it with the
 #    update key (~/.tauri/conductorbird-updater.key, password in the
 #    Keychain item "conductorbird-updater-key"), bound to the version.
 # 4. Puts it in the site repo (SITE_DIR, default ~/dev/nikielhard) under
-#    downloads/conductorbird/, in git, as the only build there: the older
+#    downloads/<app>/, in git, as the only build there: the older
 #    one is git rm'd in the same commit. Commits by path and pushes (Plesk
 #    deploys on push).
 # 5. Waits until nikielhard.se serves the file at full size, and only then
@@ -36,15 +39,23 @@ notes_en=""
 notes_sv=""
 dry=0
 publish=0
+edition=""
 while [ $# -gt 0 ]; do
   case "$1" in
+    --app) edition="$2"; shift 2 ;;
     --notes-en) notes_en="$2"; shift 2 ;;
     --notes-sv) notes_sv="$2"; shift 2 ;;
     --dry-run) dry=1; shift ;;
     --publish) publish=1; shift ;;
-    *) echo "usage: $0 --notes-en TEXT --notes-sv TEXT [--dry-run] | $0 --publish" >&2; exit 2 ;;
+    *) echo "usage: $0 --app conductor|choir --notes-en TEXT --notes-sv TEXT [--dry-run] | $0 --app conductor|choir --publish" >&2; exit 2 ;;
   esac
 done
+case "$edition" in
+  conductor) App=ConductorBird ;;
+  choir) App=ChoirBird ;;
+  *) echo "say which app: --app conductor or --app choir" >&2; exit 2 ;;
+esac
+slug=$(echo "$App" | tr 'A-Z' 'a-z')
 if [ "$dry" = 0 ] && [ "$publish" = 0 ] && { [ -z "$notes_en" ] || [ -z "$notes_sv" ]; }; then
   echo "give the release notes in both languages: --notes-en and --notes-sv" >&2
   exit 2
@@ -53,7 +64,7 @@ fi
 site="${SITE_DIR:-$HOME/dev/nikielhard}"
 profile="${NOTARY_PROFILE:-conductorbird-notary}"
 key="$HOME/.tauri/conductorbird-updater.key"
-base_url="https://nikielhard.se/downloads/conductorbird"
+base_url="https://nikielhard.se/downloads/$slug"
 
 case "$(uname -m)" in
   arm64) arch=aarch64 ;;
@@ -62,7 +73,7 @@ case "$(uname -m)" in
 esac
 
 version=$(sed -n 's/^  "version": "\(.*\)",/\1/p' app/src-tauri/tauri.conf.json | head -1)
-out="$root/app/src-tauri/target/release/mac-release"
+out="$root/app/src-tauri/target/release/mac-release/$slug"
 
 if [ "$publish" = 1 ]; then
   # After the upload: what the packing step wrote.
@@ -71,7 +82,7 @@ if [ "$publish" = 1 ]; then
   . "$out/release.env"
   sig=$(cat "$out/$name.sig")
 else
-echo "ConductorBird $version for $arch"
+echo "$App $version for $arch"
 
 # Checks before the long build.
 # NFR-14 / AGPL 6(d): a release is a tagged commit, the tag is the version.
@@ -98,8 +109,8 @@ if [ -n "$(git status --porcelain -- app crates tools)" ]; then
 fi
 
 # 1. Build (Help Book, signature, hardened runtime for Developer ID).
-bash tools/desktop.sh conductor build
-app="$root/app/src-tauri/target/release/bundle/macos/ConductorBird.app"
+bash tools/desktop.sh "$edition" build
+app="$root/app/src-tauri/target/release/bundle/macos/$App.app"
 built=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$app/Contents/Info.plist")
 [ "$built" = "$version" ] || { echo "built $built, expected $version" >&2; exit 1; }
 
@@ -116,8 +127,8 @@ if [ -n "$devid" ]; then
 fi
 
 # 3. The update file and its signature, bound to the version.
-name="ConductorBird_${version}_${arch}.app.tar.gz"
-COPYFILE_DISABLE=1 tar -czf "$out/$name" -C "$(dirname "$app")" ConductorBird.app
+name="${App}_${version}_${arch}.app.tar.gz"
+COPYFILE_DISABLE=1 tar -czf "$out/$name" -C "$(dirname "$app")" "$App.app"
 pw=$(security find-generic-password -s conductorbird-updater-key -w)
 TAURI_SIGNING_PRIVATE_KEY_PASSWORD="$pw" cargo tauri signer sign -f "$key" --app-version "$version" "$out/$name" >/dev/null
 unset pw
@@ -131,14 +142,14 @@ if [ "$dry" = 1 ]; then
 fi
 
 # 4. On the website, in git: the site repo (SITE_DIR, default
-#    ~/dev/nikielhard) holds exactly one build in downloads/conductorbird/.
+#    ~/dev/nikielhard) holds exactly one build in downloads/<app>/.
 #    The older one is removed in the same commit, then the site is pushed
 #    (Plesk deploys on push).
-dest="$site/downloads/conductorbird"
+dest="$site/downloads/$slug"
 mkdir -p "$dest"
 (
   cd "$site"
-  for old in downloads/conductorbird/ConductorBird_*.app.tar.gz; do
+  for old in "downloads/$slug/${App}_"*.app.tar.gz; do
     [ -e "$old" ] || continue
     [ "$(basename "$old")" = "$name" ] && continue
     git rm -q --ignore-unmatch -- "$old"
@@ -155,10 +166,10 @@ printf '{"version":"%s","file":"%s","arch":"%s"}\n' "$version" "$name" "$arch" >
 } >"$out/release.env"
 (
   cd "$site"
-  git add -- "downloads/conductorbird/$name" downloads/conductorbird/latest.json
-  git commit -q -m "ConductorBird $version for Mac ($arch), the only build kept (COND-25)" -- downloads/conductorbird
+  git add -- "downloads/$slug/$name" "downloads/$slug/latest.json"
+  git commit -q -m "$App $version for Mac ($arch), the only build kept (COND-25)" -- "downloads/$slug"
   # Exactly one build is tracked.
-  n=$(git ls-files 'downloads/conductorbird/ConductorBird_*.app.tar.gz' | wc -l | tr -d ' ')
+  n=$(git ls-files "downloads/$slug/${App}_*.app.tar.gz" | wc -l | tr -d ' ')
   [ "$n" = 1 ] || { echo "site repo tracks $n builds, expected 1" >&2; exit 1; }
   git pull -q --rebase --autostash
   git push -q
@@ -176,8 +187,8 @@ done
 # 5. Tell the clearinghouse (only now that the file is there).
 q() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/''/g")"; }
 IFS=. read -r maj min pat <<<"$version"
-sql="INSERT OR REPLACE INTO releases (app, target, arch, version, major, minor, patch, url, signature, notes_en, notes_sv, pub_date) VALUES ('conductorbird', 'darwin', $(q "$arch"), $(q "$version"), $maj, $min, $pat, $(q "$url"), $(q "$sig"), $(q "$notes_en"), $(q "$notes_sv"), $(q "$(date -u +%Y-%m-%dT%H:%M:%SZ)"));"
+sql="INSERT OR REPLACE INTO releases (app, target, arch, version, major, minor, patch, url, signature, notes_en, notes_sv, pub_date) VALUES ($(q "$slug"), 'darwin', $(q "$arch"), $(q "$version"), $maj, $min, $pat, $(q "$url"), $(q "$sig"), $(q "$notes_en"), $(q "$notes_sv"), $(q "$(date -u +%Y-%m-%dT%H:%M:%SZ)"));"
 (cd server/clearinghouse && npx wrangler d1 execute choirbird-clearinghouse --remote --command "$sql" >/dev/null)
 server=$(sed -n 's/.*"PUBLIC_URL": "\(.*\)".*/\1/p' server/clearinghouse/wrangler.jsonc)
-code=$(curl -s -o /dev/null -w '%{http_code}' "$server/v1/update/conductorbird/darwin/$arch/0.0.1")
-echo "published ConductorBird $version: $url (clearinghouse answers $code to an old version)"
+code=$(curl -s -o /dev/null -w '%{http_code}' "$server/v1/update/$slug/darwin/$arch/0.0.1")
+echo "published $App $version: $url (clearinghouse answers $code to an old version)"

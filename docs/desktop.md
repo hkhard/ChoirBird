@@ -14,6 +14,7 @@ codebase. They are never one app with an unlock.
 | Bundle id / data folder | `se.nikielhard.choirbird` | `se.nikielhard.conductorbird` |
 | Link scheme | `choirbird://` (join a choir) | `conductorbird://` |
 | Store (Windows) | own Microsoft Store product | Store ID 9NSSPNNBM9WR |
+| Mac distribution | nikielhard.se, updates itself after asking (`self-update` feature, `docs/mac-release.md`) | the same, its own releases |
 
 Why separate apps rather than "ChoirBird unlocks ConductorBird":
 

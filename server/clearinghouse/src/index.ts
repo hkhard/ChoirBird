@@ -90,8 +90,8 @@ function store(env: Env): BundleStore {
   return bundleStore(env) ?? fail(500, "no_storage", "The server has no bundle storage.");
 }
 
-/** COND-25: the apps and Macs that update themselves. */
-const UPDATE_APPS = ["conductorbird"];
+/** COND-25 / DESK-01: the apps and Macs that update themselves. */
+const UPDATE_APPS = ["conductorbird", "choirbird"];
 const UPDATE_TARGETS = ["darwin"];
 const UPDATE_ARCHES = ["aarch64", "x86_64"];
 const VERSION_RE = /^(\d{1,6})\.(\d{1,6})\.(\d{1,9})$/;

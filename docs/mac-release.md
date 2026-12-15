@@ -1,7 +1,10 @@
-# ConductorBird for Mac: release and self-update (COND-25)
+# ChoirBird and ConductorBird for Mac: release and self-update (COND-25, DESK-01)
 
-ConductorBird for Mac is given out from nikielhard.se, not the Mac App
-Store. It updates itself, but only after the user says yes.
+Both Mac apps are given out from nikielhard.se, not the Mac App Store.
+They update themselves, but only after the user says yes. They work the
+same way; each has its own releases (`choirbird` and `conductorbird` at
+the clearinghouse, `downloads/choirbird/` and `downloads/conductorbird/` on
+the site). Below, ConductorBird stands for either.
 
 ```mermaid
 sequenceDiagram
@@ -31,10 +34,12 @@ sequenceDiagram
     one is asked about. The menu still offers it.
   - Update now: downloads with progress in the status line, checks the
     signature, replaces `/Applications/ConductorBird.app` and restarts.
-- **Where it is off:** ChoirBird, debug builds (`cargo tauri dev`), Windows
-  (the Microsoft Store updates it), iOS and Android. There the commands
-  answer "nothing" without going on the network. On a debug ConductorBird
-  for Mac, `CONDUCTORBIRD_UPDATE_DEBUG=1` turns it on for testing.
+- **Where it is off:** debug builds (`cargo tauri dev`), builds without
+  the `self-update` feature (`tools/desktop.sh` sets it for both Mac
+  apps), Windows (the Microsoft Store updates it), iOS and Android. There
+  the commands answer "nothing" without going on the network. On a debug
+  Mac build with `self-update`, `CONDUCTORBIRD_UPDATE_DEBUG=1` turns it on
+  for testing (either app).
 
 Code: `app/src-tauri/src/update.rs`, `app/ui/src/lib/update.svelte.ts`, the
 menu item in `lib.rs`, the endpoint `latestRelease` in
@@ -45,7 +50,7 @@ menu item in `lib.rs`, the endpoint `latestRelease` in
 
 - The update file is signed with our own update key (minisign, through
   Tauri's updater). The public key is in `update.rs` and
-  `tauri.conductor.conf.json`; the app refuses a file whose signature does
+  `tauri.macos.conf.json`; the app refuses a file whose signature does
   not match.
 - `requireSignedVersion`: the signature carries the version it was made
   for, so an old, validly signed build cannot be passed off as a new one.
@@ -77,15 +82,20 @@ menu item in `lib.rs`, the endpoint `latestRelease` in
 ## Releasing
 
 ```sh
-tools/release_mac.sh --notes-en "Faster note editing. Fixes in the register." \
+tools/release_mac.sh --app conductor --notes-en "Faster note editing. Fixes in the register." \
                      --notes-sv "Snabbare notredigering. Rättningar i registret."
+tools/release_mac.sh --app choir --notes-en "…" --notes-sv "…"
 ```
+
+Both apps share the update key and the notarization profile. The
+signing key's public half is in `tauri.macos.conf.json` (merged into every
+Mac build of both apps).
 
 It builds (at `tauri.conf.json`'s version, NFR-14; HEAD must be tagged
 `v<version>`, so a Mac release needs a version bump like any other),
 notarizes and
-staples, packs and signs `ConductorBird_<version>_<arch>.app.tar.gz` and
-puts it, with `latest.json`, in the site repo's `downloads/conductorbird/`,
+staples, packs and signs `<App>_<version>_<arch>.app.tar.gz` and
+puts it, with `latest.json`, in the site repo's `downloads/<app>/`,
 in git, as the only build there: the older build is `git rm`'d in the same
 commit, and the script stops if git tracks anything but one build. It
 pushes the site (Plesk deploys on push), waits until the site serves the
@@ -117,6 +127,6 @@ npx wrangler d1 execute choirbird-clearinghouse --remote \
   offers a `universal` row to either.
 - **Plesk and large files:** not yet checked that the Plesk git remote
   accepts a 160 MB file in a push.
-- **The download button** on the ConductorBird page still says the Mac
-  version is coming soon. `downloads/conductorbird/latest.json` names the
-  newest file for it.
+- **The download buttons** on the ChoirBird and ConductorBird pages still
+  say the Mac version is coming soon. `downloads/<app>/latest.json` names
+  the newest file for it.

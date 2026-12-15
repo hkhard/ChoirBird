@@ -3701,8 +3701,8 @@ pub fn run() {
             // COND-19: native folder dialog on Mac and Windows.
             #[cfg(desktop)]
             app.handle().plugin(tauri_plugin_dialog::init())?;
-            // COND-25: ConductorBird for Mac updates itself (after asking).
-            #[cfg(all(target_os = "macos", feature = "conductor"))]
+            // COND-25 / DESK-01: the Mac apps update themselves (after asking).
+            #[cfg(all(target_os = "macos", feature = "self-update"))]
             update::install_plugin(app)?;
             if cfg!(debug_assertions) {
                 app.handle().plugin(
@@ -3807,15 +3807,6 @@ pub fn run() {
                     if let Some(MenuItemKind::Submenu(first)) = menu.items()?.first() {
                         first.insert(&settings, at)?;
                         first.insert(&PredefinedMenuItem::separator(h)?, at + 1)?;
-                        // COND-25: "Check for Updates…" under "About
-                        // ConductorBird", where Mac apps put it.
-                        if cfg!(target_os = "macos") && update::enabled() {
-                            first.insert(
-                                &MenuItemBuilder::with_id("check-updates", "Check for Updates…")
-                                    .build(h)?,
-                                1,
-                            )?;
-                        }
                     }
                     // COND-22: the conductor's tools in one clear menu. Items
                     // that do not apply where the user is are greyed out by
@@ -3840,6 +3831,17 @@ pub fn run() {
                     let at = if cfg!(target_os = "macos") { 3 } else { 2 };
                     menu.insert(&conductor, at.min(menu.items()?.len()))?;
                     app.manage(ConductorMenu(std::sync::Mutex::new(items)));
+                }
+                // COND-25 / DESK-01: "Check for Updates…" under "About
+                // ChoirBird" / "About ConductorBird", where Mac apps put it.
+                if cfg!(target_os = "macos") && update::enabled() {
+                    if let Some(MenuItemKind::Submenu(first)) = menu.items()?.first() {
+                        first.insert(
+                            &MenuItemBuilder::with_id("check-updates", "Check for Updates…")
+                                .build(h)?,
+                            1,
+                        )?;
+                    }
                 }
                 // HELP-01/03: Help > ConductorBird Help (ChoirBird Help; Cmd+?
                 // on a Mac, F1 on Windows) and Help > Show Introduction.

@@ -1689,8 +1689,20 @@ describe("COND-25 Mac updates", () => {
     expect(((await (await ask("aarch64", "0.1.0")).json()) as Json).version).toBe("0.3.0");
   });
 
+  it("desk_01 ChoirBird for Mac gets its own releases, never ConductorBird's", async () => {
+    await add("1.3.0");
+    expect((await call("GET", "/v1/update/choirbird/darwin/aarch64/1.2.7")).status).toBe(204);
+    await env.DB.prepare(
+      "INSERT INTO releases (app, target, arch, version, major, minor, patch, url, signature, notes_en, notes_sv, pub_date) VALUES ('choirbird', 'darwin', 'aarch64', '1.2.8', 1, 2, 8, 'https://nikielhard.se/downloads/choirbird/ChoirBird_1.2.8_aarch64.app.tar.gz', 'sig-c', 'n', 'n', '2026-12-15T10:00:00Z')",
+    ).run();
+    const j = (await (await call("GET", "/v1/update/choirbird/darwin/aarch64/1.2.7")).json()) as Json;
+    expect(j.version).toBe("1.2.8");
+    expect(j.url).toBe("https://nikielhard.se/downloads/choirbird/ChoirBird_1.2.8_aarch64.app.tar.gz");
+    expect(((await (await ask("aarch64", "1.2.7")).json()) as Json).version).toBe("1.3.0");
+  });
+
   it("cond_25 unknown app, target, arch or version is 400", async () => {
-    await expectError(await call("GET", "/v1/update/choirbird/darwin/aarch64/0.1.0"), 400, "bad_field");
+    await expectError(await call("GET", "/v1/update/bandbird/darwin/aarch64/0.1.0"), 400, "bad_field");
     await expectError(await call("GET", "/v1/update/conductorbird/windows/x86_64/0.1.0"), 400, "bad_field");
     await expectError(await call("GET", "/v1/update/conductorbird/darwin/arm/0.1.0"), 400, "bad_field");
     await expectError(await call("GET", "/v1/update/conductorbird/darwin/aarch64/1.0"), 400, "bad_field");

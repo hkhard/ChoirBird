@@ -1,5 +1,5 @@
-//! COND-25: ConductorBird for Mac, given out from nikielhard.se outside the
-//! App Store, updates itself.
+//! ChoirBird and ConductorBird for Mac (DESK-01, COND-25), given out from
+//! nikielhard.se outside the App Store, update themselves.
 //!
 //! 1. At start (at most once a day) or from ConductorBird > Check for
 //!    Updates…, `update_check` asks the clearinghouse
@@ -11,11 +11,14 @@
 //!    minisign signature (bound to the announced version) against
 //!    [`PUBKEY`], replaces the app and restarts it.
 //!
-//! ChoirBird, debug builds, Windows (the Store updates it) and iOS never
+//! iOS, Android, Windows (the stores update those) and debug builds never
 //! check: the commands answer "nothing" there.
 
-// Only ConductorBird for Mac uses the helpers below outside the tests.
-#![cfg_attr(not(all(target_os = "macos", feature = "conductor")), allow(dead_code))]
+// Only the Mac builds use the helpers below outside the tests.
+#![cfg_attr(
+    not(all(target_os = "macos", feature = "self-update")),
+    allow(dead_code)
+)]
 
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -66,12 +69,21 @@ pub fn offer(s: &UpdateState, version: &str, manual: bool) -> bool {
     manual || s.skipped.as_deref() != Some(version)
 }
 
+/// The app's name in the update URL: each edition has its own releases.
+pub fn app_slug() -> &'static str {
+    if cfg!(feature = "conductor") {
+        "conductorbird"
+    } else {
+        "choirbird"
+    }
+}
+
 /// The update URL; Tauri fills in `{{target}}`, `{{arch}}` and
 /// `{{current_version}}`. The notes come in the page's language.
-pub fn endpoint(server: &str, lang: &str) -> String {
+pub fn endpoint(server: &str, app: &str, lang: &str) -> String {
     let lang = if lang == "sv" { "sv" } else { "en" };
     format!(
-        "{}/v1/update/conductorbird/{{{{target}}}}/{{{{arch}}}}/{{{{current_version}}}}?lang={lang}",
+        "{}/v1/update/{app}/{{{{target}}}}/{{{{arch}}}}/{{{{current_version}}}}?lang={lang}",
         server.trim_end_matches('/')
     )
 }
@@ -98,7 +110,7 @@ fn now() -> u64 {
         .unwrap_or(0)
 }
 
-#[cfg(all(target_os = "macos", feature = "conductor"))]
+#[cfg(all(target_os = "macos", feature = "self-update"))]
 mod mac {
     use super::*;
     use tauri::{AppHandle, Emitter, Manager};
@@ -130,7 +142,7 @@ mod mac {
             st.last_check = t;
             save_state(&p, &st)?;
         }
-        let url = endpoint(&crate::choir::default_server(), &lang)
+        let url = endpoint(&crate::choir::default_server(), app_slug(), &lang)
             .parse()
             .map_err(|e: url::ParseError| e.to_string())?;
         let found = app
@@ -189,11 +201,11 @@ mod mac {
     }
 }
 
-#[cfg(all(target_os = "macos", feature = "conductor"))]
+#[cfg(all(target_os = "macos", feature = "self-update"))]
 pub use mac::Pending;
 
 /// COND-25: the update plugin, on ConductorBird for Mac in release builds.
-#[cfg(all(target_os = "macos", feature = "conductor"))]
+#[cfg(all(target_os = "macos", feature = "self-update"))]
 pub fn install_plugin(app: &tauri::App) -> tauri::Result<()> {
     use tauri::Manager;
     app.handle()
@@ -207,10 +219,10 @@ pub fn install_plugin(app: &tauri::App) -> tauri::Result<()> {
 pub fn enabled() -> bool {
     cfg!(all(
         target_os = "macos",
-        feature = "conductor",
+        feature = "self-update",
         not(debug_assertions)
     )) || std::env::var("CONDUCTORBIRD_UPDATE_DEBUG").is_ok_and(|v| v == "1")
-        && cfg!(all(target_os = "macos", feature = "conductor"))
+        && cfg!(all(target_os = "macos", feature = "self-update"))
 }
 
 /// COND-25: is there a newer ConductorBird? `manual`: from the menu (always
@@ -225,25 +237,25 @@ pub async fn update_check(
         let _ = (&app, manual, &lang);
         return Ok(None);
     }
-    #[cfg(all(target_os = "macos", feature = "conductor"))]
+    #[cfg(all(target_os = "macos", feature = "self-update"))]
     {
         mac::check(app, manual, lang).await
     }
-    #[cfg(not(all(target_os = "macos", feature = "conductor")))]
+    #[cfg(not(all(target_os = "macos", feature = "self-update")))]
     Ok(None)
 }
 
 /// COND-25: the user chose "Skip this version".
 #[tauri::command]
 pub fn update_skip(app: tauri::AppHandle, version: String) -> Result<(), String> {
-    #[cfg(all(target_os = "macos", feature = "conductor"))]
+    #[cfg(all(target_os = "macos", feature = "self-update"))]
     {
         let p = mac::state_path(&app)?;
         let mut st = load_state(&p);
         st.skipped = Some(version);
         save_state(&p, &st)
     }
-    #[cfg(not(all(target_os = "macos", feature = "conductor")))]
+    #[cfg(not(all(target_os = "macos", feature = "self-update")))]
     {
         let _ = (app, version);
         Ok(())
@@ -253,11 +265,11 @@ pub fn update_skip(app: tauri::AppHandle, version: String) -> Result<(), String>
 /// COND-25: the user chose "Update now": download, check, install, restart.
 #[tauri::command]
 pub async fn update_install(app: tauri::AppHandle) -> Result<(), String> {
-    #[cfg(all(target_os = "macos", feature = "conductor"))]
+    #[cfg(all(target_os = "macos", feature = "self-update"))]
     {
         mac::install(app).await
     }
-    #[cfg(not(all(target_os = "macos", feature = "conductor")))]
+    #[cfg(not(all(target_os = "macos", feature = "self-update")))]
     {
         let _ = app;
         Err("this build does not update itself".into())
@@ -303,10 +315,21 @@ mod cond_25 {
     #[test]
     fn cond_25_endpoint_names_the_app_and_language_for_tauri_to_fill() {
         assert_eq!(
-            endpoint("https://ch.example/", "sv"),
+            endpoint("https://ch.example/", "conductorbird", "sv"),
             "https://ch.example/v1/update/conductorbird/{{target}}/{{arch}}/{{current_version}}?lang=sv"
         );
-        assert!(endpoint("https://ch.example", "de").ends_with("?lang=en"));
+        assert!(endpoint("https://ch.example", "choirbird", "de")
+            .ends_with("/v1/update/choirbird/{{target}}/{{arch}}/{{current_version}}?lang=en"));
+    }
+
+    #[test]
+    fn desk_01_choirbird_for_mac_asks_for_its_own_releases() {
+        let want = if cfg!(feature = "conductor") {
+            "conductorbird"
+        } else {
+            "choirbird"
+        };
+        assert_eq!(app_slug(), want);
     }
 
     #[test]
@@ -332,10 +355,11 @@ mod cond_25 {
             .unwrap();
         let k = String::from_utf8(k).unwrap();
         assert!(k.starts_with("untrusted comment: minisign public key"));
-        // The plugin reads the same key from ConductorBird's config, and
-        // refuses a signature that is not bound to the announced version.
+        // The plugin reads the same key from the Mac config (both editions),
+        // and refuses a signature that is not bound to the announced
+        // version.
         let conf: serde_json::Value =
-            serde_json::from_str(include_str!("../tauri.conductor.conf.json")).unwrap();
+            serde_json::from_str(include_str!("../tauri.macos.conf.json")).unwrap();
         let u = &conf["plugins"]["updater"];
         assert_eq!(u["pubkey"], PUBKEY);
         assert_eq!(u["requireSignedVersion"], true);

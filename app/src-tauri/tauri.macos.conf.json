@@ -1,0 +1,8 @@
+{
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDlBNkVBREQ2MjU2MTJDNjMKUldSakxHRWwxcTF1bXU1V0hhWGJzN0dOcGVzUVVtS01lKzFGcU9JM1kyTk02d2l5VVY2NVVYYVAK",
+      "requireSignedVersion": true
+    }
+  }
+}
