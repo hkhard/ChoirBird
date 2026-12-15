@@ -3,7 +3,7 @@
 # (docs/mac-release.md).
 #
 #   tools/release_mac.sh --notes-en "What is new" --notes-sv "Vad som är nytt" [--dry-run]
-#   tools/release_mac.sh --publish      (after the upload)
+#   tools/release_mac.sh --publish      (only if the wait for the site was cut short)
 #
 # 1. Builds ConductorBird with tools/desktop.sh, at tauri.conf.json's
 #    version (NFR-14: the same number as TestFlight; HEAD must be tagged
@@ -15,16 +15,14 @@
 #    website download and the in-app updater use) and signs it with the
 #    update key (~/.tauri/conductorbird-updater.key, password in the
 #    Keychain item "conductorbird-updater-key"), bound to the version.
-# 4. Puts it in the site repo's downloads/conductorbird/ (SITE_DIR, default
-#    ~/dev/nikielhard). That folder is ignored by git: builds are never
-#    committed. The older builds there are removed. SITE_UPLOAD, if set, is
-#    a command that gets the folder and copies it to the server; without
-#    it the script stops and you upload the folder yourself, then run
-#    `--publish`.
-# 5. --publish (or straight after SITE_UPLOAD): waits until nikielhard.se
-#    serves the file at full size, and only then tells the clearinghouse: a
-#    row in D1 `releases` (`wrangler d1 execute --remote`), so no Mac is
-#    offered a file that is not there yet.
+# 4. Puts it in the site repo (SITE_DIR, default ~/dev/nikielhard) under
+#    downloads/conductorbird/, in git, as the only build there: the older
+#    one is git rm'd in the same commit. Commits by path and pushes (Plesk
+#    deploys on push).
+# 5. Waits until nikielhard.se serves the file at full size, and only then
+#    tells the clearinghouse: a row in D1 `releases` (`wrangler d1 execute
+#    --remote`), so no Mac is offered a file that is not there yet.
+#    `--publish` redoes just this step.
 #
 # --dry-run builds, signs and packs, but uploads nothing and changes no
 # server. ALLOW_DEV_SIGN=1 lets a build without a Developer ID through, for
@@ -132,32 +130,39 @@ if [ "$dry" = 1 ]; then
   exit 0
 fi
 
-# 4. On the website. The builds are not in git: they sit in the site
-#    repo's ignored downloads/ folder and are uploaded from there.
+# 4. On the website, in git: the site repo (SITE_DIR, default
+#    ~/dev/nikielhard) holds exactly one build in downloads/conductorbird/.
+#    The older one is removed in the same commit, then the site is pushed
+#    (Plesk deploys on push).
 dest="$site/downloads/conductorbird"
-git -C "$site" check-ignore -q downloads/conductorbird/x ||
-  { echo "downloads/ must be ignored in $site/.gitignore (the builds stay out of git)" >&2; exit 1; }
 mkdir -p "$dest"
-for old in "$dest"/ConductorBird_*.app.tar.gz; do
-  [ -e "$old" ] || continue
-  [ "$(basename "$old")" = "$name" ] && continue
-  rm -f -- "$old"
-done
+(
+  cd "$site"
+  for old in downloads/conductorbird/ConductorBird_*.app.tar.gz; do
+    [ -e "$old" ] || continue
+    [ "$(basename "$old")" = "$name" ] && continue
+    git rm -q --ignore-unmatch -- "$old"
+    rm -f -- "$old"
+  done
+)
 cp "$out/$name" "$dest/$name"
 # The download page links to this file (always the newest).
 printf '{"version":"%s","file":"%s","arch":"%s"}\n' "$version" "$name" "$arch" >"$dest/latest.json"
-# What --publish needs after the upload.
+# What --publish needs if the wait below is cut short.
 {
   printf 'version=%q\narch=%q\nname=%q\nsize=%q\n' "$version" "$arch" "$name" "$size"
   printf 'notes_en=%q\nnotes_sv=%q\n' "$notes_en" "$notes_sv"
 } >"$out/release.env"
-if [ -n "${SITE_UPLOAD:-}" ]; then
-  # A command that copies the folder to /downloads/conductorbird/ on the site.
-  "$SITE_UPLOAD" "$dest"
-else
-  echo "now upload $dest to nikielhard.se/downloads/conductorbird/, then run: $0 --publish"
-  exit 0
-fi
+(
+  cd "$site"
+  git add -- "downloads/conductorbird/$name" downloads/conductorbird/latest.json
+  git commit -q -m "ConductorBird $version for Mac ($arch), the only build kept (COND-25)" -- downloads/conductorbird
+  # Exactly one build is tracked.
+  n=$(git ls-files 'downloads/conductorbird/ConductorBird_*.app.tar.gz' | wc -l | tr -d ' ')
+  [ "$n" = 1 ] || { echo "site repo tracks $n builds, expected 1" >&2; exit 1; }
+  git pull -q --rebase --autostash
+  git push -q
+)
 fi
 url="$base_url/$name"
 echo "waiting for $url"
