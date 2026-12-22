@@ -49,7 +49,7 @@ def blocks(app: str, lang_heading: str) -> dict:
 def license_terms(app: str) -> str:
     if app != "conductor":
         return ""
-    return "The conductor plan is sold by Nikiel Hård through Stripe on nikielhard.se, not through the Microsoft Store."
+    return "The conductor plan is sold by Nikiel Hård and paid through Stripe, not through the Microsoft Store."
 
 
 def main() -> None:
