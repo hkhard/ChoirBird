@@ -23,7 +23,7 @@
   import ConductorRow from './ConductorRow.svelte'
   import { onConductor, conductorMenu, type ConductorAction } from './conductor.svelte'
   import About from './About.svelte'
-  import { t, pickerAccept, android as androidApp } from './i18n.svelte'
+  import { t, pickerAccept, android as androidApp, desktop } from './i18n.svelte'
   import { choirError } from './choirError'
   import { ask, choose, confirmBox, primeKeyboard } from './prompts.svelte'
   import { offerUpdate } from './update.svelte'
@@ -1395,8 +1395,11 @@
       <p>{t('first.body')}</p>
       <ul class="how">
         <li><button class="linklike" onclick={() => fileInput?.click()}>{t('first.import')}</button></li>
-        {#if t('first.share')}<li>{t('first.share')}</li>{/if}
-        {#if t('first.files')}<li>{t('first.files', { device: phoneSize ? 'iPhone' : 'iPad' })}</li>{/if}
+        {#if !desktop}
+          <!-- Mac and Windows have no AirDrop share sheet or Files app. -->
+          <li>{t('first.share')}</li>
+          <li>{t('first.files', { device: phoneSize ? 'iPhone' : 'iPad' })}</li>
+        {/if}
       </ul>
       {#if demo}
         <button class="trycard" onclick={() => demo && onopen(demo)}>
