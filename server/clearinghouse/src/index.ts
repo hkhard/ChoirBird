@@ -30,7 +30,7 @@ import { sendMail, signInMail, type MailEnv } from "./mail";
 import { bundleStore, type BundleStore } from "./store";
 import { PLATFORMS, sendWake, type Platform, type PushEnv } from "./push";
 
-/** COND-15: STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET are wrangler
+/** COND-15: STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET are Worker
  *  secrets; the price ids are vars (docs/stripe.md). */
 export interface Env extends StripeVars, MailEnv, PushEnv {
   DB: D1Database;
@@ -56,7 +56,7 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const PUBKEY_RE = /^[A-Za-z0-9_-]{43}$/;
 
 // Not exported: the Workers runtime refuses named exports from the main
-// module that are not handlers (wrangler dev failed to start).
+// module that are not handlers (the dev server failed to start).
 const INVITE_DAYS = 14;
 const MAX_FAILURES = 5;
 const MAX_BUNDLE_BYTES = 100 * 1024 * 1024;

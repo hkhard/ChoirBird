@@ -3,7 +3,7 @@
 // app wakes briefly and serves the set peer to peer. A push carries only
 // ids (choir, set), never score content.
 //
-// Secrets (wrangler secret put, never in git):
+// Secrets (cf workers secrets update, never in git):
 //   APNS_KEY      the .p8 key (PEM text), APNS_KEY_ID, APNS_TEAM_ID
 //   FCM_SERVICE_ACCOUNT  the Firebase service account JSON
 // Without them a platform is skipped.

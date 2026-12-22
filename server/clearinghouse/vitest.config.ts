@@ -1,4 +1,4 @@
-import { cloudflareTest, readD1Migrations } from "@cloudflare/vitest-pool-workers";
+import { cloudflareTest, readD1Migrations } from "@cloudflare/vitest-plugin";
 import { defineConfig } from "vitest/config";
 
 // COND-20: throwaway push signing keys, made per test run (never real ones).
@@ -14,7 +14,7 @@ export default defineConfig({
   plugins: [
     cloudflareTest(async () => ({
       main: "./src/index.ts",
-      wrangler: { configPath: "./wrangler.jsonc" },
+      config: true,
       miniflare: {
         // The live Worker has no R2 (KV only); tests cover both stores.
         r2Buckets: ["BUNDLES"],

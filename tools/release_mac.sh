@@ -23,8 +23,8 @@
 #    one is git rm'd in the same commit. Commits by path and pushes (Plesk
 #    deploys on push).
 # 5. Waits until nikielhard.se serves the file at full size, and only then
-#    tells the clearinghouse: a row in D1 `releases` (`wrangler d1 execute
-#    --remote`), so no Mac is offered a file that is not there yet.
+#    tells the clearinghouse: a row in D1 `releases` (`cf d1 query`),
+#    so no Mac is offered a file that is not there yet.
 #    `--publish` redoes just this step.
 #
 # --dry-run builds, signs and packs, but uploads nothing and changes no
@@ -188,7 +188,10 @@ done
 q() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/''/g")"; }
 IFS=. read -r maj min pat <<<"$version"
 sql="INSERT OR REPLACE INTO releases (app, target, arch, version, major, minor, patch, url, signature, notes_en, notes_sv, pub_date) VALUES ($(q "$slug"), 'darwin', $(q "$arch"), $(q "$version"), $maj, $min, $pat, $(q "$url"), $(q "$sig"), $(q "$notes_en"), $(q "$notes_sv"), $(q "$(date -u +%Y-%m-%dT%H:%M:%SZ)"));"
-(cd server/clearinghouse && npx wrangler d1 execute choirbird-clearinghouse --remote --command "$sql" >/dev/null)
-server=$(sed -n 's/.*"PUBLIC_URL": "\(.*\)".*/\1/p' server/clearinghouse/wrangler.jsonc)
+conf=server/clearinghouse/cloudflare.config.ts
+db=$(sed -n 's/.*bindings\.d1(.*id: "\([^"]*\)".*/\1/p' "$conf")
+[ -n "$db" ] || { echo "no D1 id in $conf" >&2; exit 1; }
+(cd server/clearinghouse && npx cf d1 query "$db" --sql "$sql" >/dev/null)
+server=$(sed -n 's/.*PUBLIC_URL: bindings\.text("\([^"]*\)").*/\1/p' "$conf")
 code=$(curl -s -o /dev/null -w '%{http_code}' "$server/v1/update/$slug/darwin/$arch/0.0.1")
 echo "published $App $version: $url (clearinghouse answers $code to an old version)"
