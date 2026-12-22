@@ -499,9 +499,17 @@ mod tests {
 
     /// Loopback addresses: two nodes on one machine (CI has no LAN peer).
     fn loopback(n: &Node) -> EndpointAddr {
-        let a = n.addr();
-        let port = a.ip_addrs().next().map(|s| s.port()).unwrap();
-        EndpointAddr::new(a.id).with_ip_addr(([127, 0, 0, 1], port).into())
+        // The port the IPv4 socket is bound to. Not the first address in
+        // `addr()`: a router's port mapping (UPnP) is listed there too, with
+        // the router's own port, where nothing listens on this machine.
+        let ep = n.router.endpoint();
+        let port = ep
+            .bound_sockets()
+            .iter()
+            .find(|s| s.is_ipv4())
+            .map(|s| s.port())
+            .unwrap();
+        EndpointAddr::new(ep.id()).with_ip_addr(([127, 0, 0, 1], port).into())
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -549,6 +557,31 @@ mod tests {
         for n in [phone, alto, stranger] {
             n.shutdown().await.unwrap();
         }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn cond_20_loopback_is_the_bound_port_not_a_routers() {
+        let dir = tempfile::tempdir().unwrap();
+        let (phone, member) = pair(dir.path()).await;
+        // What a router's port mapping looks like: a public address with the
+        // router's own port, sorted before the local ones.
+        let router = ([1, 2, 3, 4], 9).into();
+        phone.router.endpoint().add_external_addr(router).await;
+        // The endpoint updates its address list in the background.
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !phone.addr().ip_addrs().any(|a| *a == router) {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap();
+        let bound = phone.router.endpoint().bound_sockets();
+        let dialled = *loopback(&phone).ip_addrs().next().unwrap();
+        assert!(bound
+            .iter()
+            .any(|s| s.is_ipv4() && s.port() == dialled.port()));
+        phone.shutdown().await.unwrap();
+        member.shutdown().await.unwrap();
     }
 
     #[tokio::test(flavor = "multi_thread")]
