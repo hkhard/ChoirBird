@@ -4186,11 +4186,21 @@ const H = Number(process.env.H || 1133)
     // Pages 1, 2 (ahead) and later 3 get drawn while idle.
     await p3.waitForFunction(() => window.__renders >= 3, null, { timeout: 15000 })
     await p3.waitForTimeout(800)
-    const before = await p3.evaluate(() => window.__renders)
+    // Counted inside the page, 50 ms after page 2 shows. Asked from here, a
+    // busy machine answers late and also counts page 4, which the reader
+    // rightly draws ahead (at least 360 ms) after the turn.
+    const before = await p3.evaluate(() => {
+      window.__turned = new Promise((done) => {
+        const look = () => {
+          if (/^2\s*\//.test(document.querySelector('.pageno')?.textContent ?? '')) setTimeout(() => done(window.__renders), 50)
+          else requestAnimationFrame(look)
+        }
+        look()
+      })
+      return window.__renders
+    })
     await p3.click('button.pageturn.right')
-    await p3.waitForFunction(() => /^2\s*\//.test(document.querySelector('.pageno')?.textContent ?? ''))
-    await p3.waitForTimeout(50)
-    const during = await p3.evaluate(() => window.__renders)
+    const during = await p3.evaluate(() => window.__turned)
     if (during !== before) throw new Error(`turn rendered ${during - before} page(s) instead of using the drawn-ahead one`)
     // The page shown is page 2 (not a stale bitmap of page 1).
     const label = await p3.locator('.sheet canvas').first().getAttribute('aria-label')
