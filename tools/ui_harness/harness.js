@@ -4186,20 +4186,21 @@ const H = Number(process.env.H || 1133)
     // Pages 1, 2 (ahead) and later 3 get drawn while idle.
     await p3.waitForFunction(() => window.__renders >= 3, null, { timeout: 15000 })
     await p3.waitForTimeout(800)
-    const before = await p3.evaluate(() => window.__renders)
-    // Turned and counted inside the page: about 0.4 s after the turn page 4
-    // is drawn ahead, and on a busy machine a count from out here came
-    // after that and blamed the turn for it.
-    const during = await p3.evaluate(async () => {
-      document.querySelector('button.pageturn.right').click()
-      const end = performance.now() + 15000
-      while (!/^2\s*\//.test(document.querySelector('.pageno')?.textContent ?? '')) {
-        if (performance.now() > end) throw new Error('the page did not turn')
-        await new Promise((r) => requestAnimationFrame(r))
-      }
-      await new Promise((r) => setTimeout(r, 50))
+    // Counted inside the page, 50 ms after page 2 shows. Asked from here, a
+    // busy machine answers late and also counts page 4, which the reader
+    // rightly draws ahead (at least 360 ms) after the turn.
+    const before = await p3.evaluate(() => {
+      window.__turned = new Promise((done) => {
+        const look = () => {
+          if (/^2\s*\//.test(document.querySelector('.pageno')?.textContent ?? '')) setTimeout(() => done(window.__renders), 50)
+          else requestAnimationFrame(look)
+        }
+        look()
+      })
       return window.__renders
     })
+    await p3.click('button.pageturn.right')
+    const during = await p3.evaluate(() => window.__turned)
     if (during !== before) throw new Error(`turn rendered ${during - before} page(s) instead of using the drawn-ahead one`)
     // The page shown is page 2 (not a stale bitmap of page 1).
     const label = await p3.locator('.sheet canvas').first().getAttribute('aria-label')

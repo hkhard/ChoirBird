@@ -25,7 +25,7 @@ Screenshots: `OUT=... bash tools/ui_harness/run.sh winstore` (and with
 | Visibility | Public, discoverable |
 | Age rating (IARC questionnaire) | Category "Utility, productivity, communication or other". No violence, sex, language, drugs, gambling. Shares no user content publicly. ConductorBird: "users can interact or exchange content" Yes (the conductor sends setlists and notes to their own choir; not public). Location: No. Purchases: ConductorBird Yes, outside the Store (digital, the conductor plan) |
 | Product declarations | Not accessible on Xbox. No "depends on Store-managed installs". Leave "customers can make backups to OneDrive" on |
-| System requirements | Minimum Windows 10 version 1809 (17763), x64 or Arm64, 4 GB memory recommended. Internet: ChoirBird none; ConductorBird for sign-in, choirs and the plan |
+| System requirements | Minimum Windows 10 version 2004 (19041), x64 or Arm64, 4 GB memory recommended. Internet: ChoirBird none; ConductorBird for sign-in, choirs and the plan |
 | Copyright | © 2026 Hans Kästel Hård |
 | Support contact | choirbird-support@nikielhard.se |
 | Developed by | Hans Kästel Hård |
@@ -223,25 +223,34 @@ Första versionen av ChoirBird för Windows.
 | Privacy policy URL | https://nikielhard.se/en/conductorbird/privacy |
 | Website | https://nikielhard.se/en/conductorbird |
 | Swedish privacy policy / website | https://nikielhard.se/se/conductorbird/privacy, https://nikielhard.se/se/conductorbird |
-| Additional license terms | "The conductor plan is sold by Nikiel Hård through Stripe on nikielhard.se, not through the Microsoft Store." |
+| Additional license terms | "The conductor plan is sold by Nikiel Hård and paid through Stripe, not through the Microsoft Store." |
 
-Store policy 10.8.2 lets a non-game app sell digital content with its own
-payment system; say so plainly in the description and the notes.
+Store policies 10.8.1 and 10.8.6 let a non-game PC app sell digital content
+and subscriptions with its own payment system; say so plainly in the
+description and the notes.
+
+**In the public fields below, name ChoirBird only as an app in the Microsoft
+Store (it is listed there), and never name other platforms, their stores or
+our website.** Certification failed on 2026-12-22 under 10.1.5 ("promotes
+acquiring software outside the Store", found: "ChoirBird - product
+description"). `python3 tools/store/check_text.py --ms` checks this.
 
 ### Notes for certification
 
 ```
-ConductorBird is the conductor's desktop edition of ChoirBird, built with Tauri 2 (Rust and the system WebView2).
+Changes since the last review (policy 10.1.5): the product description, short description and features no longer point to software outside the Microsoft Store. ChoirBird, our free companion app for singers, is mentioned once and is distributed through the Microsoft Store (Store ID 9NVN3WZWJFBQ, https://apps.microsoft.com/detail/9NVN3WZWJFBQ). Please also process the restricted capability request (10.6.3), explained below.
+
+ConductorBird is a desktop app for choir conductors, built with Tauri 2 (Rust and the system WebView2).
 
 How to test without an account: the library, the reader, playback, the note editor and the member register (Conductor > Member Register, Ctrl+Shift+M) all work without signing in. Folder choirs (Conductor > Manage Choirs > New choir through a shared folder) also need no account.
 
 Sign-in: Settings > Account and plan > enter any email address you can read; a 6-digit code is emailed. A new account gets a 90-day trial of the conductor plan with no payment details.
 
-Payments: the conductor plan (EUR 9.95 a month or EUR 95 a year, tax included) is a digital subscription sold through Stripe Checkout in the user's browser, as Store policy 10.8.2 allows for non-game apps. There are no Microsoft Store in-app purchases.
+Payments: the conductor plan (EUR 9.95 a month or EUR 95 a year, tax included) is a digital subscription sold through Stripe Checkout in the user's browser, as Store policies 10.8.1 and 10.8.6 allow for non-game apps. There are no Microsoft Store in-app purchases.
 
 Restricted capabilities:
 - runFullTrust: ConductorBird is a full-trust desktop (Win32) app packaged as MSIX.
-- unvirtualizedResources: the conductor's library and member register live in %APPDATA%\se.nikielhard.conductorbird. The same app is also offered as a direct download, and both must use the same data, so it is not virtualized. It is kept on uninstall on purpose, so a conductor never loses their choir's register.
+- unvirtualizedResources: the conductor's library and member register live in %APPDATA%\se.nikielhard.conductorbird. With write virtualization on, Windows would delete them when the app is uninstalled, and the conductor would lose their choir's register. Conductors who already use our own installer's version also keep the same data when they move to the Store version.
 
 Personal data: the member register (names and contact details of the conductor's choir members) is stored only on the conductor's own computers and in a private folder they choose. It is never sent to our server.
 ```
@@ -251,13 +260,13 @@ Personal data: the member register (names and contact details of the conductor's
 **Short description**
 
 ```
-For choir conductors: send setlists, instructions and rehearsal notes straight to your singers' phones, and keep your choir's member register. Your singers practise with the free ChoirBird.
+For choir conductors: send setlists, instructions and rehearsal notes straight to your singers' phones, and keep your choir's member register.
 ```
 
 **Description**
 
 ```
-ConductorBird is for the person who leads the choir. Prepare the music on your computer and send it to your singers, who get it in the free ChoirBird app on their iPhone, iPad, Android phone or computer.
+ConductorBird is for the person who leads the choir. Prepare the music on your computer and send it to your singers, who get it on their own devices.
 
 SEND TO THE CHOIR
 • Put together the setlist for the next rehearsal or concert and send it to the choir in one go.
@@ -267,7 +276,7 @@ SEND TO THE CHOIR
 
 YOUR SINGERS JOIN IN SECONDS
 • Invite by email with a code, or show the rehearsal code and QR code on the screen at rehearsal.
-• Every singer practises with ChoirBird: every voice on its own line, slower tempo, loops, My part and Without me.
+• Your singers use ChoirBird, our free companion app, available in the Microsoft Store.
 
 THE MEMBER REGISTER
 • Everyone in your choir with part (S1 to B2), phone, email, address, birthday and notes.
@@ -284,7 +293,7 @@ SEVERAL COMPUTERS, ONE ACCOUNT
 • Sign in with your email on your laptop and your desktop. Settings and the library follow you through a folder you choose.
 
 PRICE
-ConductorBird is a free download. Folder choirs (through a shared Dropbox, OneDrive or Google Drive folder) and the member register work without a plan. Sending through our server needs the conductor plan: 90 days free, then EUR 9.95 a month or EUR 95 a year, tax included. The plan is sold by Nikiel Hård through Stripe on nikielhard.se, not through the Microsoft Store. 30-day refund.
+ConductorBird is a free download. Folder choirs (through a shared Dropbox, OneDrive or Google Drive folder) and the member register work without a plan. Sending through our server needs the conductor plan: 90 days free, then EUR 9.95 a month or EUR 95 a year, tax included. The plan is sold by Nikiel Hård and paid through Stripe, not through the Microsoft Store. 30-day refund.
 
 In English and Swedish. ConductorBird is free software under the GNU AGPL-3.0.
 ```
@@ -325,13 +334,13 @@ The first version of ConductorBird in the Microsoft Store.
 **Short description**
 
 ```
-För körledare: skicka repertoarlistor, instruktioner och repetitionsanteckningar direkt till sångarnas telefoner, och håll körens medlemsregister. Sångarna övar med gratisappen ChoirBird.
+För körledare: skicka repertoarlistor, instruktioner och repetitionsanteckningar direkt till sångarnas telefoner, och håll körens medlemsregister.
 ```
 
 **Description**
 
 ```
-ConductorBird är för den som leder kören. Förbered musiken på datorn och skicka den till sångarna, som får den i gratisappen ChoirBird på iPhone, iPad, Android eller datorn.
+ConductorBird är för den som leder kören. Förbered musiken på datorn och skicka den till sångarna, som får den på sina egna enheter.
 
 SKICKA TILL KÖREN
 • Sätt ihop repertoarlistan för nästa repetition eller konsert och skicka den till kören på en gång.
@@ -341,7 +350,7 @@ SKICKA TILL KÖREN
 
 SÅNGARNA ÄR MED PÅ NÅGRA SEKUNDER
 • Bjud in med e-post och en kod, eller visa repetitionskoden och QR-koden på skärmen på repetitionen.
-• Varje sångare övar med ChoirBird: varje stämma för sig, lägre tempo, slingor, Min stämma och Utan mig.
+• Sångarna använder ChoirBird, vår kostnadsfria app för körsångare, som finns i Microsoft Store.
 
 MEDLEMSREGISTRET
 • Alla i kören med stämma (S1 till B2), telefon, e-post, adress, födelsedag och anteckningar.
@@ -358,7 +367,7 @@ FLERA DATORER, ETT KONTO
 • Logga in med din e-post på bärbara och stationära datorn. Inställningar och bibliotek följer med via en mapp som du väljer.
 
 PRIS
-ConductorBird är gratis att ladda ner. Mappkörer (via en delad mapp i Dropbox, OneDrive eller Google Drive) och medlemsregistret fungerar utan abonnemang. Att skicka via vår server kräver dirigentabonnemanget: 90 dagar gratis, sedan 9,95 euro i månaden eller 95 euro om året, moms ingår. Abonnemanget säljs av Nikiel Hård via Stripe på nikielhard.se, inte via Microsoft Store. 30 dagars ångerrätt med pengarna tillbaka.
+ConductorBird är gratis att ladda ner. Mappkörer (via en delad mapp i Dropbox, OneDrive eller Google Drive) och medlemsregistret fungerar utan abonnemang. Att skicka via vår server kräver dirigentabonnemanget: 90 dagar gratis, sedan 9,95 euro i månaden eller 95 euro om året, moms ingår. Abonnemanget säljs av Nikiel Hård och betalas via Stripe, inte via Microsoft Store. 30 dagars ångerrätt med pengarna tillbaka.
 
 På svenska och engelska. ConductorBird är fri programvara under GNU AGPL-3.0.
 ```
