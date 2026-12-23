@@ -332,7 +332,7 @@
         <h4>{t('cond.invite')}</h4>
         <div class="grid">
           <label>{t('cond.memberName')} <input bind:value={inv.name} /></label>
-          <label>{t('cond.part')} <input bind:value={inv.part} placeholder="Alt 1" /></label>
+          <label>{t('cond.part')} <input bind:value={inv.part} placeholder={t('cond.partPh')} /></label>
           <label>{t('cond.email')} <input bind:value={inv.email} type="email" /></label>
           <fieldset>
             <legend>{t('cond.factor')}</legend>
@@ -418,7 +418,7 @@
       <!-- COND-11: the room's QR code: just your name and part. -->
       <p class="hint" role="note">{t('choir.passHint')}</p>
       <label>{t('cond.memberName')} <input bind:value={pj.name} autocomplete="name" /></label>
-      <label>{t('cond.part')} <input bind:value={pj.part} placeholder="Alt 1" /></label>
+      <label>{t('cond.part')} <input bind:value={pj.part} placeholder={t('cond.partPh')} /></label>
       <div class="row"><button class="primary" disabled={busy || !pj.name.trim()} onclick={passJoin}>{t('choir.joinBtn')}</button></div>
     {:else}
       <label>{t('choir.secret')} <input bind:value={secret} autocomplete="one-time-code" /></label>
@@ -439,7 +439,7 @@
           <label>{t('choir.folderLabel')} <input bind:value={fj.folder} placeholder={t('choir.folderPh')} class="wide" /></label>
         {/if}
         <label>{t('cond.memberName')} <input bind:value={fj.name} autocomplete="name" /></label>
-        <label>{t('cond.part')} <input bind:value={fj.part} placeholder="Alt 1" /></label>
+        <label>{t('cond.part')} <input bind:value={fj.part} placeholder={t('cond.partPh')} /></label>
       </div>
       <div class="row">
         <button class="primary" disabled={busy || !fj.folder.trim() || !fj.name.trim()} onclick={joinFolder}>{t('choir.folderJoinBtn')}</button>
