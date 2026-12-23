@@ -1185,7 +1185,9 @@ describe("COND-16 sign in by email, devices, seats and score admins", () => {
       .bind(PUBKEY, await sha256Hex(key))
       .run();
     const mig = env.TEST_MIGRATIONS.find((x) => x.name.startsWith("0007"))!;
-    for (const q of mig.queries.filter((q) => /^\s*(INSERT INTO devices|UPDATE conductors)/.test(q))) {
+    // The queries keep the comment lines above them.
+    const queries = mig.queries.map((q) => q.replace(/^(\s*--.*\n)+/, ""));
+    for (const q of queries.filter((q) => /^\s*(INSERT INTO devices|UPDATE conductors)/.test(q))) {
       // The test database already has the other conductors' rows.
       await env.DB.prepare(q.replace("FROM conductors;", "FROM conductors WHERE id = 'old1';").replace("FROM conductors", "FROM conductors WHERE id = 'old1'")).run();
     }
@@ -1641,7 +1643,7 @@ describe("COND-16 mail through Resend", () => {
 });
 
 // COND-25: ConductorBird for Mac asks for the newest release. Releases are
-// rows the release script (tools/release_mac.sh) writes with wrangler.
+// rows the release script (tools/release_mac.sh) writes with cf.
 describe("COND-25 Mac updates", () => {
   const add = (version: string, arch = "aarch64", url = `https://nikielhard.se/downloads/conductorbird/ConductorBird_${version}_${arch}.app.tar.gz`) =>
     env.DB.prepare(

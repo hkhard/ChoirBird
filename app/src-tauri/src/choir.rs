@@ -2169,7 +2169,7 @@ pub async fn conductor_unpublish(setlist: String, app: tauri::AppHandle) -> Resu
 }
 
 /// COND-04..08 end to end: the real HTTP transport against a running
-/// clearinghouse (`tools/choir_e2e.sh` starts `wrangler dev`). Skipped
+/// clearinghouse (`tools/choir_e2e.sh` starts `cf dev`). Skipped
 /// unless `CHOIRBIRD_E2E_SERVER` and `CHOIRBIRD_E2E_CODE` are set.
 #[cfg(all(test, feature = "conductor"))]
 mod cond_e2e {

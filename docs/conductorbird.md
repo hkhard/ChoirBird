@@ -286,7 +286,7 @@ headings. An open setlist shows its choir above its name.
 | HTTP transport (ureq), commands, edition | `app/src-tauri/src/choir.rs` |
 | ConductorBird panels, member join, gating | `app/ui/src/lib/Choir*.svelte` |
 | Member register (COND-23) | `crates/choir/src/register.rs`, `app/src-tauri/src/register.rs`, `app/ui/src/lib/Members.svelte` |
-| Worker | `server/clearinghouse` (TypeScript, Wrangler, D1, R2, Vitest) |
+| Worker | `server/clearinghouse` (TypeScript, `cf`, D1, R2, Vitest) |
 
 ## Editions
 

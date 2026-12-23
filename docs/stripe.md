@@ -101,7 +101,7 @@ In the Stripe sandbox "NikielHard sandbox" (test mode, never live):
   Payments).
 - Prices (tax inclusive, EUR): monthly `price_1Uhs1XKPtdNrwG5CKoP3efaZ`
   (€9.95/month), yearly `price_1Uhs1YKPtdNrwG5C3KQFbdN3` (€95/year). They are
-  the vars in `server/clearinghouse/wrangler.jsonc`.
+  the vars in `server/clearinghouse/cloudflare.config.ts`.
 
 Local end-to-end run:
 
@@ -132,8 +132,8 @@ npm run dev
 4. **Secrets in the Worker** (never in git, never in chat):
    ```sh
    cd server/clearinghouse
-   npx wrangler secret put STRIPE_SECRET_KEY      # sk_test_... now, sk_live_... later
-   npx wrangler secret put STRIPE_WEBHOOK_SECRET  # whsec_... of step 3
+   npx cf workers secrets update STRIPE_SECRET_KEY --worker choirbird-clearinghouse --type secret_text      # sk_test_... now, sk_live_... later
+   npx cf workers secrets update STRIPE_WEBHOOK_SECRET --worker choirbird-clearinghouse --type secret_text  # whsec_... of step 3
    ```
    Prefer a restricted key with write access to Checkout Sessions and
    Customer portal sessions only.
@@ -142,9 +142,9 @@ npm run dev
    The plan should say "Monthly plan. Renews ...". Developers > Webhooks
    shows each delivery and our answer.
 6. **Switch to live:** recreate the product and the two prices in live mode
-   (same tax code), put the live price ids in `wrangler.jsonc`, add the live
-   webhook endpoint (step 3 in live mode), `wrangler secret put` the live
-   `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET`, then `npx wrangler deploy`.
+   (same tax code), put the live price ids in `cloudflare.config.ts`, add the live
+   webhook endpoint (step 3 in live mode), set (as in step 4) the live
+   `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET`, then `npx cf deploy`.
    **Done 2026-12-13:** live prices `price_1UmA623vrCG677sNcdtJccBw` (monthly)
    and `price_1UmA613vrCG677sNLbpXzXrF` (yearly) are deployed, and
    `POST /v1/checkout` returns a `cs_live_` Checkout link for both plans.
@@ -169,11 +169,11 @@ npm run dev
       Checkout Sessions, Customer portal, Refunds and Subscriptions, read
       access to Invoices (invoice payments); that is every call in
       `src/stripe.ts` and `src/index.ts`. Or use the live secret key.
-   6. In `server/clearinghouse`: `npx wrangler secret put STRIPE_SECRET_KEY`
-      (the live `rk_live_...`) and `npx wrangler secret put
-      STRIPE_WEBHOOK_SECRET` (the live `whsec_...`); put the two live price
-      ids in `wrangler.jsonc` (`STRIPE_PRICE_MONTHLY`, `STRIPE_PRICE_YEARLY`),
-      `npm test`, `npx wrangler deploy`, commit `wrangler.jsonc`.
+   6. In `server/clearinghouse`: set `STRIPE_SECRET_KEY` (the live
+      `rk_live_...`) and `STRIPE_WEBHOOK_SECRET` (the live `whsec_...`) as in
+      step 4; put the two live price
+      ids in `cloudflare.config.ts` (`STRIPE_PRICE_MONTHLY`, `STRIPE_PRICE_YEARLY`),
+      `npm test`, `npx cf deploy`, commit `cloudflare.config.ts`.
    7. Buy one monthly plan with a real card from ConductorBird, check the
       webhook delivery and that the plan shows, then cancel within 30 days
       in the app to check the refund.

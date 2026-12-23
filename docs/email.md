@@ -2,14 +2,14 @@
 
 ConductorBird signs in by email: the clearinghouse Worker mails a link and a
 6-digit code from `no-reply@nikielhard.se` with **Cloudflare Email Service**
-(Email Sending, `send_email` binding `EMAIL` in `server/clearinghouse/wrangler.jsonc`).
+(Email Sending, `send_email` binding `EMAIL` in `server/clearinghouse/cloudflare.config.ts`).
 No API key or secret: the binding is the credential. Design and decisions:
 `docs/plans/cond-16-sign-in.md`; API: `docs/conductorbird.md`.
 
 ## What was set up (2026-12-01)
 
-- `npx wrangler@latest email sending enable nikielhard.se` (wrangler 4.170,
-  Node 22+; the repo's wrangler 4.86 cannot read the settings). Cloudflare
+- `npx wrangler@latest email sending enable nikielhard.se` (before
+  the move to `cf`). Cloudflare
   added these DNS records to the nikielhard.se zone itself:
   - `cf-bounce.nikielhard.se` MX `route1/2/3.mx.cloudflare.net` and TXT
     `v=spf1 include:_spf.mx.cloudflare.net ~all` (return path, SPF),
@@ -24,8 +24,8 @@ No API key or secret: the binding is the credential. Design and decisions:
 Check the state at any time:
 
 ```sh
-npx wrangler@latest email sending settings nikielhard.se
-npx wrangler@latest email sending dns get nikielhard.se
+npx cf email-sending subdomains list --zone nikielhard.se
+npx cf email-sending subdomains dns get <subdomain-id> --zone nikielhard.se   # id from the list
 ```
 
 ## Owner steps
@@ -37,7 +37,7 @@ None are required: no dashboard click was needed. Optional:
    in the inbox (not spam), that the sender shows "ConductorBird
    <no-reply@nikielhard.se>", and that Gmail's "Show original" says
    `SPF: PASS`, `DKIM: PASS`, `DMARC: PASS`.
-2. If mails do not arrive: `npx wrangler tail choirbird-clearinghouse` and
+2. If mails do not arrive: `npx cf observability tail --worker choirbird-clearinghouse` and
    ask for a link again; a line `mail: E_...` names the reason
    (`E_SENDER_NOT_VERIFIED`, `E_RECIPIENT_NOT_ALLOWED`: sending is not
    enabled for the domain; `E_RATE_LIMIT_EXCEEDED`: wait). The app always
@@ -61,5 +61,5 @@ None are required: no dashboard click was needed. Optional:
 On the Cloudflare Workers Free plan, Email Sending only delivers to verified
 destination addresses (Email Routing → Destination addresses). Other
 recipients fail with `E_RECIPIENT_PLAN_RESTRICTED`, visible only in
-`npx wrangler tail` (the API still answers ok). Real customers need Workers
+`npx cf observability tail --worker choirbird-clearinghouse` (the API still answers ok). Real customers need Workers
 Paid ($5/month, 3,000 mails included) or another provider.

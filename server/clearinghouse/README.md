@@ -23,13 +23,16 @@ The API contract is in [`docs/conductorbird.md`](../../docs/conductorbird.md)
 
 ## Setup
 
-Node 22 or newer (Wrangler 4 and the Vitest pool need it).
+Node 22.19 or newer (`cf`, Wrangler and the Vitest plugin need it). The
+Cloudflare CLI is `cf`, configured in `cloudflare.config.ts`. Wrangler stays
+a dev dependency only because `cf dev`, `cf build` and `cf deploy` use it as
+the bundler; do not call it directly.
 
 ```sh
 cd server/clearinghouse
 npm ci
 cp .dev.vars.example .dev.vars   # local secrets; .dev.vars is git-ignored
-npm run dev                      # applies migrations locally, then wrangler dev --local
+npm run dev                      # applies migrations locally, then cf dev
 npm test                         # Vitest in workerd with Miniflare D1 + R2
 npx tsc --noEmit
 ```
@@ -55,15 +58,16 @@ secret; the product owner's copy is in `~/.choirbird/registration-code`
 ## Deploy (operator only)
 
 ```sh
-npx wrangler login
-npx wrangler d1 create choirbird-clearinghouse    # database_id into wrangler.jsonc
-npx wrangler kv namespace create choirbird-bundles # id into wrangler.jsonc (or an R2 bucket bound as BUNDLES)
-npx wrangler d1 migrations apply choirbird-clearinghouse --remote
-npx wrangler secret put REGISTRATION_CODE         # a long random string
-npx wrangler deploy
+npx cf auth login
+npx cf d1 create --name choirbird-clearinghouse      # id into cloudflare.config.ts, package.json and tools/choir_e2e.sh
+npx cf kv namespaces create --title choirbird-bundles # id into cloudflare.config.ts (or an R2 bucket bound as BUNDLES)
+npx cf d1 migrations apply 2a608421-06f6-4109-96ff-53476e824cdb   # the live database; add --local for the local one
+npx cf deploy --dry-run                               # builds and lists the bindings, uploads nothing
+npx cf deploy
+npx cf workers secrets update REGISTRATION_CODE --worker choirbird-clearinghouse --type secret_text # a long random string
 ```
 
-`PUBLIC_URL` (in `wrangler.jsonc`) builds the invite links
+`PUBLIC_URL` (in `cloudflare.config.ts`) builds the invite links
 `${PUBLIC_URL}/j/<invite>#<token>`. The join page there tells people without
 ChoirBird where to get it (App Store, Google Play) and how to type the code.
 ChoirBird redeems invitation codes at this server (`DEFAULT_SERVER` in
@@ -79,7 +83,7 @@ limit is lowered to 1 KB in tests through the `MAX_BUNDLE_BYTES` binding.
 ## Licence
 
 AGPL-3.0-only, like the rest of the project (`LICENSE`). Runtime code has
-no npm dependencies. Dev dependencies (Wrangler, Vitest, the Workers pool,
+no npm dependencies. Dev dependencies (cf, Wrangler, Vitest, its Workers plugin,
 TypeScript) are MIT, Apache-2.0, ISC, BSD or CC0, except
 `@img/sharp-libvips-*` (LGPL-3.0-or-later), which Wrangler's local
 simulator (Miniflare, through `sharp`) pulls in. It is a build tool only

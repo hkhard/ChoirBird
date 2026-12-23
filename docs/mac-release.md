@@ -76,7 +76,8 @@ menu item in `lib.rs`, the endpoint `latestRelease` in
    both up** (for example in the password manager). If the key is lost,
    installed copies can no longer be updated and every user has to
    download the app again by hand. Never commit it.
-4. **wrangler** logged in to the Cloudflare account (as for deploys), and
+4. **cf** logged in to the Cloudflare account (`npx cf auth login` in
+   `server/clearinghouse`, as for deploys), and
    the site repo at `~/dev/nikielhard` (or `SITE_DIR`).
 
 ## Releasing
@@ -115,8 +116,8 @@ previous one only to Macs older than it):
 
 ```sh
 cd server/clearinghouse
-npx wrangler d1 execute choirbird-clearinghouse --remote \
-  --command "DELETE FROM releases WHERE app='conductorbird' AND version='1.2.8'"
+npx cf d1 query 2a608421-06f6-4109-96ff-53476e824cdb \
+  --sql "DELETE FROM releases WHERE app='conductorbird' AND version='1.2.8'"
 ```
 
 ## Not done yet

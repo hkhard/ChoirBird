@@ -7,9 +7,9 @@
 export type Period = "monthly" | "yearly";
 
 export interface StripeVars {
-  /** Wrangler secret. sk_test_... until the owner switches to live. */
+  /** Worker secret. sk_test_... until the owner switches to live. */
   STRIPE_SECRET_KEY?: string;
-  /** Wrangler secret. whsec_... of the webhook endpoint. */
+  /** Worker secret. whsec_... of the webhook endpoint. */
   STRIPE_WEBHOOK_SECRET?: string;
   STRIPE_PRICE_MONTHLY?: string;
   STRIPE_PRICE_YEARLY?: string;
