@@ -91,6 +91,12 @@ Status 2026-12-13:
   "purchases outside the Store" declared), IARC rating, restricted
   capability justifications, certification notes and en-us/sv-se listings
   all complete. Stripe is in live mode (`docs/stripe.md`).
+- ConductorBird, 2026-12-22: certification failed. 10.1.5: the description
+  sent singers to ChoirBird on other platforms (software outside the
+  Store). 10.6.3: the restricted capability request was put on hold until
+  that is fixed, not refused. The listing texts now name ChoirBird only as
+  a Microsoft Store app (it is listed there); paste them and resubmit with
+  the capability request kept.
 - Tip: if Packages stays on "Analyzing package" for many minutes, reload
   the page. The upload was already done and Save became active.
 
