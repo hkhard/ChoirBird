@@ -1366,12 +1366,13 @@ mod pairs {
 /// sync folder (private to the user) and a choir's shared folder (readable
 /// by every member) must never overlap, or the whole library would be
 /// shared with the choir, or the choir's files mixed into the library.
-/// Paths are compared after resolving links where they exist, and without
+/// Paths are compared after resolving links (also for a folder that does not
+/// exist yet, through the part of its path that does), and without
 /// regard to case (macOS and Windows disks ignore it), so a false alarm is
 /// possible only for two folders that differ in case alone.
 pub fn folders_overlap(a: &Path, b: &Path) -> bool {
     let norm = |p: &Path| -> Vec<String> {
-        let p = std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+        let p = resolve_existing(p);
         let mut out: Vec<String> = Vec::new();
         for c in p.components() {
             match c {
@@ -1387,6 +1388,17 @@ pub fn folders_overlap(a: &Path, b: &Path) -> bool {
     let (a, b) = (norm(a), norm(b));
     let n = a.len().min(b.len());
     n > 0 && a[..n] == b[..n]
+}
+
+/// `p` with the links in its longest existing part resolved; the rest, which
+/// does not exist yet, is kept as written.
+fn resolve_existing(p: &Path) -> PathBuf {
+    for dir in p.ancestors() {
+        if let (Ok(real), Ok(rest)) = (std::fs::canonicalize(dir), p.strip_prefix(dir)) {
+            return real.join(rest);
+        }
+    }
+    p.to_path_buf()
 }
 
 #[cfg(test)]
@@ -1430,6 +1442,11 @@ mod overlap_tests {
             let _ = std::fs::remove_file(&link);
             std::os::unix::fs::symlink(&lib, &link).unwrap();
             assert!(folders_overlap(&link, &lib.join("Kören")));
+            assert!(
+                folders_overlap(&lib, &link.join("Kören").join("2026")),
+                "a folder that does not exist yet, reached through the link"
+            );
+            assert!(!folders_overlap(&lib.join("A"), &link.join("B")));
         }
         assert!(!folders_overlap(&lib, &d.join("Annat")));
         let _ = std::fs::remove_dir_all(&d);

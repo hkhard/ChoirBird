@@ -626,7 +626,7 @@
             <div class="item choirrow">
               <span><b>{c.name}</b></span>
               <span class="folderctl">
-                <input bind:value={folders[c.choir_id]} placeholder="~/Dropbox/Kören" aria-label={t('cfg.folderFor', { choir: c.name })} />
+                <input bind:value={folders[c.choir_id]} placeholder={t('cond.folderPh')} aria-label={t('cfg.folderFor', { choir: c.name })} />
                 <button disabled={busy} onclick={() => browseFolder(c.choir_id)} aria-label={t('cfg.browseFor', { choir: c.name })}>{t('cfg.browse')}</button>
                 <button disabled={busy} onclick={() => saveFolder(c.choir_id)}>{t('common.save')}</button>
                 <button class="danger" disabled={busy} onclick={() => deleteChoir(c.choir_id, c.name, true)} aria-label={t('cfg.deleteOne', { choir: c.name })}
@@ -644,7 +644,7 @@
       <p class="foot">{t('cond.localIntro')}</p>
       <div class="group">
         <label class="item"><span>{t('cond.choirName')}</span><input bind:value={local.name} aria-label={t('cfg.localName')} /></label>
-        <label class="item"><span>{t('cond.folder')}</span><input bind:value={local.folder} placeholder="~/Dropbox/Kören" aria-label={t('cfg.localFolder')} /><button disabled={busy} onclick={() => browseFolder(null)}>{t('cfg.browse')}</button></label>
+        <label class="item"><span>{t('cond.folder')}</span><input bind:value={local.folder} placeholder={t('cond.folderPh')} aria-label={t('cfg.localFolder')} /><button disabled={busy} onclick={() => browseFolder(null)}>{t('cfg.browse')}</button></label>
       </div>
       <div class="actions">
         <button disabled={busy || !local.name.trim() || !local.folder.trim() || !(info.name || name.trim())} onclick={createLocal}>{t('cond.localCreate')}</button>
