@@ -28,6 +28,9 @@ pub struct Plan {
     /// system has this many single staffs; [`Plan::voices`] then assigns the
     /// staffs to its parts by their clefs (see [`by_clefs`]).
     clef_parts: Option<usize>,
+    /// ChoirBird: the same with a piano in the largest system (this one).
+    /// Its staffs are the parts, matched by grand-staff flag and clef.
+    staff_parts: Option<usize>,
 }
 
 fn row_layout(systems: &[System], row: &[(usize, usize)]) -> Vec<bool> {
@@ -97,12 +100,16 @@ impl Plan {
         let mut parts: Vec<Vec<usize>> = rows.iter().map(|r| (0..r.len()).collect()).collect();
         let counts: std::collections::BTreeSet<usize> = rows.iter().map(Vec::len).collect();
         let mut clef_parts = None;
+        let mut staff_parts = None;
         if counts.len() > 1 {
             let layouts: Vec<Vec<bool>> = rows.iter().map(|r| row_layout(systems, r)).collect();
             match assign_parts(&layouts) {
                 Some(assigned) => parts = assigned,
                 None => {
                     clef_parts = clef_part_count(systems);
+                    if clef_parts.is_none() {
+                        staff_parts = largest_with_piano(systems);
+                    }
                     rows = rows.into_iter().flatten().map(|x| vec![x]).collect();
                     parts = vec![vec![0]; rows.len()];
                 }
@@ -128,6 +135,7 @@ impl Plan {
             layout,
             strips,
             clef_parts,
+            staff_parts,
         }
     }
 
@@ -153,6 +161,17 @@ impl Plan {
                 .map(|(&(_, _, at), t)| (at, t))
                 .collect();
             if let Some(v) = by_clefs(systems, &by_staff, n) {
+                return v;
+            }
+        }
+        if let Some(largest) = self.staff_parts {
+            let by_staff: HashMap<(usize, usize), &Vec<Sym>> = self
+                .strips
+                .iter()
+                .zip(tokens)
+                .map(|(&(_, _, at), t)| (at, t))
+                .collect();
+            if let Some(v) = by_staffs(systems, &by_staff, largest) {
                 return v;
             }
         }
@@ -319,6 +338,71 @@ fn by_clefs(
     Some(parts.iter().map(|p| super::clean_up_voice(p)).collect())
 }
 
+/// ChoirBird: the largest system, when it holds single staffs and grand
+/// staffs, and every system of its size has the same layout.
+fn largest_with_piano(systems: &[System]) -> Option<usize> {
+    let flags = |s: &System| s.staffs.iter().map(|t| t.grandstaff).collect::<Vec<_>>();
+    let at = (0..systems.len()).max_by_key(|&i| units(&systems[i]))?;
+    let lay = flags(&systems[at]);
+    let one = systems
+        .iter()
+        .filter(|s| units(s) == units(&systems[at]))
+        .all(|s| flags(s) == lay);
+    (one && lay.contains(&true) && lay.contains(&false)).then_some(at)
+}
+
+/// ChoirBird: like [`by_clefs`], with whole staffs, so a piano stays one part.
+/// None if a system doesn't fit.
+fn by_staffs(
+    systems: &[System],
+    tokens: &HashMap<(usize, usize), &Vec<Sym>>,
+    largest: usize,
+) -> Option<Vec<Vec<Sym>>> {
+    let staffs = |si: usize| -> Vec<(bool, Vec<Sym>, Option<char>)> {
+        let of = |i: usize| tokens.get(&(si, i)).map_or(&[][..], |t| t.as_slice());
+        systems[si]
+            .staffs
+            .iter()
+            .enumerate()
+            .map(|(i, st)| {
+                let keep = |x: &&Sym| st.grandstaff || !is_lower_position(&x.position);
+                let t: Vec<Sym> = of(i).iter().filter(keep).cloned().collect();
+                let clef = clef_of(&t, "upper");
+                (st.grandstaff, t, clef)
+            })
+            .collect()
+    };
+    let parts_of = staffs(largest);
+    let mut parts: Vec<Vec<Sym>> = vec![Vec::new(); parts_of.len()];
+    for si in 0..systems.len() {
+        let sys = staffs(si);
+        if sys.is_empty() || sys.len() > parts_of.len() {
+            return None;
+        }
+        let slots = combinations(parts_of.len(), sys.len())
+            .into_iter()
+            .filter(|c| {
+                c.iter().zip(&sys).all(|(&p, st)| {
+                    let same_clef = match (parts_of[p].2, st.2) {
+                        (Some(a), Some(b)) => a == b,
+                        _ => true,
+                    };
+                    // A piano's right hand may well change clef.
+                    parts_of[p].0 == st.0 && (st.0 || same_clef)
+                })
+            })
+            .min()?;
+        for (p, part) in parts.iter_mut().enumerate() {
+            match slots.iter().position(|&x| x == p) {
+                Some(k) => part.extend(sys[k].1.iter().cloned()),
+                None => part.extend(measure_rests_like(&sys[0].1, parts_of[p].0)),
+            }
+            part.push(Sym::new("newline"));
+        }
+    }
+    Some(parts.iter().map(|p| super::clean_up_voice(p)).collect())
+}
+
 /// homr `_measure_rests_like`: rests for a staff hidden in a system.
 fn measure_rests_like(symbols: &[Sym], is_grandstaff: bool) -> Vec<Sym> {
     let positions: &[&str] = if is_grandstaff {
@@ -445,6 +529,51 @@ mod lib_10_layout_change {
 
     fn t(s: &str) -> Vec<Sym> {
         s.split('|').map(Sym::parse).collect()
+    }
+
+    #[test]
+    fn lib_10_two_tenors_and_piano_then_ttbb_and_piano_gives_five_parts() {
+        // Do you hear what I hear, page 1.
+        let systems = [
+            system(&[false, false, true]),
+            system(&[false, false, false, false, true]),
+        ];
+        let plan = Plan::new(&systems);
+        let tokens: Vec<Vec<Sym>> = plan
+            .strip_order()
+            .iter()
+            .map(|&(s, i)| {
+                let clef = if s == 1 && (i == 2 || i == 3) {
+                    "F4"
+                } else {
+                    "G2"
+                };
+                t(&format!(
+                    "clef_{clef} _ _ _ _ upper|note_1 {}{} _ _ _ upper|barline",
+                    ["C", "D", "E", "F", "G"][i],
+                    s + 3
+                ))
+            })
+            .collect();
+        let voices = plan.voices(&systems, &tokens);
+        let line = |v: &[Sym]| {
+            v.iter()
+                .filter(|s| s.rhythm.starts_with("note") || s.rhythm == "measureRest")
+                .map(|s| s.pitch.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(voices.len(), 5);
+        assert_eq!(line(&voices[0]), ["C3", "C4"]);
+        assert_eq!(line(&voices[1]), ["D3", "D4"]);
+        assert_eq!(line(&voices[3])[1], "F4");
+        assert_eq!(
+            voices[3]
+                .iter()
+                .filter(|s| s.rhythm == "measureRest")
+                .count(),
+            1
+        );
+        assert_eq!(line(&voices[4]), ["E3", "G4"]);
     }
 
     #[test]

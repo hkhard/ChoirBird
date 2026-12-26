@@ -65,6 +65,15 @@ impl PageRecognizer for HomrRecognizer {
         Ok(xml)
     }
 
+    fn sides(&mut self, png: &[u8]) -> Result<Vec<(Vec<u8>, f64, f64)>, String> {
+        let sides = cantor_homr::spread::sides(&mut self.models, png).map_err(|e| e.to_string())?;
+        Ok(sides
+            .into_iter()
+            .flatten()
+            .map(|s| (s.png, s.x0, s.x1))
+            .collect())
+    }
+
     fn layout(&mut self) -> Vec<crate::convert::PageLayout> {
         std::mem::take(&mut self.last)
     }

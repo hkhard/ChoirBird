@@ -759,6 +759,20 @@ pub fn repair_systems(ar: &mut Arena, rows: Vec<Row>) -> Vec<Row> {
     }
 }
 
+/// ChoirBird: join rows with an unbroken start line down their left end. On
+/// 22 real pages the line covered at least 0.91 of the way inside a system
+/// and at most 0.37 between two systems.
+pub fn join_lined_rows(ar: &Arena, rows: Vec<Row>, line: impl Fn(&Row, &Row) -> f64) -> Vec<Row> {
+    let mut out: Vec<Row> = Vec::new();
+    for r in rows {
+        match out.last_mut() {
+            Some(last) if line(last, &r) > 0.85 => *last = last.merge(ar, &r),
+            _ => out.push(r),
+        }
+    }
+    out
+}
+
 /// ChoirBird: one system printed as two rows. A choir bracket above a piano
 /// brace whose joining line was missed comes out as two rows that would
 /// play one after the other ("Have Yourself a Merry Little Christmas",
@@ -766,10 +780,13 @@ pub fn repair_systems(ar: &mut Arena, rows: Vec<Row>) -> Vec<Row> {
 /// system when their bar lines stand at the same places and they are closer
 /// together than the rows around them. Different systems almost never share
 /// every bar line position *and* sit closer than the page's system gap.
+/// `lines` tells how much of the start line is seen after each row: a part of
+/// it (punched holes break it) counts like bar lines at the same places.
 pub fn join_aligned_rows(
     ar: &Arena,
     rows: Vec<Row>,
     bar_lines: &[AngledBox],
+    lines: &[f64],
     unit: f64,
 ) -> Vec<Row> {
     if rows.len() < 3 {
@@ -810,26 +827,72 @@ pub fn join_aligned_rows(
     let spans: Vec<(f64, f64)> = rows.iter().map(span).collect();
     let gap = |i: usize| spans[i + 1].0 - spans[i].1;
     let xs: Vec<Vec<f64>> = rows.iter().map(bars).collect();
+    let units: Vec<usize> = rows.iter().map(|r| staves(ar, r)).collect();
+    // Rows i..=j are one system: aligned, and closer than the rows around.
+    let one_system = |i: usize, j: usize| {
+        let around = [i.checked_sub(1), (j + 1 < rows.len()).then_some(j)]
+            .into_iter()
+            .flatten()
+            .map(gap)
+            .fold(f64::MAX, f64::min);
+        // Three rows or more only when they make up a system as large as
+        // another one on the page: solo lines can have equal bars too.
+        let sum: usize = units[i..=j].iter().sum();
+        let like = |k: usize| !(i..=j).contains(&k) && units[k] == sum;
+        around < f64::MAX
+            && (i..j)
+                .all(|k| (lines[k] > 0.25 || aligned(&xs[k], &xs[k + 1])) && gap(k) < 0.8 * around)
+            && (j == i + 1 || (0..rows.len()).any(like))
+    };
     let mut out: Vec<Row> = Vec::new();
     let mut i = 0;
     while i < rows.len() {
-        if i + 1 < rows.len() && aligned(&xs[i], &xs[i + 1]) {
-            let around: Vec<f64> = [i.checked_sub(1), (i + 2 < rows.len()).then_some(i + 1)]
-                .into_iter()
-                .flatten()
-                .map(gap)
-                .collect();
-            let near = around.iter().cloned().fold(f64::MAX, f64::min);
-            if !around.is_empty() && gap(i) < 0.8 * near {
-                out.push(rows[i].merge(ar, &rows[i + 1]));
-                i += 2;
-                continue;
-            }
+        let end = (i + 1..rows.len()).rev().find(|&j| one_system(i, j));
+        let mut row = rows[i].clone();
+        for r in &rows[i + 1..=end.unwrap_or(i)] {
+            row = row.merge(ar, r);
         }
-        out.push(rows[i].clone());
-        i += 1;
+        out.push(row);
+        i = end.unwrap_or(i) + 1;
     }
     out
+}
+
+/// Staves in a row, a grand staff counting two.
+fn staves(ar: &Arena, r: &Row) -> usize {
+    r.staffs.iter().map(|&s| if ar.g(s) { 2 } else { 1 }).sum()
+}
+
+/// ChoirBird: two voices read as a grand staff in one system but apart in the
+/// largest one. No part can follow through the page then, so a system keeps
+/// only as many grand staffs as the largest has (the lowest: the piano).
+pub fn split_uneven_grand_staffs(ar: &mut Arena, rows: Vec<Row>) -> Vec<Row> {
+    let Some(largest) = rows.iter().max_by_key(|r| (staves(ar, r), r.staffs.len())) else {
+        return rows;
+    };
+    let lay = layout(ar, largest);
+    if lay.len() < 3 {
+        return rows;
+    }
+    let most = lay.iter().filter(|&&g| g).count();
+    rows.into_iter()
+        .map(|r| {
+            let grand = layout(ar, &r).iter().filter(|&&g| g).count();
+            let mut extra = grand.saturating_sub(most);
+            let mut out = Vec::new();
+            for &s in &r.staffs {
+                if extra > 0 && ar.g(s) {
+                    if let Some((u, l)) = ar.0[s].split() {
+                        extra -= 1;
+                        out.extend([ar.push(u), ar.push(l)]);
+                        continue;
+                    }
+                }
+                out.push(s);
+            }
+            Row::new(ar, out, r.connections)
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -946,7 +1009,7 @@ mod lib_06_layout_changes {
         bl.extend(bars_at(&ar, &rows[1], &[420, 760, 1000]));
         bl.extend(bars_at(&ar, &rows[2], &[250, 600, 1000]));
         bl.extend(bars_at(&ar, &rows[3], &[251, 599, 1000]));
-        let out = join_aligned_rows(&ar, rows.clone(), &bl, 10.0);
+        let out = join_aligned_rows(&ar, rows.clone(), &bl, &[0.0; 3], 10.0);
         assert_eq!(shape(&ar, &out), ["G", "G", "GG"]);
         // The same rows evenly spaced are separate systems.
         let mut ar2 = Arena(vec![]);
@@ -961,7 +1024,68 @@ mod lib_06_layout_changes {
             .collect();
         let mut bl2 = bars_at(&ar2, &rows2[2], &[250, 600, 1000]);
         bl2.extend(bars_at(&ar2, &rows2[3], &[250, 600, 1000]));
-        let out2 = join_aligned_rows(&ar2, rows2, &bl2, 10.0);
+        let out2 = join_aligned_rows(&ar2, rows2, &bl2, &[0.26; 3], 10.0);
         assert_eq!(out2.len(), 4, "hymn with equal bars is not joined");
+    }
+
+    /// A solo, T, B and piano score with punched holes through the braces
+    /// (Stad i ljus, page 2): the second system came out as three rows, and
+    /// T and B as a grand staff in the first system only.
+    #[test]
+    fn lib_10_a_system_in_three_rows_is_joined_and_laid_out_like_the_other() {
+        let mut ar = Arena(vec![]);
+        let mut at = |y: f64| ar.push(staff(y));
+        let ids: Vec<usize> = [
+            0., 180., 360., 540., 700., 1300., 1480., 1660., 1840., 2000.,
+        ]
+        .into_iter()
+        .map(&mut at)
+        .collect();
+        let tb = ar.merge(ids[1], ids[2]);
+        let piano = ar.merge(ids[3], ids[4]);
+        let piano2 = ar.merge(ids[8], ids[9]);
+        let rows = vec![
+            Row::new(&ar, vec![ids[0], tb, piano], vec![]),
+            Row::new(&ar, vec![ids[5]], vec![]),
+            Row::new(&ar, vec![ids[6]], vec![]),
+            Row::new(&ar, vec![ids[7], piano2], vec![]),
+        ];
+        let mut bl = bars_at(&ar, &rows[0], &[300, 700, 1000]);
+        // The bar lines of T were not found; half its start line was.
+        for r in [&rows[1], &rows[3]] {
+            bl.extend(bars_at(&ar, r, &[250, 600, 1000]));
+        }
+        let out = join_aligned_rows(&ar, rows.clone(), &bl, &[0.02, 0.27, 0.64], 10.0);
+        assert_eq!(shape(&ar, &out), ["sGG", "sssG"]);
+        let out = split_uneven_grand_staffs(&mut ar, out);
+        assert_eq!(shape(&ar, &out), ["sssG", "sssG"]);
+        // Three solo lines with equal bars after a larger page stay apart.
+        let solo = rows[1..3].to_vec();
+        let mut few = vec![rows[0].clone()];
+        few.extend(solo);
+        few.push(Row::new(&ar, vec![ids[7]], vec![]));
+        assert_eq!(
+            join_aligned_rows(&ar, few, &bl, &[0.0, 0.27, 0.27], 10.0).len(),
+            4
+        );
+    }
+
+    #[test]
+    fn lib_10_the_start_line_joins_rows_and_only_the_piano_stays_grand() {
+        // Two tenors read as a grand staff above the piano, then TTBB and
+        // piano: only the piano stays a grand staff.
+        let mut ar = Arena(vec![]);
+        let ids: Vec<usize> = (0..10).map(|i| ar.push(staff(i as f64 * 200.0))).collect();
+        let tt = ar.merge(ids[0], ids[1]);
+        let (p1, p2) = (ar.merge(ids[2], ids[3]), ar.merge(ids[8], ids[9]));
+        let rows = vec![
+            Row::new(&ar, vec![tt], vec![]),
+            Row::new(&ar, vec![p1], vec![]),
+            Row::new(&ar, vec![ids[4], ids[5], ids[6], ids[7], p2], vec![]),
+        ];
+        let out = join_lined_rows(&ar, rows, |a, _| if a.staffs == [tt] { 1.0 } else { 0.1 });
+        assert_eq!(shape(&ar, &out), ["GG", "ssssG"]);
+        let out = split_uneven_grand_staffs(&mut ar, out);
+        assert_eq!(shape(&ar, &out), ["ssG", "ssssG"]);
     }
 }

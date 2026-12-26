@@ -12,6 +12,7 @@
 //! 4. [`staffs`]: staffs, notes on staffs, braces, systems (`staff_detection`, ...)
 //! 4. [`hairpins`]: ours, not homr's: erase crescendo/diminuendo wedges
 //!    so the transformer does not read them as slurs
+//! 4. [`spread`]: ours, not homr's: read the two sides of an open book apart
 //! 5. [`staff_images`]: dewarped staff strips for the transformer (`staff_dewarping`, `staff_parsing`)
 //! 6. [`transformer`]: encoder + greedy decoder to symbols (`transformer/*`)
 //! 7. [`musicxml`]: MusicXML from the symbols (`music_xml_generator`)
@@ -26,6 +27,7 @@ pub mod models;
 pub mod musicxml;
 pub mod preprocess;
 pub mod segnet;
+pub mod spread;
 pub mod staff_images;
 pub mod staffs;
 pub mod transformer;

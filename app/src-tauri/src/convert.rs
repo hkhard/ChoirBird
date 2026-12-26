@@ -37,6 +37,12 @@ pub trait PageRecognizer: Send {
         progress: &mut dyn FnMut(f32),
     ) -> Result<String, String>;
 
+    /// The two sides of an open book on one page, as (image, left edge, right
+    /// edge) in fractions of the page width. Empty for an ordinary page.
+    fn sides(&mut self, _png: &[u8]) -> Result<Vec<(Vec<u8>, f64, f64)>, String> {
+        Ok(Vec::new())
+    }
+
     /// LIB-15: systems of the page last recognised (empty when unknown).
     fn layout(&mut self) -> Vec<PageLayout> {
         Vec::new()
@@ -255,14 +261,33 @@ fn run<R: PageRecognizer, P: PdfPages>(
             }
         };
         on(0.0);
-        match rec.recognize(png, scans.get(i).copied().unwrap_or(false), &mut on) {
-            Ok(x) => {
-                layouts.push(((i + 1) as u32, rec.layout(), system_measure_counts(&x)));
-                xmls.push(x)
-            }
-            // A page without music (title page, lyrics) is skipped.
-            Err(e) if e.contains("no staffs") => continue,
+        let mut sides = match rec.sides(png) {
+            Ok(s) => s,
             Err(e) => return fail(format!("page {}: {e}", i + 1)),
+        };
+        if sides.is_empty() {
+            sides.push((png.clone(), 0.0, 1.0));
+        }
+        let m = sides.len() as f32;
+        for (k, (png, x0, x1)) in sides.iter().enumerate() {
+            let mut on_side = |f: f32| on((k as f32 + f.clamp(0.0, 1.0)) / m);
+            let scan = scans.get(i).copied().unwrap_or(false);
+            match rec.recognize(png, scan, &mut on_side) {
+                Ok(x) => {
+                    let mut layout = rec.layout();
+                    let on_page = |x: f64| x0 + x * (x1 - x0);
+                    for s in &mut layout {
+                        s.x0 = on_page(s.x0);
+                        s.x1 = on_page(s.x1);
+                        s.barlines.iter_mut().for_each(|b| *b = on_page(*b));
+                    }
+                    layouts.push(((i + 1) as u32, layout, system_measure_counts(&x)));
+                    xmls.push(x)
+                }
+                // A page without music (title page, lyrics) is skipped.
+                Err(e) if e.contains("no staffs") => continue,
+                Err(e) => return fail(format!("page {}: {e}", i + 1)),
+            }
         }
     }
     if xmls.is_empty() {
@@ -687,6 +712,67 @@ mod lib_10_app {
             Ok(self.pages[i].clone())
         }
     }
+    #[test]
+    fn lib_10_the_sides_of_an_open_book_are_read_as_two_pages() {
+        /// Every image is an open book; side n has bars n + 1 to the right.
+        struct Book;
+        impl PageRecognizer for Book {
+            fn recognize(
+                &mut self,
+                png: &[u8],
+                _scan: bool,
+                _progress: &mut dyn FnMut(f32),
+            ) -> Result<String, String> {
+                Ok(page(if png == b"left" { &["C", "D"] } else { &["E"] }))
+            }
+            fn sides(&mut self, _png: &[u8]) -> Result<Vec<(Vec<u8>, f64, f64)>, String> {
+                Ok(vec![
+                    (b"left".to_vec(), 0.0, 0.5),
+                    (b"right".to_vec(), 0.5, 1.0),
+                ])
+            }
+            fn layout(&mut self) -> Vec<PageLayout> {
+                vec![PageLayout {
+                    x0: 0.2,
+                    x1: 0.8,
+                    y0: 0.1,
+                    y1: 0.2,
+                    barlines: vec![],
+                }]
+            }
+        }
+        let (_, _, d, _) = setup(vec![]);
+        let (etx, erx) = channel();
+        let c = Converter::start(
+            || Ok(Book),
+            Pages(vec![vec![0]]),
+            move |e| {
+                let _ = etx.send(e);
+            },
+        );
+        c.submit(Job {
+            id: "1:hymn".into(),
+            title: "Hymn".into(),
+            pdf: d.join("hymn.pdf"),
+        });
+        let (_, done) = wait_done(&erx);
+        assert!(
+            matches!(done, JobEvent::Done { measures: 3, .. }),
+            "{done:?}"
+        );
+        // The cursor boxes sit on their own side of the one PDF page.
+        let map: Vec<serde_json::Value> =
+            serde_json::from_slice(&std::fs::read(d.join("hymn.measures.json")).unwrap()).unwrap();
+        let at: Vec<(u64, f64)> = map
+            .iter()
+            .map(|b| {
+                let x = b["x"].as_f64().unwrap();
+                (b["page"].as_u64().unwrap(), (x * 100.0).round() / 100.0)
+            })
+            .collect();
+        assert_eq!(at, [(1, 0.1), (1, 0.25), (1, 0.6)]);
+    }
+
     struct Pages(Vec<Vec<u8>>);
     impl PdfPages for Pages {
         fn pages(&self, _pdf: &[u8]) -> Result<Vec<Vec<u8>>, String> {

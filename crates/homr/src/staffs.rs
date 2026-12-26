@@ -10,6 +10,7 @@
 //! the staff images), so the staffs and systems are the same without it.
 pub mod detection;
 pub mod model;
+mod start_line;
 pub mod systems;
 
 use crate::boxes::{self, AngledBox};
@@ -97,7 +98,6 @@ fn unit_from_clefs(fragments: &[AngledBox], clefs: &[AngledBox]) -> Option<f64> 
 
 /// Stage 4 from filtered predictions: the systems after homr's repair.
 pub fn detect(pred: &Predictions, image: &Gray) -> Result<Vec<System>, Error> {
-    let _ = image;
     let sym = predict_symbols(pred);
     let fragments = detection::break_wide_fragments(sym.staff_fragments, 100.0);
     let notes = combine_noteheads_with_stems(&sym.noteheads, &sym.stems_rest);
@@ -127,7 +127,29 @@ pub fn detect(pred: &Predictions, image: &Gray) -> Result<Vec<System>, Error> {
     let ids: Vec<usize> = (0..arena.0.len()).collect();
     let rows = systems::find_braces(&mut arena, &ids, brace);
     let rows = systems::repair_systems(&mut arena, rows);
-    let rows = systems::join_aligned_rows(&arena, rows, &bar_lines, unit);
+    let line = |ar: &systems::Arena, a: &systems::Row, b: &systems::Row| match (
+        a.staffs.last(),
+        b.staffs.first(),
+    ) {
+        (Some(&u), Some(&l)) => start_line::between(image, &ar.0[u], &ar.0[l]),
+        _ => 0.0,
+    };
+    let rows = systems::join_lined_rows(&arena, rows, |a, b| line(&arena, a, b));
+    // Again while rows are joined: a system joined first tells how large the
+    // others are.
+    let mut rows = rows;
+    loop {
+        let lines: Vec<f64> = rows
+            .windows(2)
+            .map(|w| line(&arena, &w[0], &w[1]))
+            .collect();
+        let before = rows.len();
+        rows = systems::join_aligned_rows(&arena, rows, &bar_lines, &lines, unit);
+        if rows.len() == before {
+            break;
+        }
+    }
+    let rows = systems::split_uneven_grand_staffs(&mut arena, rows);
     Ok(rows
         .iter()
         .map(|r| System {
