@@ -25,37 +25,7 @@ fn second_look(strip: &Gray) -> Gray {
     out
 }
 
-/// The strip drawn `w` by `h` of its size, centred on white paper.
-fn smaller(strip: &Gray, w: f64, h: f64) -> Gray {
-    let (sw, sh) = (strip.width as f64 * w, strip.height as f64 * h);
-    let small = image_ops::resize(strip, sw as usize, sh as usize, image_ops::Interp::Linear);
-    let mut out = strip.clone();
-    out.data.fill(255);
-    let y0 = (out.height - small.height) / 2;
-    for y in 0..small.height {
-        for x in 0..small.width {
-            out.set(x, y0 + y, small.get(x, y));
-        }
-    }
-    out
-}
-
-/// Other pictures of the same strip, for the repair experiment (VARIANTS=1).
-fn variants(strip: &Gray) -> Vec<Gray> {
-    let mut hard = strip.clone();
-    for v in &mut hard.data {
-        *v = ((*v as f32 - 150.0) * 2.0 + 128.0).clamp(0.0, 255.0) as u8;
-    }
-    vec![
-        second_look(strip),
-        smaller(strip, 0.9, 1.0),
-        smaller(strip, 0.9, 0.9),
-        smaller(strip, 0.8, 0.9),
-        hard,
-    ]
-}
-
-fn read(models: &mut Models, png: &[u8]) -> Result<Value, Error> {
+fn read(models: &mut Models, png: &[u8], stem: &str) -> Result<Value, Error> {
     let pre = preprocess::preprocess_png(png)?;
     let pred = boxes::filter_predictions(segnet::segment(models, &pre.image)?);
     let systems = staffs::detect(&pred, &pre.image)?;
@@ -64,7 +34,12 @@ fn read(models: &mut Models, png: &[u8]) -> Result<Value, Error> {
     let order = musicxml::strip_order(&systems);
     let mut strips = vec![];
     let (mut first, mut second) = (vec![], vec![]);
-    for (strip, (system, staff)) in staff_images::cut(&image, &systems).iter().zip(order) {
+    let cut = staff_images::cut(&image, &systems);
+    for (i, (strip, (system, staff))) in cut.iter().zip(order).enumerate() {
+        // STRIPS=DIR keeps them, for `repair_try`.
+        if let Ok(dir) = std::env::var("STRIPS") {
+            std::fs::write(format!("{dir}/{stem}.{i}.png"), strip.to_png()).expect("write");
+        }
         let a = transformer::predict_scored(models, strip)?;
         // READ_ONCE=1 skips the second reading (half the time).
         let b = if std::env::var_os("READ_ONCE").is_some() {
@@ -77,19 +52,7 @@ fn read(models: &mut Models, png: &[u8]) -> Result<Value, Error> {
             .iter()
             .map(|(_, c)| [c.rhythm, c.pitch, c.lift, c.position])
             .collect();
-        let mut others = vec![];
-        if std::env::var_os("VARIANTS").is_some() {
-            for v in variants(strip) {
-                let r = transformer::predict_scored(models, &v)?;
-                let sure = |c: &transformer::Confidence| [c.rhythm, c.pitch, c.lift, c.position];
-                others.push(json!({
-                    "tokens": r.iter().map(|(s, _)| s.to_string()).collect::<Vec<_>>(),
-                    "sure": r.iter().map(|(_, c)| sure(c)).collect::<Vec<_>>(),
-                }));
-            }
-        }
         strips.push(json!({
-            "others": others,
             "system": system, "staff": staff,
             "grand": systems[system].staffs[staff].grandstaff,
             "tokens": text, "sure": sure, "second": b,
@@ -122,7 +85,9 @@ fn main() {
         let t = std::time::Instant::now();
         let sides = spread::sides(&mut models, &png).expect("page png");
         let mut one = |png: &[u8], out: &Path| {
-            let v = read(&mut models, png).unwrap_or_else(|e| json!({ "error": e.to_string() }));
+            let name = out.file_name().unwrap().to_string_lossy();
+            let v = read(&mut models, png, name.trim_end_matches(".read.json"))
+                .unwrap_or_else(|e| json!({ "error": e.to_string() }));
             std::fs::write(out, v.to_string()).expect("write");
         };
         match sides {

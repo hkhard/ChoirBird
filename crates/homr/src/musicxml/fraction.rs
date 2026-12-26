@@ -19,6 +19,7 @@ fn gcd(a: i64, b: i64) -> i64 {
 
 impl Frac {
     pub const ZERO: Frac = Frac { n: 0, d: 1 };
+    pub const ONE: Frac = Frac { n: 1, d: 1 };
 
     pub fn new(n: i64, d: i64) -> Frac {
         assert!(d != 0, "zero denominator");

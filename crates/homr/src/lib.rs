@@ -15,6 +15,7 @@
 //! 4. [`spread`]: ours, not homr's: read the two sides of an open book apart
 //! 5. [`staff_images`]: dewarped staff strips for the transformer (`staff_dewarping`, `staff_parsing`)
 //! 6. [`transformer`]: encoder + greedy decoder to symbols (`transformer/*`)
+//! 6. [`repair`]: ours, not homr's: search bars again that do not add up
 //! 7. [`musicxml`]: MusicXML from the symbols (`music_xml_generator`)
 //!
 //! [`recognize_page`] runs them all; [`Models`] holds the ONNX sessions.
@@ -26,6 +27,7 @@ pub mod image_ops;
 pub mod models;
 pub mod musicxml;
 pub mod preprocess;
+pub mod repair;
 pub mod segnet;
 pub mod spread;
 pub mod staff_images;
@@ -226,14 +228,21 @@ pub fn recognize_page_with_layout(
         .collect();
 
     let strips = staff_images::cut(&image, &systems);
-    let mut tokens = Vec::with_capacity(strips.len());
+    let mut readings = Vec::with_capacity(strips.len());
     for (i, s) in strips.iter().enumerate() {
         progress(
             "symbols",
-            0.5 + 0.45 * i as f32 / strips.len().max(1) as f32,
+            0.5 + 0.35 * i as f32 / strips.len().max(1) as f32,
         );
-        tokens.push(transformer::read_staff(models, s)?);
+        let (symbols, sure) = transformer::predict_scored(models, s)?
+            .into_iter()
+            .map(|(s, c)| (s.to_string(), c))
+            .unzip();
+        readings.push(repair::Reading { symbols, sure });
     }
+    progress("repair", 0.85);
+    repair::page(models, &systems, &strips, &mut readings, repair::MARGIN)?;
+    let tokens: Vec<Vec<Symbol>> = readings.into_iter().map(|r| r.symbols).collect();
     progress("musicxml", 0.95);
     let xml = musicxml::generate(&systems, &tokens);
     progress("done", 1.0);

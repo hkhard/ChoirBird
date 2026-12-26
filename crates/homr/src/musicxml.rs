@@ -14,6 +14,7 @@ mod triplets;
 mod voices;
 mod xml;
 
+pub use fraction::Frac;
 pub use symbols::Sym;
 
 use crate::{Symbol, System};

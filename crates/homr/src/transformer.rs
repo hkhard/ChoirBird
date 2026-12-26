@@ -7,6 +7,7 @@
 pub mod vocabulary;
 
 use std::borrow::Cow;
+use std::rc::Rc;
 
 use ort::session::SessionInputValue;
 use ort::value::{DynValue, Tensor};
@@ -21,7 +22,7 @@ pub const MAX_WIDTH: usize = 1280;
 /// homr `Config.max_seq_len`.
 pub const MAX_SEQ_LEN: usize = 608;
 const BOS_TOKEN: i64 = 1;
-const EOS_TOKEN: usize = 2;
+pub(crate) const EOS_TOKEN: usize = 2;
 const NONOTE_TOKEN: i64 = 0;
 /// homr `Config`: decoder_depth 8, 4 cache tensors per layer, 8 heads of 64.
 const CACHE_TENSORS: usize = 8 * 4;
@@ -58,7 +59,7 @@ pub fn encode(models: &mut Models, strip: &Gray) -> Result<(usize, Vec<f32>), Er
     Ok((shape[1] as usize, ctx.to_vec()))
 }
 
-fn argmax(v: &[f32]) -> usize {
+pub(crate) fn argmax(v: &[f32]) -> usize {
     // numpy argmax: the first index of the maximum.
     let mut best = 0;
     for (i, x) in v.iter().enumerate() {
@@ -80,7 +81,7 @@ pub struct Confidence {
 }
 
 /// The softmax probability of `v[i]`.
-fn probability(v: &[f32], i: usize) -> f32 {
+pub(crate) fn probability(v: &[f32], i: usize) -> f32 {
     let max = v.iter().copied().fold(f32::NEG_INFINITY, f32::max);
     let sum: f32 = v.iter().map(|x| (x - max).exp()).sum();
     (v[i] - max).exp() / sum
@@ -100,6 +101,183 @@ pub fn decode(
         .collect())
 }
 
+/// The decoder's memory after some symbols: a search can go on from the same
+/// state in more than one way.
+#[derive(Clone)]
+pub struct State {
+    cache: Rc<Vec<DynValue>>,
+    /// Last tokens fed back: rhythm, pitch, lift, articulation, slur.
+    last: [i64; 5],
+    steps: usize,
+}
+
+/// What the decoder expects next: the scores of every token, per branch.
+pub struct Next {
+    pub rhythm: Vec<f32>,
+    pub pitch: Vec<f32>,
+    pub lift: Vec<f32>,
+    pub position: Vec<f32>,
+    pub articulation: usize,
+    pub slur: usize,
+    coordinates: Option<(f32, f32)>,
+    cache: Rc<Vec<DynValue>>,
+    steps: usize,
+}
+
+impl Next {
+    /// The state after the given tokens.
+    pub fn take(&self, rhythm: usize, pitch: usize, lift: usize) -> State {
+        State {
+            cache: self.cache.clone(),
+            last: [
+                rhythm as i64,
+                pitch as i64,
+                lift as i64,
+                self.articulation as i64,
+                self.slur as i64,
+            ],
+            steps: self.steps,
+        }
+    }
+
+    /// The state after any tokens: rhythm, pitch, lift, articulation, slur.
+    pub fn follow(&self, last: [i64; 5]) -> State {
+        State {
+            cache: self.cache.clone(),
+            last,
+            steps: self.steps,
+        }
+    }
+
+    /// The symbol of the given tokens.
+    pub fn symbol(
+        &self,
+        vocab: &Vocabulary,
+        rhythm: usize,
+        pitch: usize,
+        lift: usize,
+        position: usize,
+    ) -> Result<EncodedSymbol, Error> {
+        let token = |list: &[String], i: usize| -> Result<String, Error> {
+            list.get(i)
+                .cloned()
+                .ok_or_else(|| Error::Model(format!("token {i} out of vocabulary")))
+        };
+        Ok(EncodedSymbol {
+            rhythm: token(&vocab.rhythm, rhythm)?,
+            pitch: token(&vocab.pitch, pitch)?,
+            lift: token(&vocab.lift, lift)?,
+            articulation: token(&vocab.articulation, self.articulation)?,
+            slur: token(&vocab.slur, self.slur)?,
+            position: token(&vocab.position, position)?,
+            coordinates: self.coordinates,
+        })
+    }
+}
+
+/// The decoder on one encoded strip.
+pub struct Decoder {
+    full: DynValue,
+    /// After the first step homr passes only context[:, :1].
+    reduced: DynValue,
+    cache_in: Vec<String>,
+    cache_out: Vec<String>,
+}
+
+impl Decoder {
+    pub fn new(context_len: usize, context: &[f32]) -> Result<Decoder, Error> {
+        let full = Tensor::from_array(([1usize, context_len, DIM], context.to_vec()))
+            .map_err(model_err)?
+            .into_dyn();
+        let reduced = Tensor::from_array(([1usize, 1, DIM], context[..DIM].to_vec()))
+            .map_err(model_err)?
+            .into_dyn();
+        let names = |kind: &str| {
+            (0..CACHE_TENSORS)
+                .map(|i| format!("cache_{kind}{i}"))
+                .collect()
+        };
+        Ok(Decoder {
+            full,
+            reduced,
+            cache_in: names("in"),
+            cache_out: names("out"),
+        })
+    }
+
+    pub fn start(&self) -> Result<State, Error> {
+        let cache = (0..CACHE_TENSORS)
+            .map(|_| {
+                Tensor::from_array(([1usize, HEADS, 0, HEAD_DIM], Vec::<f32>::new()))
+                    .map(|t| t.into_dyn())
+            })
+            .collect::<Result<_, _>>()
+            .map_err(model_err)?;
+        Ok(State {
+            cache: Rc::new(cache),
+            last: [
+                BOS_TOKEN,
+                NONOTE_TOKEN,
+                NONOTE_TOKEN,
+                NONOTE_TOKEN,
+                NONOTE_TOKEN,
+            ],
+            steps: 0,
+        })
+    }
+
+    pub fn step(&self, models: &mut Models, state: &State) -> Result<Next, Error> {
+        let mut inputs: Vec<(Cow<str>, SessionInputValue)> = Vec::with_capacity(7 + CACHE_TENSORS);
+        for (name, v) in ["rhythms", "pitchs", "lifts", "articulations", "slurs"]
+            .iter()
+            .zip(state.last)
+        {
+            let t = Tensor::from_array(([1usize, 1], vec![v])).map_err(model_err)?;
+            inputs.push(((*name).into(), t.into()));
+        }
+        let ctx = if state.steps == 0 {
+            &self.full
+        } else {
+            &self.reduced
+        };
+        inputs.push(("context".into(), ctx.into()));
+        let len = Tensor::from_array(([1usize], vec![state.steps as i64])).map_err(model_err)?;
+        inputs.push(("cache_len".into(), len.into()));
+        for (name, c) in self.cache_in.iter().zip(state.cache.iter()) {
+            inputs.push((name.as_str().into(), c.into()));
+        }
+        let mut out = models.decoder.run(inputs).map_err(model_err)?;
+        let scores = |name: &str| -> Result<Vec<f32>, Error> {
+            let (_, v) = out[name].try_extract_tensor::<f32>().map_err(model_err)?;
+            Ok(v.to_vec())
+        };
+        let (rhythm, pitch) = (scores("out_rhythms")?, scores("out_pitchs")?);
+        let (lift, position) = (scores("out_lifts")?, scores("out_positions")?);
+        let articulation = argmax(&scores("out_articulations")?);
+        let slur = argmax(&scores("out_slurs")?);
+        let attention = scores("attention")?;
+        let cache = self
+            .cache_out
+            .iter()
+            .map(|name| {
+                out.remove(name.as_str())
+                    .ok_or_else(|| Error::Model(format!("decoder has no output {name}")))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Next {
+            rhythm,
+            pitch,
+            lift,
+            position,
+            articulation,
+            slur,
+            coordinates: (attention.len() >= 2).then(|| (attention[0], attention[1])),
+            cache: Rc::new(cache),
+            steps: state.steps + 1,
+        })
+    }
+}
+
 /// [`decode`], with the [`Confidence`] of each symbol.
 pub fn decode_scored(
     models: &mut Models,
@@ -107,104 +285,30 @@ pub fn decode_scored(
     context_len: usize,
     context: &[f32],
 ) -> Result<Vec<(EncodedSymbol, Confidence)>, Error> {
-    let mut cache: Vec<DynValue> = (0..CACHE_TENSORS)
-        .map(|_| {
-            Tensor::from_array(([1usize, HEADS, 0, HEAD_DIM], Vec::<f32>::new()))
-                .map(|t| t.into_dyn())
-        })
-        .collect::<Result<_, _>>()
-        .map_err(model_err)?;
-    let full = Tensor::from_array(([1usize, context_len, DIM], context.to_vec()))
-        .map_err(model_err)?
-        .into_dyn();
-    // After the first step homr passes only context[:, :1].
-    let reduced = Tensor::from_array(([1usize, 1, DIM], context[..DIM].to_vec()))
-        .map_err(model_err)?
-        .into_dyn();
-    let cache_in: Vec<String> = (0..CACHE_TENSORS).map(|i| format!("cache_in{i}")).collect();
-    let cache_out: Vec<String> = (0..CACHE_TENSORS)
-        .map(|i| format!("cache_out{i}"))
-        .collect();
-
-    // Last tokens fed back: rhythm, pitch, lift, articulation, slur.
-    let mut last = [
-        BOS_TOKEN,
-        NONOTE_TOKEN,
-        NONOTE_TOKEN,
-        NONOTE_TOKEN,
-        NONOTE_TOKEN,
-    ];
+    let decoder = Decoder::new(context_len, context)?;
+    let mut state = decoder.start()?;
     let mut symbols = vec![];
-    for step in 0..MAX_SEQ_LEN {
-        let mut inputs: Vec<(Cow<str>, SessionInputValue)> = Vec::with_capacity(7 + CACHE_TENSORS);
-        for (name, v) in ["rhythms", "pitchs", "lifts", "articulations", "slurs"]
-            .iter()
-            .zip(last)
-        {
-            let t = Tensor::from_array(([1usize, 1], vec![v])).map_err(model_err)?;
-            inputs.push(((*name).into(), t.into()));
-        }
-        let ctx = if step == 0 { &full } else { &reduced };
-        inputs.push(("context".into(), ctx.into()));
-        let len = Tensor::from_array(([1usize], vec![step as i64])).map_err(model_err)?;
-        inputs.push(("cache_len".into(), len.into()));
-        for (name, c) in cache_in.iter().zip(&cache) {
-            inputs.push((name.as_str().into(), c.into()));
-        }
-        let mut out = models.decoder.run(inputs).map_err(model_err)?;
-        let pick = |name: &str| -> Result<(usize, f32), Error> {
-            let (_, v) = out[name].try_extract_tensor::<f32>().map_err(model_err)?;
+    for _ in 0..MAX_SEQ_LEN {
+        let next = decoder.step(models, &state)?;
+        let pick = |v: &[f32]| {
             let i = argmax(v);
-            Ok((i, probability(v, i)))
+            (i, probability(v, i))
         };
-        let (rhythm, p_rhythm) = pick("out_rhythms")?;
-        let (pitch, p_pitch) = pick("out_pitchs")?;
-        let (lift, p_lift) = pick("out_lifts")?;
-        let (position, p_position) = pick("out_positions")?;
-        let (articulation, _) = pick("out_articulations")?;
-        let (slur, _) = pick("out_slurs")?;
+        let (rhythm, p_rhythm) = pick(&next.rhythm);
+        let (pitch, p_pitch) = pick(&next.pitch);
+        let (lift, p_lift) = pick(&next.lift);
+        let (position, p_position) = pick(&next.position);
         if rhythm == EOS_TOKEN {
             break;
         }
-        let coordinates = {
-            let (_, a) = out["attention"]
-                .try_extract_tensor::<f32>()
-                .map_err(model_err)?;
-            (a.len() >= 2).then(|| (a[0], a[1]))
-        };
-        let token = |list: &[String], i: usize| -> Result<String, Error> {
-            list.get(i)
-                .cloned()
-                .ok_or_else(|| Error::Model(format!("token {i} out of vocabulary")))
-        };
-        let symbol = EncodedSymbol {
-            rhythm: token(&vocab.rhythm, rhythm)?,
-            pitch: token(&vocab.pitch, pitch)?,
-            lift: token(&vocab.lift, lift)?,
-            articulation: token(&vocab.articulation, articulation)?,
-            slur: token(&vocab.slur, slur)?,
-            position: token(&vocab.position, position)?,
-            coordinates,
-        };
         let sure = Confidence {
             rhythm: p_rhythm,
             pitch: p_pitch,
             lift: p_lift,
             position: p_position,
         };
-        symbols.push((symbol, sure));
-        for (c, name) in cache.iter_mut().zip(&cache_out) {
-            *c = out
-                .remove(name.as_str())
-                .ok_or_else(|| Error::Model(format!("decoder has no output {name}")))?;
-        }
-        last = [
-            rhythm as i64,
-            pitch as i64,
-            lift as i64,
-            articulation as i64,
-            slur as i64,
-        ];
+        symbols.push((next.symbol(vocab, rhythm, pitch, lift, position)?, sure));
+        state = next.take(rhythm, pitch, lift);
     }
     Ok(symbols)
 }
