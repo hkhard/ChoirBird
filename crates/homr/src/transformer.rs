@@ -69,6 +69,23 @@ fn argmax(v: &[f32]) -> usize {
     best
 }
 
+/// How sure the decoder is of one symbol (ours, not homr's): the softmax
+/// probability of the token it chose, per branch.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Confidence {
+    pub rhythm: f32,
+    pub pitch: f32,
+    pub lift: f32,
+    pub position: f32,
+}
+
+/// The softmax probability of `v[i]`.
+fn probability(v: &[f32], i: usize) -> f32 {
+    let max = v.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+    let sum: f32 = v.iter().map(|x| (x - max).exp()).sum();
+    (v[i] - max).exp() / sum
+}
+
 /// homr `ScoreDecoder.generate`: greedy decoding with the KV cache, until
 /// EOS or [`MAX_SEQ_LEN`] tokens.
 pub fn decode(
@@ -77,6 +94,19 @@ pub fn decode(
     context_len: usize,
     context: &[f32],
 ) -> Result<Vec<EncodedSymbol>, Error> {
+    Ok(decode_scored(models, vocab, context_len, context)?
+        .into_iter()
+        .map(|(s, _)| s)
+        .collect())
+}
+
+/// [`decode`], with the [`Confidence`] of each symbol.
+pub fn decode_scored(
+    models: &mut Models,
+    vocab: &Vocabulary,
+    context_len: usize,
+    context: &[f32],
+) -> Result<Vec<(EncodedSymbol, Confidence)>, Error> {
     let mut cache: Vec<DynValue> = (0..CACHE_TENSORS)
         .map(|_| {
             Tensor::from_array(([1usize, HEADS, 0, HEAD_DIM], Vec::<f32>::new()))
@@ -122,16 +152,17 @@ pub fn decode(
             inputs.push((name.as_str().into(), c.into()));
         }
         let mut out = models.decoder.run(inputs).map_err(model_err)?;
-        let pick = |name: &str| -> Result<usize, Error> {
+        let pick = |name: &str| -> Result<(usize, f32), Error> {
             let (_, v) = out[name].try_extract_tensor::<f32>().map_err(model_err)?;
-            Ok(argmax(v))
+            let i = argmax(v);
+            Ok((i, probability(v, i)))
         };
-        let rhythm = pick("out_rhythms")?;
-        let pitch = pick("out_pitchs")?;
-        let lift = pick("out_lifts")?;
-        let position = pick("out_positions")?;
-        let articulation = pick("out_articulations")?;
-        let slur = pick("out_slurs")?;
+        let (rhythm, p_rhythm) = pick("out_rhythms")?;
+        let (pitch, p_pitch) = pick("out_pitchs")?;
+        let (lift, p_lift) = pick("out_lifts")?;
+        let (position, p_position) = pick("out_positions")?;
+        let (articulation, _) = pick("out_articulations")?;
+        let (slur, _) = pick("out_slurs")?;
         if rhythm == EOS_TOKEN {
             break;
         }
@@ -146,7 +177,7 @@ pub fn decode(
                 .cloned()
                 .ok_or_else(|| Error::Model(format!("token {i} out of vocabulary")))
         };
-        symbols.push(EncodedSymbol {
+        let symbol = EncodedSymbol {
             rhythm: token(&vocab.rhythm, rhythm)?,
             pitch: token(&vocab.pitch, pitch)?,
             lift: token(&vocab.lift, lift)?,
@@ -154,7 +185,14 @@ pub fn decode(
             slur: token(&vocab.slur, slur)?,
             position: token(&vocab.position, position)?,
             coordinates,
-        });
+        };
+        let sure = Confidence {
+            rhythm: p_rhythm,
+            pitch: p_pitch,
+            lift: p_lift,
+            position: p_position,
+        };
+        symbols.push((symbol, sure));
         for (c, name) in cache.iter_mut().zip(&cache_out) {
             *c = out
                 .remove(name.as_str())
@@ -174,6 +212,17 @@ pub fn decode(
 /// homr `Staff2Score.predict`: one dewarped staff strip (256 x 1280, as
 /// homr's `staff_parsing` prepares it) to its symbols.
 pub fn predict(models: &mut Models, strip: &Gray) -> Result<Vec<EncodedSymbol>, Error> {
+    Ok(predict_scored(models, strip)?
+        .into_iter()
+        .map(|(s, _)| s)
+        .collect())
+}
+
+/// [`predict`], with the [`Confidence`] of each symbol.
+pub fn predict_scored(
+    models: &mut Models,
+    strip: &Gray,
+) -> Result<Vec<(EncodedSymbol, Confidence)>, Error> {
     if strip.width != MAX_WIDTH || strip.height != MAX_HEIGHT {
         return Err(Error::Other(format!(
             "staff strip must be {MAX_WIDTH}x{MAX_HEIGHT}, got {}x{}",
@@ -181,7 +230,7 @@ pub fn predict(models: &mut Models, strip: &Gray) -> Result<Vec<EncodedSymbol>, 
         )));
     }
     let (n, context) = encode(models, strip)?;
-    decode(models, &Vocabulary::default(), n, &context)
+    decode_scored(models, &Vocabulary::default(), n, &context)
 }
 
 /// Stage 6 for the pipeline: the symbols in homr's text form.
@@ -208,6 +257,15 @@ mod tests {
         assert!((v[0] - -4.563_291).abs() < 1e-5);
         assert!((v[1] - -0.005_426_566).abs() < 1e-5, "{}", v[1]);
         assert!((v[2] - 1.190_449).abs() < 1e-5);
+    }
+
+    #[test]
+    fn lib_10_token_probability_is_the_softmax_share() {
+        assert!((probability(&[0.0, 0.0], 0) - 0.5).abs() < 1e-6);
+        // e^2 / (e^2 + e^0 + e^0)
+        assert!((probability(&[0.0, 2.0, 0.0], 1) - 0.786_986).abs() < 1e-5);
+        // Large logits do not overflow.
+        assert!((probability(&[1000.0, 0.0], 0) - 1.0).abs() < 1e-6);
     }
 
     #[test]
