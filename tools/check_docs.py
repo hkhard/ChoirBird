@@ -6,7 +6,8 @@ import os, re, sys, urllib.parse
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DOCS = ["README.md", "AGENTS.md", "CLAUDE.md", "CONTRIBUTING.md", "SECURITY.md", "LICENSE-EXCEPTIONS.md",
-        "docs/README.md", "docs/ARCHITECTURE.md", "docs/DEVELOPING.md", "docs/ROADMAP.md",
+        "docs/README.md", "docs/PRODUCT.md", "docs/DESIGN.md", "docs/SECURITY.md",
+        "docs/ARCHITECTURE.md", "docs/DEVELOPING.md", "docs/ROADMAP.md",
         "docs/monetization-feasibility.md", "tools/omr/spike/README.md"]
 PATH_RE = re.compile(r"`((?:crates|tools|docs|app|fixtures|assets|\.github)/[A-Za-z0-9_./*<>-]+)`")
 LINK_RE = re.compile(r"\]\(([^)#]+)(?:#[^)]*)?\)")

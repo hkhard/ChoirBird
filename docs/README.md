@@ -20,6 +20,9 @@
 
 | Document | What it covers |
 |---|---|
+| [PRODUCT.md](PRODUCT.md) | Half a page: who it is for, what matters most (draft) |
+| [DESIGN.md](DESIGN.md) | Half a page: how it looks and behaves (draft) |
+| [SECURITY.md](SECURITY.md) | Half a page: what we protect, from whom, what is fine to ignore (draft) |
 | [../MusicXML Score Reader — PRD & Test-Driven Development Plan.md](../MusicXML%20Score%20Reader%20%E2%80%94%20PRD%20%26%20Test-Driven%20Development%20Plan.md) | Requirements with ids (LIB-, PLAY-, VIEW-, ANN-, SET-, DATA-, VOX-, NFR-) and acceptance criteria |
 | [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) | Work packages and milestones; section 7 is the honest status: what is done, measured, and not verified |
 | [ROADMAP.md](ROADMAP.md) | Phases from now on; what waits for the sole trader firm or company |

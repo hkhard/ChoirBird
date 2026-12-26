@@ -8,8 +8,9 @@ repository's Security tab). You should get an answer within 7 days.
 
 ## Scope
 
-Cantor works offline: the client makes no network calls. The parts most
-worth checking are:
+ChoirBird works offline until the user joins a choir, signs in to
+ConductorBird, or (Mac apps) the app checks for an update. What we protect
+and from whom: `docs/SECURITY.md`. The parts most worth checking are:
 
 - **Files from outside**, through Files, AirDrop and the share sheet:
   `.mxl`, `.musicxml`, `.pdf`, `.4sc`, `.4ss`, `.cantorset` and
@@ -19,6 +20,10 @@ worth checking are:
 - **The sync folder** (`crates/sync`): logs and blobs written by other
   devices.
 - **Restoring a backup**, which replaces library files.
+- **The clearinghouse** (`server/clearinghouse`): sign-in, invitations,
+  choir membership and the Stripe webhook.
+- **Signed sets and peer-to-peer sharing** (`crates/choir`, `crates/p2p`,
+  `server/relay`).
 
 Known safeguards:
 

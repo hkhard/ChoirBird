@@ -43,6 +43,8 @@ macOS has no `timeout` command. Use the tool's own timeouts.
 | Lint (must be clean) | `cargo clippy --workspace --all-targets -- -D warnings` and `(cd app/src-tauri && cargo clippy -- -D warnings)` |
 | Core tests | `cargo test --workspace` |
 | App backend tests | `(cd app/src-tauri && cargo test --lib)` |
+| Server tests (**not in CI**, run them yourself) | `(cd server/clearinghouse && npm ci && npm test && npm run typecheck)` |
+| App against a local server | `bash tools/choir_e2e.sh` |
 | Requirement traceability | `bash tools/trace.sh` |
 | Coverage gate (≥ 85% per core crate) | `bash tools/coverage.sh` |
 | Dependency licences | `python3 tools/licenses.py`; after a dependency change also `--report THIRD_PARTY_NOTICES.md` |
@@ -73,7 +75,9 @@ page drawn by a script.
 
 - Add files by path. Never `git add -A` or `git add .`, because other work may
   be in the tree.
-- Push with `git pull --rebase --autostash && git push`.
+- Small changes: push with `git pull --rebase --autostash && git push`.
+- Changes to the server, billing, sync, signing or keys: open a pull request
+  and review it before merging.
 - Commit messages say what changed and how it was checked.
 
 ### Tests first, named by requirement
@@ -95,8 +99,12 @@ page drawn by a script.
 - **Core crates stay platform-free.** Put platform code in `app/src-tauri`
   behind `#[cfg(target_os = "...")]`. The only exception is the Apple Vision
   module in `crates/ocr`.
-- **The client makes no network calls.** The UI harness blocks the network
-  and fails on any outside request.
+- **Offline until the user asks for more.** Reading, playing, annotating and
+  importing make no network calls. The only features that may use the network
+  are: joining or running a choir (clearinghouse, peer-to-peer sharing and its
+  relay, push), ConductorBird's account and plan, and the Mac apps' update
+  check. Do not add another without asking. The UI harness blocks the network
+  and fails on any outside request. See `docs/SECURITY.md`.
 - **No `window.prompt` / `confirm`.** WKWebView does not show them; use
   `ask()` / `confirmBox()` from `lib/prompts.svelte.ts`.
 - **iOS shows the keyboard only for a focus inside a user gesture.** For

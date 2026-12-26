@@ -57,7 +57,9 @@ Rules that hold everywhere:
 - **Core crates are platform-free and fully tested.** Platform glue lives
   only in `app/src-tauri` (behind `cfg(target_os)`) and in the `ocr` crate's
   Apple module.
-- **Offline first.** No network calls in the client. The UI harness blocks
+- **Offline first.** Reading, playing, annotating and importing make no
+  network calls. Choir features, ConductorBird's account and the Mac update
+  check do (`docs/SECURITY.md`). The UI harness blocks
   all network traffic and fails if anything calls out.
 
 ## Repository layout
