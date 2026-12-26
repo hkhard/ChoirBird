@@ -35,7 +35,12 @@ fn read(models: &mut Models, png: &[u8]) -> Result<Value, Error> {
     let (mut first, mut second) = (vec![], vec![]);
     for (strip, (system, staff)) in staff_images::cut(&image, &systems).iter().zip(order) {
         let a = transformer::predict_scored(models, strip)?;
-        let b = transformer::read_staff(models, &second_look(strip))?;
+        // READ_ONCE=1 skips the second reading (half the time).
+        let b = if std::env::var_os("READ_ONCE").is_some() {
+            a.iter().map(|(s, _)| s.to_string()).collect()
+        } else {
+            transformer::read_staff(models, &second_look(strip))?
+        };
         let text: Vec<String> = a.iter().map(|(s, _)| s.to_string()).collect();
         let sure: Vec<[f32; 4]> = a
             .iter()

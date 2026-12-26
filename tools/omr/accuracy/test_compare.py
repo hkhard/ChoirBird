@@ -58,9 +58,13 @@ class Compare(unittest.TestCase):
     def test_lib_10_a_short_bar_is_uneven_only_if_one_staff_is_short(self):
         full, half = [("D", 4, 4)], [("D", 4, 2)]
         a, b, c = (staves(xml(A, x, C))[0] for x in (half, half, full))
-        self.assertEqual(uneven([a, b]), [False, False, False])
-        self.assertEqual(uneven([a, c]), [False, True, False])
-        self.assertIsNone(uneven([a, c[:2]]))
+        self.assertEqual(uneven([a, b]), [[False] * 3] * 2)
+        self.assertEqual(uneven([a, c]), [[False, True, False]] * 2)
+
+    def test_lib_10_a_missed_bar_line_marks_its_own_system_only(self):
+        a, b = staves(xml(A, C, A, C))[0], staves(xml(A, A, C))[0]
+        self.assertEqual(uneven([a, b], [[(0, 2), (1, 2)], [(0, 1), (1, 2)]]),
+                         [[True, True, False, False], [True, False, False]])
 
     def test_lib_10_two_readings_that_differ_say_where(self):
         a, b = notes(xml(A, B, C)), notes(xml(A, D, C))

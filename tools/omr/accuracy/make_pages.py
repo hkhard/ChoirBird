@@ -16,6 +16,7 @@ Pieces go to `tune` or `test` before anything is read. Choose settings on
 `tune` only. The files stay out of git.
 
   python make_pages.py OUT [--pieces 36]
+  python make_pages.py OUT2 --unseen OUT --seed 2   new pieces, for a last check
 """
 import argparse
 import copy
@@ -31,6 +32,14 @@ from music21 import clef, converter, corpus, layout, meter, stream
 
 BARS = 24
 MSCORE = os.environ.get("MSCORE", "/Applications/MuseScore 4.app/Contents/MacOS/mscore")
+
+
+def piece_of(path):
+    """The piece's name, from a corpus file or one of our truth files."""
+    name = os.path.basename(path)
+    if name.endswith(".truth.musicxml"):
+        return re.sub(r"-(open|closed)$", "", name[: -len(".truth.musicxml")])
+    return re.sub(r"[^A-Za-z0-9]+", "-", os.path.splitext(name)[0])
 
 
 def four_voices(path):
@@ -150,7 +159,12 @@ def main():
     ap.add_argument("out")
     ap.add_argument("--pieces", type=int, default=36)
     ap.add_argument("--seed", type=int, default=20261226)
+    ap.add_argument("--unseen", metavar="DIR",
+                    help="leave out every piece already in DIR and put all new ones in OUT/final")
     a = ap.parse_args()
+    used = {piece_of(t) for t in glob.glob(os.path.join(a.unseen, "*", "*.truth.musicxml"))} if a.unseen else set()
+    if a.unseen and not used:
+        ap.error("no pieces found in " + a.unseen)
     rng = random.Random(a.seed)
     paths = [str(p) for p in corpus.getCorePaths()]
     bach = sorted(p for p in paths if "/bach/" in p and p.endswith(".mxl"))
@@ -163,14 +177,16 @@ def main():
         for p in pool:
             if len(picked) >= n:
                 break
+            if piece_of(p) in used:
+                continue
             s = four_voices(p)
             if s is not None:
                 picked.append((p, s))
     rng.shuffle(picked)
     for i, (path, score) in enumerate(picked):
-        kind = "tune" if i % 2 == 0 else "test"
+        kind = "final" if a.unseen else "tune" if i % 2 == 0 else "test"
         lay = "closed" if (i // 2) % 2 == 0 else "open"
-        name = re.sub(r"[^A-Za-z0-9]+", "-", os.path.splitext(os.path.basename(path))[0]) + "-" + lay
+        name = piece_of(path) + "-" + lay
         d = os.path.join(a.out, kind)
         os.makedirs(d, exist_ok=True)
         base = os.path.join(d, name)

@@ -186,12 +186,48 @@ def match_staves(read, truth):
     return out
 
 
-def uneven(read):
-    """The bars where the voices, over all staves, are not equally long. A
-    short bar printed on purpose (before a repeat) is short in every voice."""
-    if len({len(s) for s in read}) != 1:
-        return None
-    return [len(set().union(*(s[i]["lengths"] for s in read))) > 1 for i in range(len(read[0]))]
+def bars_per_strip(strips):
+    """{staff: [(system, bars), ...]}, bars counted as `token_bars` does."""
+    out = defaultdict(list)
+    for s in strips:
+        n, seen = 0, False
+        for text in s["tokens"]:
+            rhythm = text.split(" ")[0]
+            if rhythm.startswith(("note", "rest")):
+                seen = True
+            if "barline" in rhythm or "repeat" in rhythm:
+                n, seen = n + 1, False
+        out[s["staff"]].append((s["system"], n + seen))
+    return out
+
+
+def uneven(read, systems=None):
+    """For every staff, the bars where the voices over all staves are not
+    equally long. A short bar printed on purpose (before a repeat) is short in
+    every voice. `systems` gives for every staff its [(system, bars), ...]; a
+    system whose staves have different numbers of bars is marked whole, and
+    the others are still compared bar by bar."""
+    systems = systems or [[(0, len(s))] for s in read]
+    at = []  # per staff: system -> its bars
+    for s, parts in zip(read, systems):
+        if sum(n for _, n in parts) != len(s):
+            return [[True] * len(x) for x in read]
+        here, i = {}, 0
+        for system, n in parts:
+            here[system] = s[i:i + n]
+            i += n
+        at.append(here)
+    out = []
+    for here, parts in zip(at, systems):
+        marks = []
+        for system, n in parts:
+            row = [x[system] for x in at if system in x]
+            if len({len(x) for x in row}) > 1:
+                marks += [True] * n
+            else:
+                marks += [len(set().union(*(x[i]["lengths"] for x in row))) > 1 for i in range(n)]
+        out.append(marks)
+    return out
 
 
 def bars_of(pages, truth_xml):
@@ -212,7 +248,9 @@ def bars_of(pages, truth_xml):
         grand = {s["staff"]: s["grand"] for s in d["strips"]}
         sure = token_bars(d["strips"], lambda st, _: 2 if grand[st] else 1)
         which = match_staves([[x["notes"] for x in s] for s in a], truth)
-        odd = uneven(a)
+        per = bars_per_strip(d["strips"])
+        rows = [per[st] for st in sorted(per) for _ in range(2 if grand[st] else 1)]
+        odd = uneven(a, rows) if len(rows) == len(a) else [[True] * len(s) for s in a]
         extra += len(a) - len({w for w in which if w is not None})
         for t, w in enumerate(which):
             if w is None:
@@ -225,7 +263,7 @@ def bars_of(pages, truth_xml):
             for i, x in enumerate(bars):
                 read[t].append({"notes": x["notes"], "short": x["short"],
                                 "sure": low[i] if mapped else 0.0, "mapped": mapped,
-                                "uneven": odd is None or odd[i],
+                                "uneven": odd[w][i],
                                 "differs": not same[i] or i in gaps or i + 1 in gaps})
     out = []
     for t, bars in enumerate(read):
