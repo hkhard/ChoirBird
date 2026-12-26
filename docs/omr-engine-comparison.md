@@ -311,6 +311,9 @@ Not covered by the spike:
 
 ## Reproducing
 
+How often homr's reading is wrong bar by bar, and whether it can tell:
+[`tools/omr/accuracy/README.md`](../tools/omr/accuracy/README.md) (2026-12-26).
+
 Engine setup and runs used throwaway venvs (`uv venv`), not committed:
 
 ```

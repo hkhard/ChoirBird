@@ -174,7 +174,21 @@ impl Converter {
                         rec = Some(make.take().expect("once")());
                     }
                     let ev = match rec.as_mut().expect("set") {
-                        Ok(r) => run(r, &pdf, &job, &emit),
+                        // A crash in the reader must not end this thread: the
+                        // job would stay busy and the queue would stop.
+                        Ok(r) => {
+                            let mut crash = None;
+                            crate::guard::catch(
+                                || Some(run(r, &pdf, &job, &emit)),
+                                None,
+                                |m| crash = Some(m),
+                            )
+                            .unwrap_or_else(|| JobEvent::Failed {
+                                id: job.id.clone(),
+                                title: job.title.clone(),
+                                error: crash.unwrap_or_default(),
+                            })
+                        }
                         Err(e) => JobEvent::Failed {
                             id: job.id.clone(),
                             title: job.title.clone(),
@@ -660,6 +674,7 @@ mod lib_10_app {
             _scan: bool,
             progress: &mut dyn FnMut(f32),
         ) -> Result<String, String> {
+            assert!(png != b"crash", "empty image");
             *self.thread.lock().unwrap() = std::thread::current().name().map(str::to_string);
             *self.calls.lock().unwrap() += 1;
             progress(0.5);
@@ -795,6 +810,26 @@ mod lib_10_app {
             pdf: d.join("hymn.pdf"),
         });
         assert!(matches!(wait_done(&rx).1, JobEvent::Done { .. }));
+    }
+
+    #[test]
+    fn lib_10_a_crash_while_reading_fails_the_job_and_the_queue_goes_on() {
+        let (c, rx, d, _) = setup(vec![b"crash".to_vec()]);
+        let job = Job {
+            id: "1:hymn".into(),
+            title: "Hymn".into(),
+            pdf: d.join("hymn.pdf"),
+        };
+        // Twice: the score is not stuck as busy, and the worker still runs.
+        for _ in 0..2 {
+            c.submit(job.clone());
+            let (_, f) = wait_done(&rx);
+            let JobEvent::Failed { error, .. } = f else {
+                panic!("{f:?}")
+            };
+            assert!(error.contains("empty image"), "{error}");
+            assert!(crate::guard::lock(&c.busy).is_empty());
+        }
     }
 
     #[test]

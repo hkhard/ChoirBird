@@ -337,9 +337,16 @@ fn center_on_canvas(img: &Gray, size: (usize, usize)) -> Gray {
 pub fn prepare_staff_image(staff: &Staff, image: &Gray, regions: &Regions) -> Gray {
     let u = staff.average_unit_size;
     let rx0 = (staff.min_x - 2.0 * u) as i64 as f64;
-    let ry0 = ((staff.min_y - 4.0 * u).max(regions.above(staff.min_y))) as i64 as f64;
+    let mut ry0 = ((staff.min_y - 4.0 * u).max(regions.above(staff.min_y))) as i64 as f64;
     let rx1 = (staff.max_x + 2.0 * u) as i64 as f64;
-    let ry1 = ((staff.max_y + 4.0 * u).min(regions.below(staff.max_y))) as i64 as f64;
+    let mut ry1 = ((staff.max_y + 4.0 * u).min(regions.below(staff.max_y))) as i64 as f64;
+    if ry0 > staff.min_y || ry1 < staff.max_y {
+        // Ours, not homr's: staffs found on top of each other (a bent phone
+        // photo) leave no room between the neighbours, and homr's strip would
+        // be empty or upside down. Cut around the staff itself instead.
+        ry0 = (staff.min_y - 4.0 * u).max(0.0) as i64 as f64;
+        ry1 = (staff.max_y + 4.0 * u) as i64 as f64;
+    }
     let dims = canvas_size(ry1 - ry0, rx1 - rx0);
     let sf = dims.1 as f64 / (ry1 - ry0);
     let page = image_ops::resize(
@@ -380,6 +387,20 @@ mod tests {
         assert_eq!(r.above(0.0), 0.0);
         assert_eq!(r.below(30.0), 40.0);
         assert_eq!(r.below(50.0), 1e12);
+    }
+
+    #[test]
+    fn lib_10_a_staff_inside_another_still_gives_a_strip() {
+        // From a real phone photo: a second staff found across this one.
+        let grid: Vec<Point> = (0..30)
+            .map(|i| Point::new(i as f64 * 10.0, vec![40.0, 50.0, 60.0, 70.0, 80.0], 0.0))
+            .collect();
+        let staff = Staff::new(grid);
+        let regions = Regions(vec![(40.0, 80.0), (30.0, 200.0)]);
+        let mut page = Gray::new(300, 240);
+        page.data.fill(255);
+        let strip = prepare_staff_image(&staff, &page, &regions);
+        assert_eq!((strip.width, strip.height), (MAX_WIDTH, MAX_HEIGHT));
     }
 
     #[test]

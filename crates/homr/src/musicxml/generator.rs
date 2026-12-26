@@ -388,9 +388,20 @@ fn build_measures(voice: &[Sym], two_staves: bool) -> Vec<El> {
             close(&mut ms, &mut clock, &mut rest_measures, &state);
             new_measure(&mut ms);
         } else if rhythm == "repeatStart" {
-            close(&mut ms, &mut clock, &mut rest_measures, &state);
-            new_measure(&mut ms);
-            let b = barline_index(&mut ms.current, "right");
+            // Ours, not homr's: a repeat sign at the start of a line belongs
+            // to the bar it opens. homr closes a bar without notes there,
+            // which moves every later bar number by one.
+            let has_music = ms
+                .current
+                .elements()
+                .any(|e| matches!(e.tag.as_ref(), "note" | "forward" | "backup"));
+            if has_music {
+                close(&mut ms, &mut clock, &mut rest_measures, &state);
+                new_measure(&mut ms);
+            }
+            // homr writes a start on the right edge, where it hides the end of
+            // a repeat of one bar.
+            let b = barline_index(&mut ms.current, "left");
             build_repeat(rhythm, ms.current.child_mut(b));
         } else if rhythm == "repeatEnd" {
             let b = barline_index(&mut ms.current, "right");
@@ -402,7 +413,7 @@ fn build_measures(voice: &[Sym], two_staves: bool) -> Vec<El> {
             build_repeat("repeatEnd", ms.current.child_mut(b));
             close(&mut ms, &mut clock, &mut rest_measures, &state);
             new_measure(&mut ms);
-            let b = barline_index(&mut ms.current, "right");
+            let b = barline_index(&mut ms.current, "left");
             build_repeat("repeatStart", ms.current.child_mut(b));
         } else if rhythm.starts_with("voltaStart") {
             let n = state.start_volta(ms.number);
@@ -1392,6 +1403,28 @@ mod tests {
         assert!(s.contains("<alter>1</alter>"));
         // The multi-measure rest is three measures.
         assert!(s.contains("<measure number=\"5\">"));
+    }
+
+    #[test]
+    fn lib_10_a_repeat_at_the_start_of_a_line_adds_no_empty_bar() {
+        let v = voice(&[
+            "clef_G2 _ _ _ _ upper",
+            "repeatStart . . . . .",
+            "note_1 C5 _ _ _ upper",
+            "repeatEnd . . . . .",
+            "newline . . . . .",
+            "clef_G2 _ _ _ _ upper",
+            "repeatStart . . . . .",
+            "note_1 D5 _ _ _ upper",
+            "repeatStart . . . . .",
+            "note_1 E5 _ _ _ upper",
+            "barline . . . . .",
+        ]);
+        let s = xml(&v);
+        assert_eq!(s.matches("<measure ").count(), 3, "{s}");
+        assert_eq!(s.matches("direction=\"forward\"").count(), 3, "{s}");
+        // The first bar both starts and ends a repeat.
+        assert_eq!(s.matches("direction=\"backward\"").count(), 1, "{s}");
     }
 
     #[test]

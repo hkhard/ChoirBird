@@ -131,6 +131,11 @@ def judge(read, truth):
     return best[1], best[2]
 
 
+def ends_bar(rhythm, seen):
+    """As the MusicXML writer: a repeat start before any note opens the bar."""
+    return "barline" in rhythm or ("repeat" in rhythm and (seen or rhythm != "repeatStart"))
+
+
 def token_bars(strips, n_staves_of):
     """Lowest decoder probability per bar for every staff, following the order
     the strips are joined in. Doubt about a clef, key or time counts for the
@@ -158,7 +163,7 @@ def token_bars(strips, n_staves_of):
                     low[k] = min(low[k], worst)
                 if rhythm.startswith(("note", "rest")):
                     seen = True
-                if "barline" in rhythm or "repeat" in rhythm:
+                if ends_bar(rhythm, seen):
                     for k in range(len(halves)):
                         out[base + k].append(min(low[k], head))
                     low, seen = [1.0] * len(halves), False
@@ -195,7 +200,7 @@ def bars_per_strip(strips):
             rhythm = text.split(" ")[0]
             if rhythm.startswith(("note", "rest")):
                 seen = True
-            if "barline" in rhythm or "repeat" in rhythm:
+            if ends_bar(rhythm, seen):
                 n, seen = n + 1, False
         out[s["staff"]].append((s["system"], n + seen))
     return out
@@ -300,8 +305,10 @@ def rates(bars, marked):
 
 
 def doubtful(b):
-    """The rule chosen on the `tune` pieces 2026-12-26, before any `test` page
-    was read. Needs no second reading."""
+    """Fixed 2026-12-26 before any page of the third set (`final`) was read. The
+    limit was chosen on `tune`. On `test` it missed its targets because one
+    missed bar line marked a whole page; `uneven` now stays within the system.
+    Needs no second reading."""
     return b["uneven"] or b["sure"] < 0.75
 
 

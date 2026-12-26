@@ -2,7 +2,7 @@
 """Checks of the comparer itself: python tools/omr/accuracy/test_compare.py"""
 import unittest
 
-from compare import align, judge, judge_same, staves, token_bars, uneven
+from compare import align, bars_per_strip, judge, judge_same, staves, token_bars, uneven
 
 
 def xml(*bars, beats=4):
@@ -80,6 +80,13 @@ class Compare(unittest.TestCase):
                      "sure": [[key] * 4, [1] * 4, [1] * 4, [1, 0.6, 1, 1], [1] * 4]}]
         self.assertEqual(dict(token_bars(strip(1.0), lambda *_: 1)), {0: [1.0, 0.6]})
         self.assertEqual(dict(token_bars(strip(0.5), lambda *_: 1)), {0: [0.5, 0.5]})
+
+    def test_lib_10_a_repeat_that_opens_a_line_is_not_a_bar(self):
+        t = ["repeatStart . . . . .", "note_1 C4 _ _ _ upper", "repeatStart . . . . .",
+             "note_1 D4 _ _ _ upper", "repeatEnd . . . . ."]
+        strips = [{"staff": 0, "system": 0, "tokens": t, "sure": [[1] * 4] * 5}]
+        self.assertEqual(dict(bars_per_strip(strips)), {0: [(0, 2)]})
+        self.assertEqual(len(token_bars(strips, lambda *_: 1)[0]), 2)
 
 
 if __name__ == "__main__":
