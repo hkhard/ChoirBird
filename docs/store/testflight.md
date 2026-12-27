@@ -80,6 +80,20 @@ Mozart's Lacrymosa is included so you can try it straight away.
 
 ChoirBird is free software (GNU AGPL-3.0). The source is linked in About ChoirBird › Licence.
 
+## What to Test (build 1.2.10)
+
+Svenska:
+• Rättat: ChoirBird kunde stängas av telefonen mitt i "Läs in noterna", särskilt med långa skanningar. Inläsningen använder nu ungefär hälften så mycket minne.
+• Prova: läs in noterna i en lång skanning, gärna en som kraschade i 1.2.9. Blir den klar? Ungefär hur lång tid tog det per sida?
+• Allt från 1.2.9 finns med: säkrare notläsning, och en bild av en uppslagen bok läses som två sidor.
+• Berätta vilket stycke och vilken sida som gick fel (skärmbild i TestFlight).
+
+English:
+• Fixed: the phone could close ChoirBird in the middle of "Read the notes", mostly with long scans. Reading now uses about half as much memory.
+• Try: read the notes in a long scan, ideally one that crashed in 1.2.9. Does it finish? Roughly how long did it take per page?
+• Everything from 1.2.9 is included: more accurate note reading, and a picture of an open book is read as two pages.
+• Tell us which piece and which page went wrong (screenshot in TestFlight).
+
 ## What to Test (build 1.2.9)
 
 Svenska:

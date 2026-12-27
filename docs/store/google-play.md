@@ -97,8 +97,8 @@ For Android phones and tablets (Android 8 and later), in English and Swedish.
 **Release notes** (500):
 
 ```
-• Better: "Read the notes" reads PDFs and scans more accurately. Bars where the rhythm does not add up are read once more, and staves that belong together stay together.
-• New: a picture of an open book is read as two pages.
+• Fixed: ChoirBird could be closed by the device while reading the notes in a long scan. Reading now uses much less memory.
+• Better: "Read the notes" reads PDFs and scans more accurately, and a picture of an open book is read as two pages.
 • A piece you have already read keeps its old reading. Import the PDF again to try the new one.
 ```
 
@@ -169,8 +169,8 @@ För Android-telefoner och surfplattor (Android 8 och senare), på svenska och e
 **Release notes** (500):
 
 ```
-• Bättre: "Läs in noterna" läser PDF:er och skanningar säkrare. Takter där rytmen inte går ihop läses en gång till, och notsystem som hör ihop hålls ihop.
-• Nytt: en bild av en uppslagen bok läses som två sidor.
+• Rättat: ChoirBird kunde stängas av enheten medan noterna i en lång skanning lästes in. Inläsningen använder nu mycket mindre minne.
+• Bättre: "Läs in noterna" läser PDF:er och skanningar säkrare, och en bild av en uppslagen bok läses som två sidor.
 • Har du redan läst in ett stycke behåller det sin gamla läsning. Importera PDF:en igen för att prova den nya.
 ```
 
