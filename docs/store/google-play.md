@@ -97,10 +97,9 @@ For Android phones and tablets (Android 8 and later), in English and Swedish.
 **Release notes** (500):
 
 ```
-• New: Help in the app (the Help button in the library), searchable, with how to keep your library on all your devices.
-• New: a short introduction the first time you open ChoirBird. Start it again from Help.
-• A setlist from your choir that does not fit on the phone is not half-downloaded; ChoirBird says how much space it needs.
-• Scores the conductor corrects replace your copy in place, and removed choir setlists no longer take up space.
+• Better: "Read the notes" reads PDFs and scans more accurately. Bars where the rhythm does not add up are read once more, and staves that belong together stay together.
+• New: a picture of an open book is read as two pages.
+• A piece you have already read keeps its old reading. Import the PDF again to try the new one.
 ```
 
 ### Swedish (sv-SE)
@@ -170,10 +169,9 @@ För Android-telefoner och surfplattor (Android 8 och senare), på svenska och e
 **Release notes** (500):
 
 ```
-• Nytt: Hjälp i appen (knappen Hjälp i biblioteket), sökbar, med hur du har biblioteket på alla dina enheter.
-• Nytt: en kort introduktion första gången du öppnar ChoirBird. Starta den igen från Hjälp.
-• En lista från kören som inte får plats på telefonen laddas inte ner till hälften; ChoirBird säger hur mycket plats som behövs.
-• Noter som dirigenten rättar ersätter din kopia, och borttagna körlistor tar inte längre plats.
+• Bättre: "Läs in noterna" läser PDF:er och skanningar säkrare. Takter där rytmen inte går ihop läses en gång till, och notsystem som hör ihop hålls ihop.
+• Nytt: en bild av en uppslagen bok läses som två sidor.
+• Har du redan läst in ett stycke behåller det sin gamla läsning. Importera PDF:en igen för att prova den nya.
 ```
 
 ## App content (Policy › App content)
