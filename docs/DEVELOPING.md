@@ -249,7 +249,11 @@ to get the exact source. Before handing out a build:
    in `docs/store/testflight.md`.
 
 First upload: ChoirBird 0.2.0 (build 0.2.0.110, tag `v0.2.0`), 2026-11-23,
-"Upload succeeded". Latest: ChoirBird 1.1.0 (build 223, tag `v1.1.0`, `HOMR=1`), 2026-11-30,
+"Upload succeeded". Latest: ChoirBird 1.2.9 (build 397, tag `v1.2.9`, `HOMR=1`), 2026-12-27,
+with the API key. 1.2.8 was tagged but never uploaded: a fresh worktree used
+the old committed `Info.plist` and entitlements, so the app lacked push.
+`tools/ipad.sh release` now runs `xcodegen generate` first and refuses a
+signed app without push or `choirbird://`. Earlier: ChoirBird 1.1.0 (build 223, tag `v1.1.0`, `HOMR=1`), 2026-11-30,
 "Upload succeeded" with the API key: choir join (invite link, password or
 rehearsal code, or a Dropbox/Google Drive folder through the Files picker),
 conductor instructions and rehearsal notes. Before that: ChoirBird 1.0.0 (build 1.0.0.195, tag `v1.0.0`,
