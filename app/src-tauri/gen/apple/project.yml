@@ -69,8 +69,8 @@ targets:
           - UIInterfaceOrientationPortraitUpsideDown
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
-        CFBundleShortVersionString: 1.2.7
-        CFBundleVersion: "1.2.7"
+        CFBundleShortVersionString: 1.2.8
+        CFBundleVersion: "1.2.8"
         CFBundleDisplayName: ChoirBird
         UIBackgroundModes: [audio, remote-notification]
         UIFileSharingEnabled: true
