@@ -77,7 +77,9 @@ case "${1:-sim}" in
     [ "$CONF" = "$VERSION" ] || { echo "release: tag $TAG but tauri.conf.json says $CONF; bump it first" >&2; exit 1; }
     BUILD="$(git rev-list --count HEAD)"
     # Info.plist, the entitlements and the Xcode project are generated from
-    # project.yml; the committed copies can be old (they lack push).
+    # project.yml; the committed copies can be old (they lack push). It wants
+    # two git-ignored folders that a fresh worktree does not have.
+    mkdir -p "$APP/gen/apple/Externals" "$APP/gen/apple/assets"
     (cd "$APP/gen/apple" && xcodegen generate --quiet)
     cd "$APP"
     CANTOR_VERSION="$TAG" cargo tauri ios build --target aarch64 \

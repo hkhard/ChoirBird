@@ -249,7 +249,11 @@ to get the exact source. Before handing out a build:
    in `docs/store/testflight.md`.
 
 First upload: ChoirBird 0.2.0 (build 0.2.0.110, tag `v0.2.0`), 2026-11-23,
-"Upload succeeded". Latest: ChoirBird 1.2.9 (build 397, tag `v1.2.9`, `HOMR=1`), 2026-12-27,
+"Upload succeeded". Latest: ChoirBird 1.2.10 (build 403, tag `v1.2.10`, `HOMR=1`), 2026-12-27,
+with the API key: note reading no longer runs out of memory. Building both
+stores from one worktree: run `git restore app/src-tauri/gen/apple` between
+them, because the iOS build regenerates those files and the Android script
+wants a clean tree. Before that: ChoirBird 1.2.9 (build 397, tag `v1.2.9`, `HOMR=1`), 2026-12-27,
 with the API key. 1.2.8 was tagged but never uploaded: a fresh worktree used
 the old committed `Info.plist` and entitlements, so the app lacked push.
 `tools/ipad.sh release` now runs `xcodegen generate` first and refuses a
