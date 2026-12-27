@@ -84,7 +84,7 @@ music with the camera. It runs on the device in Google Play services.
 | constant_time_eq | 0.5.0 | CC0-1.0 OR MIT-0 OR Apache-2.0 | crates.io |
 | constant_time_eq | 0.6.2 | CC0-1.0 OR MIT-0 OR Apache-2.0 | crates.io |
 | convert_case | 0.10.0 | MIT | crates.io |
-| cookie | 0.18.2 | MIT OR Apache-2.0 | crates.io |
+| cookie | 0.18.4 | MIT OR Apache-2.0 | crates.io |
 | cordyceps | 0.3.5 | MIT | crates.io |
 | core-foundation | 0.10.1 | MIT OR Apache-2.0 | crates.io |
 | core-foundation-sys | 0.8.7 | MIT OR Apache-2.0 | crates.io |
