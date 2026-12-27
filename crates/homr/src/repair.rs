@@ -111,6 +111,10 @@ struct Bar {
     sign: bool,
 }
 
+fn is_grace(s: &Sym) -> bool {
+    s.is_note_or_rest() && s.fraction() == Frac::ZERO
+}
+
 fn is_head(s: &Sym) -> bool {
     ["clef", "keySignature", "timeSignature"]
         .iter()
@@ -257,6 +261,7 @@ struct Path {
     clock: Clock,
     group: Vec<(String, Frac)>,
     chord: bool,
+    graces: usize,
     out: Vec<(Symbol, Confidence, Tokens)>,
 }
 
@@ -324,7 +329,7 @@ fn likelihood(c: &Confidence, timed: bool) -> f32 {
 }
 
 /// The likeliest bar from `start` on that fits and is as long as one of
-/// `wanted`, with its score.
+/// `wanted`, with at most `graces` grace notes, and its score.
 fn search(
     models: &mut Models,
     decoder: &Decoder,
@@ -332,6 +337,7 @@ fn search(
     start: &State,
     style: Style,
     wanted: &[Frac],
+    graces: usize,
 ) -> Result<Option<Path>, Error> {
     let longest = wanted.iter().copied().max().unwrap_or(Frac::ZERO);
     let mut paths = vec![Path {
@@ -340,12 +346,13 @@ fn search(
         clock: Clock::default(),
         group: vec![],
         chord: false,
+        graces: 0,
         out: vec![],
     }];
     let mut done: Option<Path> = None;
     for _ in 0..LONGEST {
         let mut grown: Vec<Path> = Vec::new();
-        for path in &paths {
+        for path in paths.iter().filter(|p| !p.state.is_full()) {
             let next = decoder.step(models, &path.state)?;
             for (t, sure) in choices(&next, vocab) {
                 let mut p = path.clone();
@@ -356,6 +363,14 @@ fn search(
                     Sym::parse(&next.symbol(vocab, t[0], t[1], t[2], t[3])?.to_string())
                 };
                 let timed = symbol.is_note_or_rest();
+                // A note made into a grace note takes no time: that would make
+                // any bar fit.
+                if is_grace(&symbol) {
+                    p.graces += 1;
+                    if p.graces > graces {
+                        continue;
+                    }
+                }
                 p.score += likelihood(&sure, timed);
                 if symbol.rhythm == "chord" {
                     p.chord = true;
@@ -446,8 +461,9 @@ fn strip(
             continue;
         }
         for k in at..bar.from {
-            let Some(t) = tokens(&vocab, &reading.symbols[k]) else {
-                return Ok(0);
+            let known = tokens(&vocab, &reading.symbols[k]);
+            let Some(t) = known.filter(|_| !state.is_full()) else {
+                return Ok(0); // Leave the strip as it was.
             };
             state = decoder.step(models, &state)?.follow(t);
             out.symbols.push(reading.symbols[k].clone());
@@ -462,7 +478,11 @@ fn strip(
                 )
             })
             .sum();
-        if let Some(p) = search(models, &decoder, &vocab, &state, style, want)? {
+        let graces = reading.symbols[bar.from..bar.to]
+            .iter()
+            .filter(|s| is_grace(&Sym::parse(s)))
+            .count();
+        if let Some(p) = search(models, &decoder, &vocab, &state, style, want, graces)? {
             if p.score > first - margin {
                 for (s, c, _) in p.out {
                     out.symbols.push(s);
@@ -489,6 +509,7 @@ pub fn page(
     pictures: &[Gray],
     readings: &mut [Reading],
     margin: f32,
+    progress: &mut dyn FnMut(f32),
 ) -> Result<usize, Error> {
     let order = crate::musicxml::strip_order(systems);
     let grand = |i: usize| systems[order[i].0].staffs[order[i].1].grandstaff;
@@ -518,6 +539,7 @@ pub fn page(
         .collect();
     let mut changed = 0;
     for (i, want) in wanted(&order, &read).iter().enumerate() {
+        progress(i as f32 / order.len() as f32);
         if want.iter().any(|w| !w.is_empty()) {
             changed += strip(
                 models,
@@ -643,6 +665,13 @@ mod tests {
     #[test]
     fn lib_10_a_missed_bar_line_is_left_alone() {
         assert_eq!(want(&[&["1", "1 1", "1", "1"]]), [[0; 4]]);
+    }
+
+    #[test]
+    fn lib_10_grace_notes_are_told_from_timed_notes() {
+        assert!(is_grace(&Sym::parse("note_8G C5 _ _ _ upper")));
+        assert!(!is_grace(&Sym::parse("note_8 C5 _ _ _ upper")));
+        assert!(!is_grace(&Sym::parse("chord . . . . .")));
     }
 
     #[test]

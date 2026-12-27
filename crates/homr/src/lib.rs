@@ -241,7 +241,9 @@ pub fn recognize_page_with_layout(
         readings.push(repair::Reading { symbols, sure });
     }
     progress("repair", 0.85);
-    repair::page(models, &systems, &strips, &mut readings, repair::MARGIN)?;
+    let mut on = |f: f32| progress("repair", 0.85 + 0.1 * f);
+    let margin = repair::MARGIN;
+    repair::page(models, &systems, &strips, &mut readings, margin, &mut on)?;
     let tokens: Vec<Vec<Symbol>> = readings.into_iter().map(|r| r.symbols).collect();
     progress("musicxml", 0.95);
     let xml = musicxml::generate(&systems, &tokens);

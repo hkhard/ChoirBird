@@ -67,7 +67,15 @@ fn main() {
                 })
                 .collect();
             let t = std::time::Instant::now();
-            changed += repair::page(&mut models, &systems, &pictures, &mut r, margin).unwrap();
+            changed += repair::page(
+                &mut models,
+                &systems,
+                &pictures,
+                &mut r,
+                margin,
+                &mut |_| (),
+            )
+            .unwrap();
             spent += t.elapsed().as_secs_f64();
             let tokens: Vec<Vec<String>> = r.iter().map(|r| r.symbols.clone()).collect();
             let xml = musicxml::generate(&systems, &tokens);

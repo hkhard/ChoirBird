@@ -184,6 +184,13 @@ pub struct Decoder {
     cache_out: Vec<String>,
 }
 
+impl State {
+    /// The decoder takes no more symbols ([`MAX_SEQ_LEN`]).
+    pub fn is_full(&self) -> bool {
+        self.steps >= MAX_SEQ_LEN
+    }
+}
+
 impl Decoder {
     pub fn new(context_len: usize, context: &[f32]) -> Result<Decoder, Error> {
         let full = Tensor::from_array(([1usize, context_len, DIM], context.to_vec()))

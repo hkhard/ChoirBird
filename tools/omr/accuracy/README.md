@@ -1,7 +1,8 @@
 # How often is note reading wrong, and can it tell?
 
 Measured 2026-12-26 on a Mac with `crates/homr`. This decides how the app
-should mark bars it doubts (LIB-10). No app change is made yet.
+should mark bars it doubts (LIB-10). The sections up to
+"Faults found and fixed" are from before the repair; [the repair](#repair-of-bars-that-do-not-add-up) came the same day.
 
 ## Answer
 
@@ -46,8 +47,8 @@ semitone in a bar with the right length.
 There is no answer key for these, so this shows only how much gets marked.
 
 - 18 pages could be judged: 270 of 514 bars marked (53%), from 0% to 97% a page.
-- On 5 pages the staves themselves were put together wrongly, mostly where the
-  number of staves changes between systems. No bar mark helps there.
+- 5 pages could not be judged. On 4 of them the staves themselves were put
+  together wrongly. No bar mark helps there.
 
 ## Faults found and fixed
 
@@ -63,20 +64,74 @@ The table above is from before the repeat fix. It affected one piece of the
 final set, `bwv328-open`. Read again after the fix, its clean and scan pages
 have no wrong bars.
 
+## Staves put together as printed
+
+The 4 pages above that were really wrong (the fifth, a piano introduction, was
+right; our count was not) now group as printed, and so do the other 19:
+
+- **Open books.** A wide page with two columns of staves is read as two pages
+  (`crates/homr/src/spread.rs`).
+- **The start line.** The line down the left end of a system joins its staves,
+  also where homr missed the bracket. It covered at least 0.91 of the way
+  inside a system and at most 0.37 between two (`staffs/start_line.rs`).
+- **Punched holes.** Rows with part of that line are joined when they make up a
+  system as large as another on the page.
+- **Changing systems.** Parts follow their staves when a page has a piano and
+  the number of voices changes.
+
+## Repair of bars that do not add up
+
+In a bar where a voice comes too early or late, or the length is wrong, the
+same decoder searches for its likeliest reading that fits
+(`crates/homr/src/repair.rs`). It costs about 1 s a page on a Mac on
+these pages, and about 10 s a page on the real sheets, where more bars need it.
+
+**Test on 40 new pieces**, never seen before the repair was frozen (`3aa1cd3`).
+Pages 147, bars 5454:
+
+| Pages | Wrong bars before | after |
+|---|---|---|
+| Clean, open | 6 of 1232 (0.5%) | 6 (0.5%) |
+| Clean, closed | 43 of 586 (7.3%) | 34 (5.8%) |
+| Scan, open | 0 of 1232 | 0 |
+| Scan, closed | 38 of 586 (6.5%) | 28 (4.8%) |
+| Photo, open | 79 of 1232 (6.4%) | 51 (4.1%) |
+| Photo, closed | 91 of 586 (15.5%) | 61 (10.4%) |
+| All | 257 (4.7%) | 180 (3.3%) |
+
+That is 30% fewer wrong bars: 82 repaired and 5 right bars broken, all 5 in
+photos.
+
+Afterwards one rule was added: the search may not turn a note into a grace
+note, which takes no time and makes any bar fit. The figures above did not
+change (the set was no longer unseen then).
+
+**Marking is harder now.** The rule finds 75.6% of the wrong bars that are left
+(82.1% before the repair) and marks 9.4% of the right ones, because the easy
+ones are gone. The marking screen needs a better sign than this rule.
+
+**Real sheets** (22 different pages): bars whose rhythm cannot be right fell
+from 109 to 55 of 388. There is no answer key, so a bar that adds up can still be wrong.
+Looked at by eye: on clean prints the new rhythms match the page; on one worn
+old print some are guesses.
+
 ## Not verified
 
 - Scans and photos are made from clean pages by `make_pages.py`. They are not
   real camera pictures.
 - Only Bach and Palestrina, engraved by one program. No lyrics, ties, slurs or
   dynamics were judged.
-- Not measured on an iPad.
+- Not measured on an iPad: neither the accuracy nor the time of the repair.
+- A last page with only a line or so of music can be missed ("no staffs
+  found"): 2 of 147 pages. The app skips such a page without saying so.
 
 ## Run it again
 
 ```sh
 python tools/omr/accuracy/make_pages.py OUT      # needs music21, verovio, OpenCV
-cargo build --release -p cantor-homr --example read_scored
-READ_ONCE=1 target/release/examples/read_scored OUT/*.png   # about 15 s a page
+cargo build --release -p cantor-homr --examples
+STRIPS=S READ_ONCE=1 target/release/examples/read_scored OUT/*.png   # about 12 s a page
+target/release/examples/repair_try S FIXED OUT/*.read.json           # the repair
 python tools/omr/accuracy/compare.py OUT
 python tools/omr/accuracy/test_compare.py        # tests of the comparison
 ```
