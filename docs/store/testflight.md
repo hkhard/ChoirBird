@@ -80,11 +80,12 @@ Mozart's Lacrymosa is included so you can try it straight away.
 
 ChoirBird is free software (GNU AGPL-3.0). The source is linked in About ChoirBird › Licence.
 
-## What to Test (build 1.2.8)
+## What to Test (build 1.2.9)
 
 Svenska:
 • Bättre: "Läs in noterna" läser PDF:er och skanningar säkrare. Takter där rytmen inte går ihop läses en gång till, och notsystem som hör ihop hålls ihop.
 • Nytt: en bild av en uppslagen bok läses som två sidor.
+• Rättat: "Öppna i ChoirBird" på sidan i inbjudningsmejlet ska öppna appen igen. Det saknades i 1.2.7.
 • Prova: läs in noterna i en PDF du känner väl och lyssna. Stämmer takterna och stämmorna med pappret? Ungefär hur lång tid tog det per sida?
 • Har du redan läst in ett stycke behåller det sin gamla läsning. Importera PDF:en igen för att prova den nya.
 • Foton är svårare än skanningar och rena PDF:er. Räkna med fler fel där.
@@ -93,6 +94,7 @@ Svenska:
 English:
 • Better: "Read the notes" reads PDFs and scans more accurately. Bars where the rhythm does not add up are read once more, and staves that belong together stay together.
 • New: a picture of an open book is read as two pages.
+• Fixed: "Open in ChoirBird" on the page from the invitation email should open the app again. It was missing in 1.2.7.
 • Try: read the notes in a PDF you know well and listen. Do the bars and parts match the paper? Roughly how long did it take per page?
 • A piece you have already read keeps its old reading. Import the PDF again to try the new one.
 • Photos are harder than scans and clean PDFs. Expect more mistakes there.

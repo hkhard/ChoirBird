@@ -67,7 +67,7 @@ case "${1:-sim}" in
     # the tag and links its source. Not uploaded: that waits for the firm.
     cd "$ROOT"
     TAG="$(git describe --tags --exact-match --match 'v[0-9]*' 2>/dev/null || true)"
-    if [ -z "$TAG" ] || [ -n "$(git status --porcelain --untracked-files=no -- . ':!app/src-tauri/Cargo.lock' ':!app/src-tauri/gen/apple/cantor-app_iOS/Info.plist')" ]; then
+    if [ -z "$TAG" ] || [ -n "$(git status --porcelain --untracked-files=no -- . ':!app/src-tauri/Cargo.lock' ':!app/src-tauri/gen/apple/cantor-app_iOS/Info.plist' ':!app/src-tauri/gen/apple/cantor-app_iOS/cantor-app_iOS.entitlements' ':!app/src-tauri/gen/apple/cantor-app.xcodeproj/project.pbxproj')" ]; then
       echo "release: HEAD must be a clean commit tagged vX.Y.Z (git tag v0.2.0)" >&2
       exit 1
     fi
@@ -76,11 +76,28 @@ case "${1:-sim}" in
     CONF="$(sed -n 's/^  "version": "\(.*\)",/\1/p' "$APP/tauri.conf.json" | head -1)"
     [ "$CONF" = "$VERSION" ] || { echo "release: tag $TAG but tauri.conf.json says $CONF; bump it first" >&2; exit 1; }
     BUILD="$(git rev-list --count HEAD)"
+    # Info.plist, the entitlements and the Xcode project are generated from
+    # project.yml; the committed copies can be old (they lack push).
+    (cd "$APP/gen/apple" && xcodegen generate --quiet)
     cd "$APP"
     CANTOR_VERSION="$TAG" cargo tauri ios build --target aarch64 \
       --export-method "${2:-release-testing}" --build-number "$BUILD" \
       --config "{\"version\":\"$VERSION\"}" ${HOMR_ARGS[@]+"${HOMR_ARGS[@]}"}
-    echo "ChoirBird $TAG (build $BUILD): $APP/gen/apple/build/arm64/ChoirBird.ipa"
+    IPA="$APP/gen/apple/build/arm64/ChoirBird.ipa"
+    # The signed app must carry what the features need: push for the wake-up
+    # (COND-20) and the invitation link (COND-05).
+    CHECK="$(mktemp -d)"
+    unzip -q "$IPA" -d "$CHECK"
+    BUILT="$CHECK/Payload/ChoirBird.app"
+    codesign -d --entitlements "$CHECK/ent.plist" --xml "$BUILT" 2>/dev/null
+    PB=/usr/libexec/PlistBuddy
+    BAD=""
+    "$PB" -c 'Print :aps-environment' "$CHECK/ent.plist" >/dev/null 2>&1 || BAD="$BAD aps-environment"
+    "$PB" -c 'Print :UIBackgroundModes' "$BUILT/Info.plist" 2>/dev/null | grep -q remote-notification || BAD="$BAD remote-notification"
+    "$PB" -c 'Print :CFBundleURLTypes' "$BUILT/Info.plist" 2>/dev/null | grep -qw choirbird || BAD="$BAD choirbird://"
+    rm -r "$CHECK"
+    [ -z "$BAD" ] || { echo "release: the built app lacks:$BAD" >&2; exit 1; }
+    echo "ChoirBird $TAG (build $BUILD): $IPA"
     ;;
   *)
     echo "usage: $0 sim|device [UDID]|release [app-store-connect|release-testing]" >&2

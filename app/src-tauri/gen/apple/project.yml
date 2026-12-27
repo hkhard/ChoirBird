@@ -69,8 +69,13 @@ targets:
           - UIInterfaceOrientationPortraitUpsideDown
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
-        CFBundleShortVersionString: 1.2.8
-        CFBundleVersion: "1.2.8"
+        CFBundleShortVersionString: 1.2.9
+        CFBundleVersion: "1.2.9"
+        # COND-05: invitation links. The deep-link plugin writes this only
+        # when its build script runs, so a cached build lost it (1.2.7).
+        CFBundleURLTypes:
+          - CFBundleURLName: $(PRODUCT_BUNDLE_IDENTIFIER).choirbird
+            CFBundleURLSchemes: [choirbird]
         CFBundleDisplayName: ChoirBird
         UIBackgroundModes: [audio, remote-notification]
         UIFileSharingEnabled: true
