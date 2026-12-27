@@ -129,13 +129,16 @@ mod lib_10_real {
             },
         );
         let t = Instant::now();
+        let mut most = 0.0f64;
         c.submit(Job {
             id: "1:lacrymosa".into(),
             title: "Lacrymosa".into(),
             pdf: pdf.clone(),
         });
         loop {
-            match rx.recv_timeout(Duration::from_secs(600)).expect("event") {
+            let e = rx.recv_timeout(Duration::from_secs(600)).expect("event");
+            most = most.max(crate::resident_mb());
+            match e {
                 JobEvent::Progress { page, pages, .. } => eprintln!(
                     "page {}/{pages} at {:.1} s",
                     page + 1,
@@ -152,6 +155,9 @@ mod lib_10_real {
                 JobEvent::Failed { error, .. } => panic!("failed: {error}"),
             }
         }
+        // iOS ends the app at about 3.3 GB on an iPhone 16.
+        eprintln!("most memory: {most:.0} MB");
+        assert!(most < 2200.0, "{most:.0} MB");
         let xml = std::fs::read(dir.join("lacrymosa.musicxml")).expect("written beside the PDF");
         let score = cantor_score::parse_score_file(&xml).expect("parses");
         eprintln!(
@@ -229,7 +235,12 @@ mod lib_10_private {
         });
         let mut seen = 0;
         loop {
-            match rx.recv_timeout(Duration::from_secs(900)).expect("event") {
+            let e = rx.recv_timeout(Duration::from_secs(900)).expect("event");
+            if let JobEvent::Progress { fraction, .. } = &e {
+                let (s, mb) = (t.elapsed().as_secs_f32(), crate::resident_mb());
+                eprintln!("{:.1} % at {s:.1} s: {mb:.0} MB", fraction * 100.0);
+            }
+            match e {
                 JobEvent::Progress { page, pages, .. } if page != seen => {
                     seen = page;
                     eprintln!("page {page}/{pages} at {:.1} s", t.elapsed().as_secs_f32());

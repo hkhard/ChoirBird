@@ -48,7 +48,15 @@ fn session(model: &Path, coreml: bool, cache: &Path) -> Result<Session, crate::E
             model.display()
         )));
     }
-    let mut b = Session::builder(environment()?).map_err(model_err)?;
+    // No memory arena: it never gives memory back, and the decoder's cache has
+    // a new size at every symbol, so the repair of bars grew it by over 1 GB
+    // and iOS ended the app (LIB-10).
+    let mut b = Session::builder(environment()?)
+        .map_err(model_err)?
+        .with_execution_providers([ort::ep::CPU::default().with_arena_allocator(false).build()])
+        .map_err(model_err)?
+        .with_memory_pattern(false)
+        .map_err(model_err)?;
     if coreml {
         std::fs::create_dir_all(cache).map_err(model_err)?;
         b = b
