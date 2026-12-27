@@ -26,7 +26,9 @@ param(
   # The display name has a-umlaut and a-ring, spelled with char codes so
   # this file stays ASCII (Windows PowerShell 5 reads it as ANSI).
   [string]$PublisherDisplayName = "Hans K$([char]0xE4)stel H$([char]0xE5)rd",
-  [string]$Version = ''
+  [string]$Version = '',
+  # LIB-10: with note recognition (run tools/windows_homr.sh <arch> first).
+  [switch]$Homr
 )
 $ErrorActionPreference = 'Stop'
 $root = Resolve-Path (Join-Path $PSScriptRoot '../..')
@@ -47,6 +49,10 @@ Copy-Item $Exe (Join-Path $stage 'cantor-app.exe')
 New-Item -ItemType Directory -Force (Join-Path $stage 'resources/scores') | Out-Null
 Copy-Item (Join-Path $root 'assets/sf2/GeneralUser-GS.sf2') (Join-Path $stage 'resources/')
 Copy-Item (Join-Path $root 'assets/sf2/GeneralUser-GS.LICENSE.txt') (Join-Path $stage 'resources/')
+if ($Homr) {
+  Copy-Item (Join-Path $tauri 'resources/homr') (Join-Path $stage 'resources/homr') -Recurse
+  Copy-Item (Join-Path $tauri 'resources/win/*.dll') $stage
+}
 # Never the private scores in app/src-tauri/resources/scores: an empty folder.
 Copy-Item (Join-Path $msix 'Assets') (Join-Path $stage 'Assets') -Recurse
 

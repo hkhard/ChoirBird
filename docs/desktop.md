@@ -48,7 +48,8 @@ Show Introduction; it has no Settings item and no Conductor menu.
 
 Windows: `.github/workflows/windows.yml` builds both editions for x64 and
 Arm64, as NSIS installers and as MSIX bundles for the Store
-(`docs/microsoft-store.md`).
+(`docs/microsoft-store.md`). ConductorBird has note recognition there
+(`tools/windows_homr.sh`); ChoirBird for Windows does not yet.
 
 ## Distribution on the Mac (open)
 

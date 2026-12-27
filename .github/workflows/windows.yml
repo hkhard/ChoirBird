@@ -22,6 +22,9 @@ jobs:
     runs-on: windows-latest
     env:
       CARGO_TERM_COLOR: always
+      # LIB-10: Microsoft's onnxruntime.dll (tools/windows_homr.sh).
+      ORT_LIB_PATH: ${{ github.workspace }}/vendor/onnxruntime-windows/x64
+      ORT_PREFER_DYNAMIC_LINK: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -35,8 +38,7 @@ jobs:
           npm ci
           npm run build
       - name: Core tests
-        # Note recognition (cantor-homr) needs ONNX Runtime linked: a later
-        # COND-18 step. Everything else must pass on Windows.
+        # Note recognition (cantor-homr) is tested through the app below.
         run: cargo test --workspace --exclude cantor-homr
       - name: ConductorBird and ChoirBird compile
         working-directory: app/src-tauri
@@ -46,10 +48,21 @@ jobs:
           mkdir -p resources/scores
           cargo clippy --features conductor -- -D warnings
           cargo clippy -- -D warnings
+      - name: Models, ONNX Runtime and C++ runtime
+        shell: bash
+        run: bash tools/windows_homr.sh x64
+      - name: ConductorBird with note recognition compiles
+        working-directory: app/src-tauri
+        run: cargo clippy --features conductor,homr -- -D warnings
       - name: Installer (unsigned)
         working-directory: app/src-tauri
         shell: bash
-        run: npx --yes @tauri-apps/cli@2 build --features conductor --config tauri.conductor.conf.json --bundles nsis
+        run: npx --yes @tauri-apps/cli@2 build --features conductor,homr --config tauri.conductor.conf.json --config tauri.homr.conf.json --config tauri.homr.windows.conf.json --bundles nsis
+      - name: The installed ConductorBird reads notes (LIB-10)
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem app/src-tauri/target/release/bundle/nsis/ConductorBird_*.exe | Select-Object -First 1
+          tools/ci/windows_installed_check.ps1 -Installer $exe.FullName
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ConductorBird-windows-installer
@@ -58,7 +71,7 @@ jobs:
       # COND-24: the same exe, packed as an MSIX for the Microsoft Store.
       - name: MSIX (x64)
         shell: pwsh
-        run: tools/msix/pack.ps1 -Edition conductor -Arch x64 -Exe app/src-tauri/target/release/cantor-app.exe -OutDir msix-out
+        run: tools/msix/pack.ps1 -Edition conductor -Homr -Arch x64 -Exe app/src-tauri/target/release/cantor-app.exe -OutDir msix-out
       # DESK-01: the free ChoirBird, the same way.
       - name: ChoirBird installer (unsigned)
         working-directory: app/src-tauri
@@ -85,6 +98,9 @@ jobs:
     runs-on: windows-latest
     env:
       CARGO_TERM_COLOR: always
+      # LIB-10: Microsoft's onnxruntime.dll (tools/windows_homr.sh).
+      ORT_LIB_PATH: ${{ github.workspace }}/vendor/onnxruntime-windows/arm64
+      ORT_PREFER_DYNAMIC_LINK: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -103,7 +119,8 @@ jobs:
         run: |
           rustup target add aarch64-pc-windows-msvc
           mkdir -p resources/scores
-          npx --yes @tauri-apps/cli@2 build --features conductor --config tauri.conductor.conf.json --bundles nsis --target aarch64-pc-windows-msvc
+          bash ../../tools/windows_homr.sh arm64
+          npx --yes @tauri-apps/cli@2 build --features conductor,homr --config tauri.conductor.conf.json --config tauri.homr.conf.json --config tauri.homr.windows.conf.json --bundles nsis --target aarch64-pc-windows-msvc
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ConductorBird-windows-arm64-installer
@@ -111,7 +128,7 @@ jobs:
           retention-days: 14
       - name: MSIX (arm64)
         shell: pwsh
-        run: tools/msix/pack.ps1 -Edition conductor -Arch arm64 -Exe app/src-tauri/target/aarch64-pc-windows-msvc/release/cantor-app.exe -OutDir msix-out
+        run: tools/msix/pack.ps1 -Edition conductor -Homr -Arch arm64 -Exe app/src-tauri/target/aarch64-pc-windows-msvc/release/cantor-app.exe -OutDir msix-out
       - name: ChoirBird installer (unsigned, arm64)
         working-directory: app/src-tauri
         shell: bash

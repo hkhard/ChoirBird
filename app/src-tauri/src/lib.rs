@@ -20,7 +20,12 @@ mod folder;
 mod guard;
 #[cfg(all(
     feature = "homr",
-    any(target_os = "ios", target_os = "macos", target_os = "android")
+    any(
+        target_os = "ios",
+        target_os = "macos",
+        target_os = "android",
+        target_os = "windows"
+    )
 ))]
 mod homr_recognizer;
 mod m4a;
@@ -42,6 +47,8 @@ mod share;
 mod shared_settings;
 mod space;
 mod update;
+#[cfg(all(feature = "homr", target_os = "windows"))]
+mod windows_pdf;
 
 use cantor_audio::{Engine, Preset, SoundFontSynth};
 use cantor_timeline::channels::{choir_from_title, plan_channels_for, Choir};
@@ -1261,7 +1268,12 @@ fn mark_hint_seen(id: String, paths: State<'_, Paths>) -> Result<(), String> {
 fn start_converter(app: tauri::AppHandle) -> Option<convert::Converter> {
     #[cfg(all(
         feature = "homr",
-        any(target_os = "ios", target_os = "macos", target_os = "android")
+        any(
+            target_os = "ios",
+            target_os = "macos",
+            target_os = "android",
+            target_os = "windows"
+        )
     ))]
     {
         use tauri::{Emitter, Manager};
@@ -1285,6 +1297,8 @@ fn start_converter(app: tauri::AppHandle) -> Option<convert::Converter> {
             app: app.clone(),
             tmp: app.path().app_cache_dir().ok()?.join("pdfpages"),
         };
+        #[cfg(target_os = "windows")]
+        let pages = windows_pdf::WinPdfPages::default();
         let h = app.clone();
         return Some(convert::Converter::start(
             move || homr_recognizer::HomrRecognizer::load(&models, &cache),
@@ -1309,7 +1323,8 @@ fn start_converter(app: tauri::AppHandle) -> Option<convert::Converter> {
                     };
                     #[cfg(any(target_os = "ios", target_os = "macos"))]
                     apple_convert::notify(id, &t, &b);
-                    #[cfg(target_os = "android")]
+                    // Android and Windows: the notice in the app is enough.
+                    #[cfg(any(target_os = "android", target_os = "windows"))]
                     let _ = (id, t, b);
                 }
                 selftest_log(&h, &ev);
@@ -1362,7 +1377,12 @@ fn bar_runs(order: &[usize]) -> String {
 /// and the process's peak memory to Documents/convert-selftest.log.
 #[cfg(all(
     feature = "homr",
-    any(target_os = "ios", target_os = "macos", target_os = "android")
+    any(
+        target_os = "ios",
+        target_os = "macos",
+        target_os = "android",
+        target_os = "windows"
+    )
 ))]
 fn selftest_log(app: &tauri::AppHandle, ev: &convert::JobEvent) {
     use std::io::Write;
@@ -1389,7 +1409,12 @@ fn selftest_log(app: &tauri::AppHandle, ev: &convert::JobEvent) {
 /// The title the library shows for `id` (as `list_scores` picks it).
 #[cfg(all(
     feature = "homr",
-    any(target_os = "ios", target_os = "macos", target_os = "android")
+    any(
+        target_os = "ios",
+        target_os = "macos",
+        target_os = "android",
+        target_os = "windows"
+    )
 ))]
 fn display_title(paths: &Paths, id: &str) -> Option<String> {
     let e = paths.entry(id).ok()?;
@@ -1406,21 +1431,31 @@ fn display_title(paths: &Paths, id: &str) -> Option<String> {
 /// kilobytes on Linux and Android).
 #[cfg(all(
     feature = "homr",
-    any(target_os = "ios", target_os = "macos", target_os = "android")
+    any(
+        target_os = "ios",
+        target_os = "macos",
+        target_os = "android",
+        target_os = "windows"
+    )
 ))]
 fn peak_memory_mb() -> u64 {
-    let mut u = std::mem::MaybeUninit::<libc::rusage>::zeroed();
-    // SAFETY: getrusage fills the struct; RUSAGE_SELF is always valid.
-    let u = unsafe {
-        libc::getrusage(libc::RUSAGE_SELF, u.as_mut_ptr());
-        u.assume_init()
-    };
-    let unit = if cfg!(target_os = "android") {
-        1024
-    } else {
-        1024 * 1024
-    };
-    u.ru_maxrss as u64 / unit
+    #[cfg(target_os = "windows")]
+    return 0; // not measured there
+    #[cfg(not(target_os = "windows"))]
+    {
+        let mut u = std::mem::MaybeUninit::<libc::rusage>::zeroed();
+        // SAFETY: getrusage fills the struct; RUSAGE_SELF is always valid.
+        let u = unsafe {
+            libc::getrusage(libc::RUSAGE_SELF, u.as_mut_ptr());
+            u.assume_init()
+        };
+        let unit = if cfg!(target_os = "android") {
+            1024
+        } else {
+            1024 * 1024
+        };
+        u.ru_maxrss as u64 / unit
+    }
 }
 
 /// LIB-10: read the notes of a PDF-only score on the device, in the
@@ -4001,7 +4036,12 @@ pub fn run() {
             }
             #[cfg(all(
                 feature = "homr",
-                any(target_os = "ios", target_os = "macos", target_os = "android")
+                any(
+                    target_os = "ios",
+                    target_os = "macos",
+                    target_os = "android",
+                    target_os = "windows"
+                )
             ))]
             if let Ok(want) = std::env::var("CHOIRBIRD_CONVERT_SELFTEST") {
                 let h = app.handle().clone();

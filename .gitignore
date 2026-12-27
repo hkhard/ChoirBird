@@ -27,6 +27,8 @@ target-android/
 # the models copied into the app (tools/bundle_homr_models.sh).
 /vendor/
 app/src-tauri/resources/homr/
+# onnxruntime.dll and the C++ runtime for Windows (tools/windows_homr.sh).
+app/src-tauri/resources/win/
 
 # App Store screenshots and upload package (tools/store/make_screenshots.sh)
 /store-out/

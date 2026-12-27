@@ -253,6 +253,10 @@ The very first release of a new app may have to be created in the Play
 Console by hand (Google requires the app's first AAB there); after that the
 API works for every update.
 
+Status 2026-12-27 (read back with `play_upload.rb status`): **1.2.9 (399)**,
+tag `android-v1.2.9`, completed on Internal testing and on Closed testing
+(alpha). Production is empty.
+
 Status 2026-11-26 (read back with `play_upload.rb status`): the listing is
 uploaded (en-US default and sv-SE: name, short and full description, icon,
 feature graphic, 6 phone, 6 seven-inch and 6 ten-inch screenshots each;

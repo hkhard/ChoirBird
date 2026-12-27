@@ -1,0 +1,11 @@
+{
+  "bundle": {
+    "resources": {
+      "resources/win/onnxruntime.dll": "onnxruntime.dll",
+      "resources/win/msvcp140.dll": "msvcp140.dll",
+      "resources/win/msvcp140_1.dll": "msvcp140_1.dll",
+      "resources/win/vcruntime140.dll": "vcruntime140.dll",
+      "resources/win/vcruntime140_1.dll": "vcruntime140_1.dll"
+    }
+  }
+}

@@ -99,7 +99,7 @@ impl PageRecognizer for HomrRecognizer {
 /// Lacrymosa PDF, homr reads every page, and the queue writes a MusicXML
 /// our parser reads. Slow (about 10 s a page) and needs the models:
 /// `cargo test --features homr-host --release --lib lib_10_real -- --ignored`.
-#[cfg(test)]
+#[cfg(all(test, any(target_os = "ios", target_os = "macos")))]
 mod lib_10_real {
     use super::*;
     use crate::apple_convert::CgPdfPages;
@@ -170,7 +170,7 @@ mod lib_10_real {
 /// `CHOIRBIRD_4SC=/path/x.4sc cargo test --features homr-host --release --lib
 /// lib_10_private_4sc -- --ignored --nocapture`. Imports it as the app does,
 /// converts the PDF, and checks the shown title is the same before and after.
-#[cfg(test)]
+#[cfg(all(test, any(target_os = "ios", target_os = "macos")))]
 mod lib_10_private {
     use super::*;
     use crate::apple_convert::CgPdfPages;

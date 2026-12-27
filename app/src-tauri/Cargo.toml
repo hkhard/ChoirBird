@@ -78,6 +78,11 @@ tauri-plugin-dialog = "2"
 # COND-18: on Windows the same secrets live in the Credential Manager.
 [target.'cfg(target_os = "windows")'.dependencies]
 keyring = { version = "3", default-features = false, features = ["windows-native"] }
+# LIB-10 (feature `homr`): note recognition, linked against Microsoft's
+# onnxruntime.dll (tools/omr/homr_port/fetch_ort_windows.sh); PDF pages are
+# drawn by Windows itself (windows_pdf.rs).
+cantor-homr = { path = "../../crates/homr", optional = true, default-features = false }
+windows = { version = "0.62", optional = true, features = ["Data_Pdf", "Foundation", "Storage_Streams"] }
 
 [target.'cfg(target_os = "ios")'.dependencies]
 objc2-user-notifications = { version = "0.3", default-features = false, features = ["std", "block2", "UNUserNotificationCenter", "UNNotificationContent", "UNNotificationRequest", "UNNotificationSound", "UNNotificationTrigger"] }
@@ -107,7 +112,7 @@ jni = "0.21"
 [features]
 # LIB-10: on-device note recognition (homr port, AGPL-only crate, 129 MB of
 # models in resources/homr). Off by default until the port is complete.
-homr = ["dep:cantor-homr", "dep:libc"]
+homr = ["dep:cantor-homr", "dep:libc", "dep:windows"]
 # Mac builds and tests: download a host ONNX Runtime (iOS links the
 # xcframework from ORT_IOS_XCFWK_PATH instead, see tools/ipad.sh).
 homr-host = ["homr", "cantor-homr/download"]
