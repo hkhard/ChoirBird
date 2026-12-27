@@ -692,9 +692,11 @@ exports.setup = async function setup(page, dir) {
         },
         score_settings: ({ id }) => store.settings[id] ?? defSettings(),
         save_score_settings: ({ id, settings }) => {
-          store.settings[id] = settings
+          // As the backend: the instruments have their own commands.
+          const old = store.settings[id]
+          store.settings[id] = old ? { ...settings, programs: old.programs, voice_set: old.voice_set } : settings
         },
-        instruments: () => Array.from({ length: 128 }, (_, p) => [p, ['Acoustic Grand Piano', 'Bright Acoustic Piano'][p] ?? (p === 19 ? 'Church Organ' : p === 52 ? 'Choir Aahs' : `GM ${p}`)]),
+        instruments: () => Array.from({ length: 128 }, (_, p) => [p, ['Acoustic Grand Piano', 'Bright Acoustic Piano'][p] ?? (p === 19 ? 'Church Organ' : p === 52 ? 'Choir Aahs' : p === 42 ? 'Cello' : `GM ${p}`)]),
         voice_sets: () => ({
           sets: [
             { id: 'classic', name_sv: 'Klassisk', name_en: 'Classic (distinct colours)', choir: '', roles: {} },
@@ -725,6 +727,7 @@ exports.setup = async function setup(page, dir) {
           s.programs = s.programs ?? []
           s.programs[index] = program
           store.instrumentCalls = [...(store.instrumentCalls ?? []), [file, index, program]]
+          return program ?? { 'choir-aahs': 52, organ: 19 }[s.voice_set] ?? [56, 60, 42, 70][index]
         },
         open_score: ({ file, transpose }) => ({
           title: file.split(':')[1],
@@ -759,7 +762,7 @@ exports.setup = async function setup(page, dir) {
                   const own = s?.programs?.[i]
                   const set = s?.voice_set === 'choir-aahs' ? 52 : s?.voice_set === 'organ' ? 19 : null
                   const p = own ?? set ?? c.program
-                  return { ...c, program: p, instrument: p === 52 ? 'Choir Aahs' : p === 19 ? 'Church Organ' : c.instrument }
+                  return { ...c, program: p, default_program: set ?? c.program, instrument: p === 52 ? 'Choir Aahs' : p === 19 ? 'Church Organ' : c.instrument }
                 }),
           measures: boxes.map((_, i) => [i * 2, i]),
           duration: boxes.length * 2,

@@ -1,10 +1,10 @@
 <script lang="ts">
-  // PLAY-09: choose the instrument of each voice, and a "voice set": the
-  // instruments for a whole choir at once (built-in sets per choir type, or
-  // your own, saved from the current mixer).
+  // PLAY-09: a "voice set": the instruments for a whole choir at once
+  // (built-in sets per choir type, or your own, saved from the current
+  // mixer). One part's instrument: InstrumentPicker, from its mixer row.
   import { onMount } from 'svelte'
   import { api, type ChannelInfo, type VoiceSet } from './api'
-  import { i18n, t, type Key } from './i18n.svelte'
+  import { i18n, t } from './i18n.svelte'
   import { ask } from './prompts.svelte'
 
   interface Props {
@@ -15,34 +15,23 @@
     /** Re-open the score so a new voice set takes effect. */
     onreload: () => void
   }
-  let { file, channels = $bindable(), choir, onreload }: Props = $props()
+  let { file, channels, choir, onreload }: Props = $props()
 
-  let gm: [number, string][] = $state([])
   let sets: VoiceSet[] = $state([])
   let defaults: Record<string, string> = $state({})
   let current = $state('')
-
-  // GM families of 8, named, for a grouped picker.
-  const FAMILIES = $derived(Array.from({ length: 16 }, (_, i) => t(`gm.family${i}` as Key)))
 
   const setName = (v: VoiceSet) => (i18n.lang === 'sv' ? v.name_sv : v.name_en)
   const choirKey = $derived(choir === 'male' || choir === 'female' ? choir : 'mixed')
   const fits = (v: VoiceSet) => !v.choir || v.choir === choirKey
 
   async function load() {
-    const [g, v, s] = await Promise.all([api.instruments(), api.voiceSets(), api.scoreSettings(file)])
-    gm = g
+    const [v, s] = await Promise.all([api.voiceSets(), api.scoreSettings(file)])
     sets = v.sets
     defaults = v.defaults
     current = s.voice_set ?? defaults[choirKey] ?? 'classic'
   }
   onMount(load)
-
-  async function setInstrument(i: number, e: Event) {
-    const p = Number((e.target as HTMLSelectElement).value)
-    await api.setInstrument(file, i, p)
-    channels[i] = { ...channels[i], program: p, instrument: gm[p]?.[1] ?? channels[i].instrument }
-  }
 
   async function useSet(e: Event) {
     current = (e.target as HTMLSelectElement).value
@@ -97,23 +86,6 @@
   {/if}
 </div>
 
-{#each channels as c, i (i)}
-  {#if c.role !== 'Track'}
-    <label class="instsel"
-      ><span>{c.label}</span>
-      <select value={String(c.program)} onchange={(e) => setInstrument(i, e)} aria-label={t('vs.instrumentFor', { label: c.label })}>
-        {#each FAMILIES as fam, f}
-          <optgroup label={fam}>
-            {#each gm.slice(f * 8, f * 8 + 8) as [p, name] (p)}
-              <option value={String(p)}>{name}</option>
-            {/each}
-          </optgroup>
-        {/each}
-      </select>
-    </label>
-  {/if}
-{/each}
-
 <style>
   .vsbar {
     display: flex;
@@ -122,22 +94,11 @@
     gap: 6px;
     margin: 6px 0 8px;
   }
-  .vsbar label,
-  .instsel {
+  .vsbar label {
     display: flex;
     align-items: center;
     gap: 8px;
     font-size: 0.85rem;
-  }
-  .instsel {
-    justify-content: space-between;
-    padding: 4px 0;
-  }
-  .instsel span {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
   select {
     font: inherit;

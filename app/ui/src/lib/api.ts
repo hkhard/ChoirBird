@@ -66,6 +66,8 @@ export interface ChannelInfo {
   role: string
   number?: number
   program: number
+  /** PLAY-09: what it plays as without an own choice. */
+  default_program?: number
   instrument: string
   pan: number
 }
@@ -480,7 +482,7 @@ export const api = {
   setUiLang: (lang: string) => invoke<void>('set_ui_lang', { lang }),
   /** PLAY-09: instruments and voice sets. */
   instruments: () => invoke<[number, string][]>('instruments'),
-  setInstrument: (file: string, index: number, program: number | null) => invoke<void>('set_instrument', { file, index, program }),
+  setInstrument: (file: string, index: number, program: number | null) => invoke<number | null>('set_instrument', { file, index, program }),
   voiceSets: () => invoke<{ sets: VoiceSet[]; defaults: Record<string, string> }>('voice_sets'),
   applyVoiceSet: (id: string, file: string | null, defaultFor?: string) =>
     invoke<void>('apply_voice_set', { id, file, defaultFor: defaultFor ?? null }),

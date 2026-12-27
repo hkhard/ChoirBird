@@ -84,6 +84,14 @@ const SCREENS = [
     await p.waitForSelector('aside.mixer')
     await p.click('.transport .exportwrap button')
   }],
+  // PLAY-09: what one part plays as, with a family open.
+  ['reader-instrument', async (p) => {
+    await p.locator('ul.scores > li').first().locator('button.open').click()
+    await p.waitForSelector('.pdfhost canvas')
+    if (!(await p.locator('aside.mixer').count())) await p.locator('.top button:has(svg)').last().click()
+    await p.locator('.strip button.inst').first().click()
+    await p.locator('dialog.instpicker summary').first().click()
+  }],
   ['reader-annotate', async (p) => {
     await p.locator('ul.scores > li').first().locator('button.open').click()
     await p.waitForSelector('.pdfhost canvas')

@@ -667,7 +667,10 @@ tests (NFR-11: 100% of P0 criteria automated).
       - Not yet checked on the iPad.
 
   - **Instruments per voice, and voice sets for choir types (PLAY-09, 2026-11-23):**
-    - **In the mixer:** "Instruments" opens a picker per voice: all 128 General MIDI instruments, grouped by family. The change sounds at once, also while playing, and is remembered per score.
+    - **In the mixer (2026-11-23, replaced by the row picker below):** "Instruments" opens a picker per voice: all 128 General MIDI instruments, grouped by family. The change sounds at once, also while playing, and is remembered per score.
+    - **One part, from its row (2026-12-28):** the instrument name in the mixer is a button with a chevron. It opens a picker with the default, eight sounds that are good to practise with, and all 128 by family. The change sounds at once (the part's first note when nothing plays). "Instrument set" at the bottom of the mixer now holds only the whole-choir sets.
+      - Fixed on the way: exported tracks kept the instrument the part had when the score was opened; "Use default" had no sound until the score was reopened; saving the mixer could bring back the instruments from when the score was opened.
+      - Tests: `play_09_saving_the_mixer_keeps_the_chosen_instruments`, `play_09_instrument_order_own_choice_then_voice_set_then_default`, UI step `play_09 …` (iPad and iPhone sizes), a11y view `reader-instrument`. **Not verified:** on a device, by ear, or with VoiceOver.
     - **Voice sets** give instruments for a whole choir at once, with separate instruments for divisi lines.
       - **Built in:**
         - Classic (distinct colours, the old default)

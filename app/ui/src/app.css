@@ -361,7 +361,7 @@ select {
 .strip {
   display: grid;
   grid-template-columns: 1fr 40px 40px;
-  grid-template-rows: auto auto;
+  grid-template-rows: auto auto auto;
   gap: 4px 6px;
   padding: 8px 10px;
   border-radius: var(--radius-m);
@@ -402,23 +402,46 @@ select {
   flex-direction: column;
   align-items: flex-start;
   gap: 0;
+  min-height: 1.75rem;
+  justify-content: center;
 }
 .strip .label {
   font-weight: 600;
 }
 .strip .inst {
-  font-size: 0.75rem;
+  grid-column: 1;
+  grid-row: 2;
+  min-width: 0;
+  font-size: 0.8125rem;
   color: var(--ink-muted);
+}
+.strip button.inst {
+  justify-self: start;
+  max-width: 100%;
+  min-height: 2rem;
+  padding: 0 0.5rem;
+  color: inherit;
+  background: transparent;
+  border-color: var(--line);
+}
+.strip .instname {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.strip .chev {
+  flex: none;
 }
 .strip input[type='range'] {
   grid-column: 1;
-  grid-row: 2;
+  grid-row: 3;
   width: 100%;
   accent-color: var(--role);
 }
 .strip .m,
 .strip .s {
-  grid-row: 1 / span 2;
+  grid-row: 1 / span 3;
   padding: 0;
   font-weight: 700;
 }
@@ -822,7 +845,7 @@ select {
 }
 .strip .pipe {
   grid-column: 2;
-  grid-row: 1 / span 2;
+  grid-row: 1 / span 3;
   min-width: 0;
   padding: 0;
 }

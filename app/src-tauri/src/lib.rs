@@ -671,8 +671,23 @@ fn save_score_settings(
     paths: State<'_, Paths>,
 ) -> Result<(), String> {
     let mut st = store(&paths);
-    st.set_settings(&id, settings);
+    keep_mixer_settings(&mut st, &id, settings);
     save_store(&st)
+}
+
+/// The reader saves the mixer with the settings it read when the score was
+/// opened. The instruments (PLAY-09) have their own commands and may have
+/// changed since, so the stored ones stay.
+fn keep_mixer_settings(
+    st: &mut cantor_library::store::Store,
+    id: &str,
+    mut settings: cantor_library::store::ScoreSettings,
+) {
+    if let Some(old) = st.settings(id) {
+        settings.programs = old.programs.clone();
+        settings.voice_set = old.voice_set.clone();
+    }
+    st.set_settings(id, settings);
 }
 
 /// PERF-03: give the starting note of one part, or all parts as a chord.
@@ -698,8 +713,20 @@ struct RenderSource {
     id: String,
     timemap: cantor_timeline::Timemap,
     plan: cantor_timeline::channels::ChannelPlan,
+    /// PLAY-09: each channel's instrument without an own choice.
+    defaults: Vec<u8>,
     /// The backing track, so exports include it.
     backing: Option<cantor_audio::BackingTrack>,
+}
+
+impl RenderSource {
+    /// PLAY-09: play channel `index` as `program`, or as its default with
+    /// `None`. Returns the instrument it now has. Exports follow too.
+    fn choose_program(&mut self, index: usize, program: Option<u8>) -> Option<u8> {
+        let p = program.or_else(|| self.defaults.get(index).copied())?;
+        self.plan.channels.get_mut(index)?.program = p;
+        Some(p)
+    }
 }
 
 type Shared = Mutex<Player>;
@@ -720,13 +747,14 @@ struct ScoreEntry {
 /// PLAY-09: the instrument of each voice. In order: the instrument chosen for
 /// this channel of this score, else the score's voice set, else the default
 /// voice set for the choir type (mixed/male/female, from the user's choice,
-/// the title, or which voices the score has).
+/// the title, or which voices the score has). Returns the choir type and
+/// each channel's instrument without an own choice.
 fn apply_instruments(
     paths: &Paths,
     file: &str,
     plan: &mut cantor_timeline::channels::ChannelPlan,
     choir: Option<Choir>,
-) -> &'static str {
+) -> (&'static str, Vec<u8>) {
     use cantor_timeline::channels::Role;
     let st = store(paths);
     let settings = st.settings(file).cloned().unwrap_or_default();
@@ -753,13 +781,8 @@ fn apply_instruments(
         .as_deref()
         .and_then(|id| st.voice_sets().into_iter().find(|v| v.id == id))
         .or_else(|| st.default_voice_set(choir_key));
+    let mut defaults = Vec::with_capacity(plan.channels.len());
     for (i, c) in plan.channels.iter_mut().enumerate() {
-        if let Some(Some(p)) = settings.programs.get(i) {
-            if *p < 128 {
-                c.program = *p;
-                continue;
-            }
-        }
         let key = match c.role {
             Role::Soprano => "soprano",
             Role::Alto => "alto",
@@ -772,13 +795,21 @@ fn apply_instruments(
         if let Some(p) = set.as_ref().and_then(|v| v.program_for(key, c.number)) {
             c.program = p;
         }
+        defaults.push(c.program);
+        if let Some(Some(p)) = settings
+            .programs
+            .get(i)
+            .filter(|p| p.is_none_or(|p| p < 128))
+        {
+            c.program = *p;
+        }
     }
-    choir_key
+    (choir_key, defaults)
 }
 
 /// PLAY-09: change one voice's instrument now (also while playing) and
-/// remember it for this score. `None` forgets the choice; the voice gets
-/// its voice set's instrument when the score is opened again.
+/// remember it for this score. `None` forgets the choice, and the voice goes
+/// back to its voice set's instrument. Returns the instrument it now has.
 #[tauri::command]
 fn set_instrument(
     file: String,
@@ -786,7 +817,7 @@ fn set_instrument(
     program: Option<u8>,
     paths: State<'_, Paths>,
     player: State<'_, Shared>,
-) -> Result<(), String> {
+) -> Result<Option<u8>, String> {
     let program = program.filter(|p| *p < 128);
     let mut st = store(&paths);
     let s = st.settings_mut(&file);
@@ -795,12 +826,17 @@ fn set_instrument(
     }
     s.programs[index] = program;
     save_store(&st)?;
-    if let Some(p) = program {
+    let now = guard::lock(&player)
+        .render
+        .as_mut()
+        .filter(|r| r.id == file)
+        .and_then(|r| r.choose_program(index, program));
+    if let Some(p) = now {
         with_engine(&player, |e| {
             e.set_program(index, p);
         })?;
     }
-    Ok(())
+    Ok(now)
 }
 
 /// PLAY-09: all voice sets (built-in and own) and the default per choir type.
@@ -880,6 +916,8 @@ struct ChannelInfo {
     /// Divisi number within its role (1, 2 ...), 0 when the role has one line.
     number: u8,
     program: u8,
+    /// PLAY-09: the instrument it has without an own choice.
+    default_program: u8,
     instrument: String,
     pan: f32,
 }
@@ -969,6 +1007,7 @@ fn start_engine(
             role: format!("{:?}", c.role),
             number: c.number,
             program: c.program,
+            default_program: c.program,
             instrument: gm_full_name(c.program).to_string(),
             pan: c.pan,
         })
@@ -992,6 +1031,7 @@ fn start_engine(
                     role: "Track".into(),
                     number: 0,
                     program: 0,
+                    default_program: 0,
                     instrument: t
                         .rsplit_once('.')
                         .map(|(_, e)| e.to_uppercase())
@@ -1013,6 +1053,7 @@ fn start_engine(
         title: entry.title.clone(),
         timemap: tm.clone(),
         plan: plan.clone(),
+        defaults: Vec::new(),
         backing,
     });
     Ok((channels, duration, sr))
@@ -3501,9 +3542,9 @@ fn open_score(
     let mut plan = plan_channels_for(&score, &tm, choir);
     // The choir type actually used (also when detected from the voices),
     // so the UI offers the right voice sets and defaults.
-    let voice_choir = apply_instruments(&paths, &file, &mut plan, choir);
+    let (voice_choir, defaults) = apply_instruments(&paths, &file, &mut plan, choir);
 
-    let (channels, duration, sr) = start_engine(
+    let (mut channels, duration, sr) = start_engine(
         &paths,
         &player,
         &remote_slot,
@@ -3530,6 +3571,10 @@ fn open_score(
     let measure_boxes = measure_map(&entry).filter(|b| b.len() == score.measure_count());
     if let Some(r) = guard::lock(&player).render.as_mut() {
         r.id = file.clone();
+        r.defaults = defaults.clone();
+    }
+    for (c, d) in channels.iter_mut().zip(defaults) {
+        c.default_program = d;
     }
     Ok(Opened {
         pdf_url,
@@ -4705,7 +4750,7 @@ mod play_09_app {
         };
         // Default (no choices): the classic set, detected as a mixed choir.
         let mut plan = plan0.clone();
-        assert_eq!(apply_instruments(&paths, "1:l", &mut plan, None), "mixed");
+        assert_eq!(apply_instruments(&paths, "1:l", &mut plan, None).0, "mixed");
         let bass = role(&plan, cantor_timeline::channels::Role::Bass);
         assert_eq!(plan.channels[bass].program, 42);
         // Default set for mixed choirs = organ: bass on organ (GM 20, 0-based).
@@ -4733,11 +4778,53 @@ mod play_09_app {
         s.programs[bass] = Some(71);
         st.save().unwrap();
         let mut plan = plan0.clone();
-        apply_instruments(&paths, "1:l", &mut plan, None);
+        let (_, defaults) = apply_instruments(&paths, "1:l", &mut plan, None);
         assert_eq!(plan.channels[bass].program, 71);
+        // Without its own choice it is the set's instrument, at once and in
+        // exports (they render from this plan).
+        assert_eq!(defaults[bass], 52);
+        let mut src = RenderSource {
+            title: String::new(),
+            id: "1:l".into(),
+            timemap: tm.clone(),
+            plan: plan.clone(),
+            defaults,
+            backing: None,
+        };
+        assert_eq!(src.choose_program(bass, Some(19)), Some(19));
+        assert_eq!(src.plan.channels[bass].program, 19);
+        assert_eq!(src.choose_program(bass, None), Some(52));
+        assert_eq!(src.plan.channels[bass].program, 52);
+        assert_eq!(src.choose_program(99, None), None);
         // The piano part is left alone by choir sets.
         let piano = role(&plan, cantor_timeline::channels::Role::Piano);
         assert_eq!(plan.channels[piano].program, plan0.channels[piano].program);
+    }
+}
+
+#[cfg(test)]
+mod play_09_saved {
+    #[test]
+    fn play_09_saving_the_mixer_keeps_the_chosen_instruments() {
+        let d = std::env::temp_dir().join(format!("cantor-p9s-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let paths = crate::Paths {
+            scores: d.clone(),
+            user: d.clone(),
+            soundfont: d.join("x.sf2"),
+        };
+        let mut st = crate::store(&paths);
+        // The reader read the settings, then an instrument and a set were chosen.
+        let mut read = st.settings_mut("1:l").clone();
+        st.settings_mut("1:l").programs = vec![None, Some(71)];
+        st.settings_mut("1:l").voice_set = Some("organ".into());
+        read.tempo_percent = 80.0;
+        crate::keep_mixer_settings(&mut st, "1:l", read);
+        let s = st.settings("1:l").unwrap();
+        assert_eq!(s.tempo_percent, 80.0);
+        assert_eq!(s.programs, vec![None, Some(71)]);
+        assert_eq!(s.voice_set.as_deref(), Some("organ"));
+        let _ = std::fs::remove_dir_all(&d);
     }
 }
 

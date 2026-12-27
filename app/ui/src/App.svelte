@@ -7,6 +7,7 @@
   import Library from './lib/Library.svelte'
   import TrackPanel from './lib/TrackPanel.svelte'
   import VoicePanel from './lib/VoicePanel.svelte'
+  import InstrumentPicker from './lib/InstrumentPicker.svelte'
   import { scoreFileUrl, type PageMode } from './lib/pdf'
   import { t, i18n, exportFormats, type Key } from './lib/i18n.svelte'
   import { ask } from './lib/prompts.svelte'
@@ -104,8 +105,10 @@
   /** What the phone shows besides the music. */
   let phoneHeader = $derived(!phone || (!landscape ? !playing : rowShown))
   let phoneMini = $derived(!phone || !landscape || rowShown)
-  /** PLAY-09: the instrument / voice-set panel inside the mixer. */
+  /** PLAY-09: the voice-set panel inside the mixer. */
   let voicesOpen = $state(false)
+  /** PLAY-09: the mixer channel whose instrument is being chosen. */
+  let instFor: number | null = $state(null)
   let appearanceOpen = $state(false)
   /** 'pdf' = the original page, 'notation' = engraved from MusicXML. */
   let view: 'pdf' | 'notation' = $state('notation')
@@ -1931,8 +1934,15 @@
             <div class="strip {roleClass(c)}" class:mine={mine === i} class:hinted={hintedPart === i}>
               <button class="name" aria-pressed={mine === i} onclick={() => { mine = mine === i ? null : i; persist() }} title={t('mix.hint')}>
                 <span class="label">{c.label}</span>
-                <span class="inst">{c.instrument}</span>
               </button>
+              {#if c.role === 'Track'}
+                <span class="inst">{c.instrument}</span>
+              {:else}
+                <button class="inst" aria-haspopup="dialog" aria-label={t('inst.change', { name: c.instrument, label: c.label })} onclick={(e) => { e.currentTarget.focus(); instFor = i }}>
+                  <span class="instname">{c.instrument}</span>
+                  <svg class="chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 4.5 6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" /></svg>
+                </button>
+              {/if}
               <input
                 type="range"
                 min="-40"
@@ -1953,7 +1963,7 @@
             {#key currentEntry.file}
               <VoicePanel
                 file={currentEntry.file}
-                bind:channels={opened.channels}
+                channels={opened.channels}
                 choir={opened.voice_choir ?? opened.choir}
                 onreload={() => currentEntry && open(currentEntry, undefined, setCtx ?? undefined)}
               />
@@ -1961,6 +1971,9 @@
           {/if}
           <p class="hint">{t('mix.hint')}</p>
         </aside>
+        {#if instFor !== null && currentEntry && opened.channels[instFor]}
+          <InstrumentPicker file={currentEntry.file} index={instFor} bind:channel={opened.channels[instFor]} {playing} onclose={() => (instFor = null)} />
+        {/if}
       {/if}
     </div>
 

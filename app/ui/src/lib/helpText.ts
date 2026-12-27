@@ -79,12 +79,13 @@ function en(c: Ctx): Topic[] {
     {
       id: 'play',
       title: 'Reading and playing',
-      keywords: 'play read open mixer part voice tempo loop count-in metronome transpose page turn pedal cursor',
+      keywords: 'play read open mixer part voice instrument sound tempo loop count-in metronome transpose page turn pedal cursor',
       blocks: [
         { steps: [
           `${tap} a piece in the library to open it.`,
           'Press play. A cursor shows where you are in the music.',
           `${tap} Mixer and ${tap.toLowerCase()} the name of your part. "My part" makes it stand out, "Without me" leaves it out so you sing it yourself, "Balanced" plays all parts alike.`,
+          `To change what a part plays as, ${tap.toLowerCase()} the instrument under its name in the Mixer. The change is kept for this piece.`,
         ] },
         { h: 'Practise a hard passage', p: 'Under the play controls: Tempo slows the music down without changing the pitch, Loop repeats bars you choose (tap the first bar, then the last), Count-in gives you a bar of clicks before it starts.' },
         { h: 'Pages', p: `Under More you choose Single, Two pages, Half page or Scroll, and whether a ${tap.toLowerCase()} turns a page or moves one bar. Page-turn pedals (AirTurn, PageFlip) work too: More, Pedal.` },
@@ -418,12 +419,13 @@ function sv(c: Ctx): Topic[] {
     {
       id: 'play',
       title: 'Läsa och spela',
-      keywords: 'spela läs öppna mixer stämma tempo slinga loop inräkning metronom transponera bläddra pedal markör',
+      keywords: 'spela läs öppna mixer stämma instrument ljud tempo slinga loop inräkning metronom transponera bläddra pedal markör',
       blocks: [
         { steps: [
           `${tap} ett stycke i biblioteket för att öppna det.`,
           'Starta uppspelningen. En markör visar var du är i noterna.',
           `${tap} Mixer och ${tapLow} namnet på din stämma. "Min stämma" lyfter fram den, "Utan mig" tar bort den så att du sjunger den själv, "Balans" spelar alla stämmor lika.`,
+          `Byt ljud på en stämma: ${tapLow} instrumentet under namnet i Mixern. Bytet sparas för stycket.`,
         ] },
         { h: 'Öva ett svårt ställe', p: 'Vid uppspelningsknapparna: Tempo saktar ner utan att tonhöjden ändras, Slinga upprepar takter du väljer (tryck på första takten och sedan på sista), Inräkning ger en takt klick innan det börjar.' },
         { h: 'Sidor', p: 'Under Mer väljer du En sida, Två sidor, Halvsida eller Rulla, och om en tryckning bläddrar en sida eller flyttar en takt. Bläddringspedaler (AirTurn, PageFlip) fungerar också: Mer, Pedal.' },
