@@ -15,6 +15,7 @@ mod voices;
 mod xml;
 
 pub use fraction::Frac;
+pub use generator::Doubt;
 pub use symbols::Sym;
 
 use crate::{Symbol, System};
@@ -27,9 +28,21 @@ pub fn strip_order(systems: &[System]) -> Vec<(usize, usize)> {
 
 /// The symbols of each part (homr `parse_staffs`' result).
 pub fn parts(systems: &[System], tokens: &[Vec<Symbol>]) -> Vec<Vec<Sym>> {
+    parts_of(systems, tokens, &[])
+}
+
+fn parts_of(systems: &[System], tokens: &[Vec<Symbol>], doubt: &[Vec<bool>]) -> Vec<Vec<Sym>> {
+    let doubted = |i: usize, k: usize| doubt.get(i).is_some_and(|d| d[k]);
     let tokens: Vec<Vec<Sym>> = tokens
         .iter()
-        .map(|t| t.iter().map(|s| Sym::parse(s)).collect())
+        .enumerate()
+        .map(|(i, t)| {
+            let symbol = |(k, s): (usize, &Symbol)| Sym {
+                doubt: doubted(i, k),
+                ..Sym::parse(s)
+            };
+            t.iter().enumerate().map(symbol).collect()
+        })
         .collect();
     voices::Plan::new(systems).voices(systems, &tokens)
 }
@@ -50,4 +63,16 @@ pub fn generate_from_parts(parts: &[Vec<Sym>]) -> String {
 /// `strip_order(systems)[i]`.
 pub fn generate(systems: &[System], tokens: &[Vec<Symbol>]) -> String {
     generate_from_parts(&parts(systems, tokens))
+}
+
+/// ChoirBird: like [`generate`], with the bars that hold a symbol in doubt
+/// (`doubt` is [`crate::doubt::symbols`]).
+pub fn generate_with_doubts(
+    systems: &[System],
+    tokens: &[Vec<Symbol>],
+    doubt: &[Vec<bool>],
+) -> (String, Vec<Doubt>) {
+    let mut root = generator::generate_xml(&parts_of(systems, tokens, doubt));
+    let doubts = generator::take_doubts(&mut root);
+    (xml::to_document(&root), doubts)
 }

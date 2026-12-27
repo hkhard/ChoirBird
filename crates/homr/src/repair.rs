@@ -29,11 +29,11 @@ pub struct Reading {
 
 /// The staff and how its music is written.
 #[derive(Debug, Clone, Copy)]
-struct Style {
-    grand: bool,
+pub(crate) struct Style {
+    pub grand: bool,
     /// Second voices are written out to the end, as in choir music. In piano
     /// music they may stop early, and the others go on alone.
-    strict: bool,
+    pub strict: bool,
 }
 
 /// Follows the voices through a bar.
@@ -101,10 +101,10 @@ fn mains(grand: bool) -> &'static [&'static str] {
 /// A bar of a reading: its symbols without the clef, key and time that open
 /// it, and its length when the rhythm fits.
 #[derive(Debug, Clone, PartialEq)]
-struct Bar {
+pub(crate) struct Bar {
     from: usize,
-    to: usize,
-    length: Option<Frac>,
+    pub to: usize,
+    pub length: Option<Frac>,
     /// The end of the last voice, right or wrong.
     span: Frac,
     /// Closed by a repeat or double bar line: there a short bar is normal.
@@ -115,13 +115,13 @@ fn is_grace(s: &Sym) -> bool {
     s.is_note_or_rest() && s.fraction() == Frac::ZERO
 }
 
-fn is_head(s: &Sym) -> bool {
+pub(crate) fn is_head(s: &Sym) -> bool {
     ["clef", "keySignature", "timeSignature"]
         .iter()
         .any(|k| s.rhythm.starts_with(k))
 }
 
-fn bars(symbols: &[Symbol], style: Style) -> Vec<Bar> {
+pub(crate) fn bars(symbols: &[Symbol], style: Style) -> Vec<Bar> {
     let syms: Vec<Sym> = symbols.iter().map(|s| Sym::parse(s)).collect();
     let bar = |mut from: usize, to: usize| {
         while from + 1 < to
@@ -175,7 +175,7 @@ fn mode(v: &[Frac]) -> Option<(Frac, usize)> {
 
 /// For every strip and bar the lengths a new reading may have; none when the
 /// bar can stay as it is. `order` is [`crate::musicxml::strip_order`].
-fn wanted(order: &[(usize, usize)], read: &[Vec<Bar>]) -> Vec<Vec<Vec<Frac>>> {
+pub(crate) fn wanted(order: &[(usize, usize)], read: &[Vec<Bar>]) -> Vec<Vec<Vec<Frac>>> {
     let lengths = |of: &dyn Fn(usize) -> bool| -> Vec<Frac> {
         (0..read.len())
             .filter(|&j| of(j))
@@ -500,18 +500,13 @@ fn strip(
     Ok(changed)
 }
 
-/// Repair the readings of a page. `pictures` are the strips they came from,
-/// both in the order of [`crate::musicxml::strip_order`]. Returns how many
-/// bars were read anew.
-pub fn page(
-    models: &mut Models,
+/// How the music of each strip is written: strict where nearly every bar that
+/// adds up at all does so with every voice written out.
+pub(crate) fn styles(
     systems: &[System],
-    pictures: &[Gray],
-    readings: &mut [Reading],
-    margin: f32,
-    progress: &mut dyn FnMut(f32),
-) -> Result<usize, Error> {
-    let order = crate::musicxml::strip_order(systems);
+    order: &[(usize, usize)],
+    readings: &[Reading],
+) -> Vec<Style> {
     let grand = |i: usize| systems[order[i].0].staffs[order[i].1].grandstaff;
     let fitting = |grand_staff: bool, strict: bool| {
         (0..readings.len())
@@ -531,11 +526,28 @@ pub fn page(
         strict: 5 * fitting(grand, true) >= 4 * fitting(grand, false),
     };
     let styles = [style(false), style(true)];
-    let style = |i: usize| styles[grand(i) as usize];
+    (0..readings.len())
+        .map(|i| styles[grand(i) as usize])
+        .collect()
+}
+
+/// Repair the readings of a page. `pictures` are the strips they came from,
+/// both in the order of [`crate::musicxml::strip_order`]. Returns how many
+/// bars were read anew.
+pub fn page(
+    models: &mut Models,
+    systems: &[System],
+    pictures: &[Gray],
+    readings: &mut [Reading],
+    margin: f32,
+    progress: &mut dyn FnMut(f32),
+) -> Result<usize, Error> {
+    let order = crate::musicxml::strip_order(systems);
+    let styles = styles(systems, &order, readings);
     let read: Vec<Vec<Bar>> = readings
         .iter()
         .enumerate()
-        .map(|(i, r)| bars(&r.symbols, style(i)))
+        .map(|(i, r)| bars(&r.symbols, styles[i]))
         .collect();
     let mut changed = 0;
     for (i, want) in wanted(&order, &read).iter().enumerate() {
@@ -544,7 +556,7 @@ pub fn page(
             changed += strip(
                 models,
                 &pictures[i],
-                style(i),
+                styles[i],
                 &mut readings[i],
                 want,
                 margin,

@@ -11,6 +11,8 @@ use super::xml::{El, Node};
 const DURATION_OF_QUARTER: i64 = 16;
 /// Used for voices and stems while a part is built, removed at the end.
 const POSITION_ATTRIBUTE: &str = "homr-position";
+/// ChoirBird: set on notes in doubt until [`take_doubts`] collects them.
+const DOUBT_ATTRIBUTE: &str = "choirbird-doubt";
 
 struct State {
     beats: i64,
@@ -118,6 +120,31 @@ pub fn generate_xml(voices: &[Vec<Sym>]) -> El {
     root
 }
 
+/// The staves of bars with notes in doubt, in the order of the score. Takes
+/// the marks off the notes.
+pub fn take_doubts(root: &mut El) -> Vec<Doubt> {
+    let mut out = Vec::new();
+    let parts = root.elements_mut().filter(|e| e.tag == "part");
+    for (part, p) in parts.enumerate() {
+        let bars = p.elements_mut().filter(|e| e.tag == "measure");
+        for (measure, m) in bars.enumerate() {
+            let mut staves = std::collections::BTreeSet::new();
+            for n in m.elements_mut().filter(|n| n.tag == "note") {
+                if n.get(DOUBT_ATTRIBUTE).is_some() {
+                    n.remove_attr(DOUBT_ATTRIBUTE);
+                    staves.insert(n.findtext("staff", "1").parse().unwrap_or(1));
+                }
+            }
+            out.extend(staves.into_iter().map(|staff| Doubt {
+                part,
+                staff,
+                measure,
+            }));
+        }
+    }
+    out
+}
+
 fn part_id(index: usize) -> String {
     format!("P{}", index + 1)
 }
@@ -185,6 +212,17 @@ fn build_measure_rest(s: &Sym, state: &State) -> El {
     note.sub_text("voice", "1");
     note.sub_text("staff", get_staff(s).to_string());
     note
+}
+
+/// A bar of a staff that may be read wrongly.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Doubt {
+    /// The part, from 0.
+    pub part: usize,
+    /// The staff of the part, from 1.
+    pub staff: u32,
+    /// The measure of the page, from 0.
+    pub measure: usize,
 }
 
 /// The measure being built, with the index of the attributes element in use.
@@ -733,6 +771,9 @@ fn build_note_or_rest(
     note.sub_text("voice", ((staff - 1) * 4 + layer + 1).to_string());
     note.sub_text("staff", staff.to_string());
     note.set(POSITION_ATTRIBUTE, &s.position);
+    if s.doubt {
+        note.set(DOUBT_ATTRIBUTE, "");
+    }
     let mark = if d.is_tuplet() { tuplet_mark } else { "" };
     build_articulations(&mut note, &s.articulation, mark, state);
     build_slurs(&mut note, &s.slur, staff);

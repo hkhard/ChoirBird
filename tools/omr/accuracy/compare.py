@@ -256,6 +256,8 @@ def bars_of(pages, truth_xml):
         per = bars_per_strip(d["strips"])
         rows = [per[st] for st in sorted(per) for _ in range(2 if grand[st] else 1)]
         odd = uneven(a, rows) if len(rows) == len(a) else [[True] * len(s) for s in a]
+        first = staff_index(d["xml"])
+        doubts = {(first[x["part"]] + x["staff"] - 1, x["measure"]) for x in d.get("doubts", [])}
         extra += len(a) - len({w for w in which if w is not None})
         for t, w in enumerate(which):
             if w is None:
@@ -268,21 +270,31 @@ def bars_of(pages, truth_xml):
             for i, x in enumerate(bars):
                 read[t].append({"notes": x["notes"], "short": x["short"],
                                 "sure": low[i] if mapped else 0.0, "mapped": mapped,
-                                "uneven": odd[w][i],
+                                "uneven": odd[w][i], "doubt": (w, i) in doubts,
                                 "differs": not same[i] or i in gaps or i + 1 in gaps})
     out = []
     for t, bars in enumerate(read):
         right, lost = judge([x["notes"] for x in bars], truth[t])
         for x, ok in zip(bars, right):
-            out.append({**{k: x[k] for k in ("short", "uneven", "sure", "differs", "mapped")}, "right": ok, "lost": False})
+            out.append({**{k: x[k] for k in ("short", "uneven", "doubt", "sure", "differs", "mapped")}, "right": ok, "lost": False})
         for at in lost:
             near = [bars[i] for i in (at - 1, at) if 0 <= i < len(bars)]
             out.append({"right": False, "lost": True, "mapped": True,
                         "short": any(x["short"] for x in near),
                         "uneven": any(x["uneven"] for x in near),
+                        "doubt": any(x["doubt"] for x in near),
                         "differs": any(x["differs"] for x in near),
                         "sure": min([x["sure"] for x in near], default=0.0)})
     return out, failed, extra
+
+
+def staff_index(xml):
+    """The first staff of every part, counted over the whole page."""
+    out, n = [], 0
+    for part in ET.fromstring(re.sub(r"<!DOCTYPE[^>]*>", "", xml)).findall("part"):
+        out.append(n)
+        n += max([int(x.text) for x in part.iter("staves")] + [1])
+    return out
 
 
 def judge_same(a, b):
@@ -305,10 +317,12 @@ def rates(bars, marked):
 
 
 def doubtful(b):
-    """Fixed 2026-12-26 before any page of the third set (`final`) was read. The
-    limit was chosen on `tune`. On `test` it missed its targets because one
-    missed bar line marked a whole page; `uneven` now stays within the system.
-    Needs no second reading."""
+    """What the app marks: `cantor_homr::doubt`, written by `repair_try`."""
+    return b["doubt"]
+
+
+def old_rule(b):
+    """The rule of 2026-12-26, before the repair."""
     return b["uneven"] or b["sure"] < 0.75
 
 
@@ -347,7 +361,7 @@ def main():
     w, r = rates(bars, doubtful)
     print(f"chosen rule, all  : wrong bars marked {100 * w:.1f}%, right bars marked {100 * r:.1f}%\n")
     print("sign of doubt                      wrong bars marked   right bars marked")
-    signs = [("bar check (today)", lambda b: b["short"]), ("voices not equally long", lambda b: b["uneven"]),
+    signs = [("rule of 2026-12-26", old_rule), ("bar check", lambda b: b["short"]), ("voices not equally long", lambda b: b["uneven"]),
              ("second look differs", lambda b: b["differs"])]
     signs += [(f"probability < {t}", lambda b, t=t: b["sure"] < t) for t in (0.5, 0.6, 0.7, 0.75, 0.8, 0.84, 0.86, 0.87, 0.88)]
     signs += [(f"uneven, differs or < {t}", lambda b, t=t: b["uneven"] or b["differs"] or b["sure"] < t)

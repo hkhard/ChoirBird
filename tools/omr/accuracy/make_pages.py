@@ -60,6 +60,9 @@ def four_voices(path):
     if bars[0] > BARS:
         first = s.parts[0].getElementsByClass("Measure")[0].number
         s = s.measures(first, first + BARS - 1)
+    if len({k.sharps for p in s.parts for k in p.recurse().getElementsByClass("KeySignature")
+            if k.getOffsetInHierarchy(s) == 0}) > 1:
+        return None  # typed in with another key in some voices (bwv4.8): never printed so
     return s
 
 
@@ -206,8 +209,11 @@ def main():
                 img = (img[:, :, :3] * alpha + 255 * (1 - alpha)).astype(np.uint8)
             if img.ndim == 3:
                 img = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
-            # -T trims the page: give it back a paper margin.
-            img = cv2.copyMakeBorder(img, 60, 60, 60, 60, cv2.BORDER_CONSTANT, value=255)
+            # -T trims the page: give it back a paper margin, and a last page with
+            # little music the size of a sheet (A4 at 300 dpi). Trimmed to its few
+            # bars it would be blown up far beyond any real page.
+            right, below = max(60, 2380 - 60 - img.shape[1]), max(60, 3300 - 60 - img.shape[0])
+            img = cv2.copyMakeBorder(img, 60, below, 60, right, cv2.BORDER_CONSTANT, value=255)
             cv2.imwrite(p, img)
             cv2.imwrite(p.replace(".clean-", ".scan-"), as_scan(img, rng))
         converter.parse(truth)  # the truth file must be readable

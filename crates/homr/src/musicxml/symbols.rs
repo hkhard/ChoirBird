@@ -18,6 +18,8 @@ pub struct Sym {
     pub position: String,
     /// Where the symbol is on the input image, if known (homr `image_coordinates`).
     pub image_xy: Option<(f64, f64)>,
+    /// ChoirBird: in a bar that may be wrong (`crate::doubt`).
+    pub doubt: bool,
 }
 
 impl PartialEq for Sym {
@@ -106,6 +108,7 @@ impl Sym {
             slur: NONOTE.into(),
             position: NONOTE.into(),
             image_xy: None,
+            doubt: false,
         }
     }
     pub fn with_position(rhythm: &str, position: &str) -> Sym {
@@ -126,6 +129,7 @@ impl Sym {
             slur: next(),
             position: next(),
             image_xy: None,
+            doubt: false,
         }
     }
 

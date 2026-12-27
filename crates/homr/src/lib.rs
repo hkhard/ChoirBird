@@ -22,6 +22,7 @@
 
 pub mod barlines;
 pub mod boxes;
+pub mod doubt;
 pub mod hairpins;
 pub mod image_ops;
 pub mod models;
@@ -146,7 +147,7 @@ pub fn recognize_page(
     png: &[u8],
     progress: Progress,
 ) -> Result<String, Error> {
-    recognize_page_with_layout(models, png, progress).map(|(xml, _)| xml)
+    recognize_page_with_layout(models, png, progress).map(|p| p.xml)
 }
 
 /// A system moved from the preprocessed image onto the input page
@@ -180,13 +181,22 @@ fn system_on_page(pre: &preprocess::Preprocessed, sys: &System) -> System {
     }
 }
 
-/// Like [`recognize_page`], plus where each system and its barlines sit on
+/// What was read on a page.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PageReading {
+    pub xml: String,
+    pub systems: Vec<barlines::SystemLayout>,
+    /// The bars that may be read wrongly.
+    pub doubts: Vec<musicxml::Doubt>,
+}
+
+/// Like [`recognize_page`], plus the bars in doubt (LIB-10) and where each system and its barlines sit on
 /// the page (LIB-15), in the order the MusicXML lists systems.
 pub fn recognize_page_with_layout(
     models: &mut Models,
     png: &[u8],
     progress: Progress,
-) -> Result<(String, Vec<barlines::SystemLayout>), Error> {
+) -> Result<PageReading, Error> {
     progress("preprocess", 0.0);
     // Colour: autocrop tells paper from desk by its chromaticity.
     let pre = preprocess::preprocess_png(png)?;
@@ -244,9 +254,14 @@ pub fn recognize_page_with_layout(
     let mut on = |f: f32| progress("repair", 0.85 + 0.1 * f);
     let margin = repair::MARGIN;
     repair::page(models, &systems, &strips, &mut readings, margin, &mut on)?;
+    let doubt = doubt::symbols(&systems, &readings);
     let tokens: Vec<Vec<Symbol>> = readings.into_iter().map(|r| r.symbols).collect();
     progress("musicxml", 0.95);
-    let xml = musicxml::generate(&systems, &tokens);
+    let (xml, doubts) = musicxml::generate_with_doubts(&systems, &tokens, &doubt);
     progress("done", 1.0);
-    Ok((xml, layouts))
+    Ok(PageReading {
+        xml,
+        systems: layouts,
+        doubts,
+    })
 }

@@ -2,7 +2,7 @@
 //! readings again without finding the staves again.
 //!   STRIPS=DIR read_scored page.png...            keeps the strips as pictures
 //!   MARGIN=12 repair_try DIR OUT a.read.json...   writes OUT/a.read.json
-use cantor_homr::{musicxml, repair, transformer::Confidence, Gray, Models, Staff, System};
+use cantor_homr::{doubt, musicxml, repair, transformer::Confidence, Gray, Models, Staff, System};
 use serde_json::{json, Value};
 use std::path::Path;
 
@@ -67,18 +67,22 @@ fn main() {
                 })
                 .collect();
             let t = std::time::Instant::now();
-            changed += repair::page(
-                &mut models,
-                &systems,
-                &pictures,
-                &mut r,
-                margin,
-                &mut |_| (),
-            )
-            .unwrap();
+            // MARGIN=0 only looks for doubts again.
+            if margin > 0.0 {
+                changed += repair::page(
+                    &mut models,
+                    &systems,
+                    &pictures,
+                    &mut r,
+                    margin,
+                    &mut |_| (),
+                )
+                .unwrap();
+            }
             spent += t.elapsed().as_secs_f64();
             let tokens: Vec<Vec<String>> = r.iter().map(|r| r.symbols.clone()).collect();
-            let xml = musicxml::generate(&systems, &tokens);
+            let doubt = doubt::symbols(&systems, &r);
+            let (xml, doubts) = musicxml::generate_with_doubts(&systems, &tokens, &doubt);
             let new: Vec<Value> = order
                 .iter()
                 .zip(&r)
@@ -94,7 +98,7 @@ fn main() {
                     })
                 })
                 .collect();
-            d = json!({ "xml": xml, "xml2": xml, "strips": new });
+            d = json!({ "xml": xml, "xml2": xml, "strips": new, "doubts": doubts });
         }
         std::fs::write(format!("{out}/{name}"), d.to_string()).unwrap();
     }

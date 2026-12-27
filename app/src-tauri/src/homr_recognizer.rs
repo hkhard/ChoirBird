@@ -49,10 +49,10 @@ impl PageRecognizer for HomrRecognizer {
             cleaned = crate::scan_clean::clean_png(png, 12)?;
             &cleaned[..]
         };
-        let (xml, systems) =
-            cantor_homr::recognize_page_with_layout(&mut self.models, page, &mut p)
-                .map_err(|e| e.to_string())?;
-        self.last = systems
+        let read = cantor_homr::recognize_page_with_layout(&mut self.models, page, &mut p)
+            .map_err(|e| e.to_string())?;
+        self.last = read
+            .systems
             .into_iter()
             .map(|s| crate::convert::PageLayout {
                 x0: s.x0,
@@ -62,7 +62,7 @@ impl PageRecognizer for HomrRecognizer {
                 barlines: s.barlines,
             })
             .collect();
-        Ok(xml)
+        Ok(read.xml)
     }
 
     fn sides(&mut self, png: &[u8]) -> Result<Vec<(Vec<u8>, f64, f64)>, String> {
