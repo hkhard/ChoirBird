@@ -51,6 +51,16 @@ export interface BarProblem {
   want: number
 }
 
+/** LIB-10: a bar that note reading may have got wrong. */
+export interface BarToCheck {
+  measure: number
+  number: string
+  /** The parts in doubt, from 0. */
+  parts: number[]
+  /** The staves in doubt, from 0 at the top of the score. */
+  staves: number[]
+}
+
 export interface ChannelInfo {
   label: string
   role: string
@@ -526,6 +536,10 @@ export const api = {
   noteOriginal: (file: string) => invoke<boolean>('note_original', { file }),
   /** COND-22: bars whose notes do not add up to the time signature. */
   barCheck: (file: string) => invoke<BarProblem[]>('bar_check', { file }),
+  /** LIB-10: bars that note reading may have got wrong, still to check. */
+  barDoubts: (file: string) => invoke<BarToCheck[]>('bar_doubts', { file }),
+  /** LIB-10: the user has checked this bar. */
+  barChecked: (file: string, measure: number) => invoke<boolean>('bar_checked', { file, measure }),
   /** COND-22: scores of a published setlist corrected since it was sent. */
   conductorNotesChanged: (setlist: string) => invoke<string[]>('conductor_notes_changed', { setlist }),
   /** PERF-04: attach a recording to a score as its backing track. */

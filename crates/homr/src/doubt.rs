@@ -45,8 +45,12 @@ fn uneven(order: &[(usize, usize)], read: &[Vec<Bar>]) -> Vec<Vec<bool>> {
             }
             (0..n)
                 .map(|k| {
+                    if read[i][k].tacet {
+                        return false;
+                    }
                     let want: Option<Frac> = read[i][k].length;
-                    want.is_none() || row.iter().any(|r| r[k].length != want)
+                    let mut others = row.iter().map(|r| &r[k]).filter(|b| !b.tacet);
+                    want.is_none() || others.any(|b| b.length != want)
                 })
                 .collect()
         })
@@ -131,6 +135,7 @@ mod tests {
             "|" => "barline . . . . .".to_string(),
             "+" => "chord . . . . .".to_string(),
             "key" => "keySignature_1 . . . . .".to_string(),
+            "R" => "rest_1 _ _ _ _ upper".to_string(),
             _ => match t.strip_prefix('v') {
                 Some(d) => format!("note_{d} C3 _ _ _ lower"),
                 None => format!("note_{t} C4 _ _ _ upper"),
@@ -165,6 +170,14 @@ mod tests {
         assert_eq!(
             marks(&page(false, &["1 | 2 4 | 1 |", "1 | 1 | 1 |"])),
             ["..xxx..", "..xx.."]
+        );
+    }
+
+    #[test]
+    fn lib_10_a_bar_of_rest_in_another_time_is_not_doubted() {
+        assert_eq!(
+            marks(&page(false, &["R | 2. | 2. |", "2. | R | 2. |"])),
+            ["......", "......"]
         );
     }
 

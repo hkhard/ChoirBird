@@ -26,7 +26,7 @@
   import { onConductor, conductorMenu, runConductor, listenConductorMenu, publishSet, type ConductorAction } from './lib/conductor.svelte'
   import { actionOf, keysOf, type EditAction, type KeymapId } from './lib/keymaps'
   import { noteInfo, editFor, move, firstOf, describeNote, afterEdit, type Addr } from './lib/noteEditor'
-  import type { BarProblem } from './lib/api'
+  import type { BarProblem, BarToCheck } from './lib/api'
   import type { InstructionsData } from './lib/api'
 
   let scores: ScoreEntry[] = $state([])
@@ -391,6 +391,9 @@
   // notes. ChoirBird keeps the simple Up / Down / Rest above.
   let keymap: KeymapId = $state('musescore')
   let barIssues: BarProblem[] = $state([])
+  /** LIB-10: bars the note reading was unsure of, still to check. */
+  let barDoubts: BarToCheck[] = $state([])
+  const pickedDoubt = $derived(picked ? barDoubts.find((b) => b.measure === picked!.measure) : undefined)
   let keysHelp = $state(false)
   let editMsg = $state('')
   let editErr = $state(false)
@@ -481,6 +484,7 @@
     if (on && isConductor()) insOpen = false
     editMsg = ''
     barIssues = []
+    barDoubts = []
     // Hidden parts come back while editing and hide again after.
     if (isConductor() && view === 'notation' && settings?.hidden_parts.length) {
       lastSize = ''
@@ -501,18 +505,26 @@
   }
   async function checkBars() {
     if (!currentEntry) return
-    barIssues = await api.barCheck(currentEntry.file).catch(() => [])
+    const file = currentEntry.file
+    const [bad, unsure] = await Promise.all([api.barCheck(file).catch(() => []), api.barDoubts(file).catch(() => [])])
+    barIssues = bad
+    barDoubts = unsure
     await tick()
     markBars()
   }
-  /** Coral outline on the bars that do not add up. */
+  /** Coral staff lines on the bars that do not add up, dashed ones on the bars to check. */
   function markBars() {
-    scoreEl?.querySelectorAll('.barbad').forEach((el) => el.classList.remove('barbad'))
+    scoreEl?.querySelectorAll('.barbad, .bardoubt').forEach((el) => el.classList.remove('barbad', 'bardoubt'))
     if (!fullEditor || !engraved) return
-    for (const b of barIssues) {
-      const loc = engraved.measurePage.get(b.measure)
-      if (loc) scoreEl?.querySelector(`[data-id="${CSS.escape(loc.id)}"], #${CSS.escape(loc.id)}`)?.classList.add('barbad')
+    const barOf = (measure: number) => {
+      const loc = engraved?.measurePage.get(measure)
+      return loc ? scoreEl?.querySelector(`[data-id="${CSS.escape(loc.id)}"], #${CSS.escape(loc.id)}`) : null
     }
+    for (const b of barDoubts) {
+      const staves = barOf(b.measure)?.querySelectorAll(':scope > g.staff')
+      for (const i of b.staves) staves?.[i]?.classList.add('bardoubt')
+    }
+    for (const b of barIssues) barOf(b.measure)?.classList.add('barbad')
   }
   /** Select a note, turning to its page. */
   async function pick(a: Addr) {
@@ -534,6 +546,29 @@
     const a = firstOf(opened.musicxml, after.part, after.measure)
     if (a) await pick(a)
     say(t('edit.badBar', { bar: after.number, have: after.have, want: after.want }))
+  }
+  /** LIB-10: to the next bar to check; the scan beside shows the same bar. */
+  async function nextDoubt() {
+    if (!opened || !barDoubts.length) return
+    const b = barDoubts.find((d) => !picked || d.measure > picked.measure) ?? barDoubts[0]
+    const a = firstOf(opened.musicxml, b.parts[0], b.measure) ?? firstOf(opened.musicxml, 0, b.measure)
+    if (a) await pick(a)
+    const names = partNames(opened.musicxml)
+    say(t('edit.doubt', { bar: b.number, parts: b.parts.map((p) => names[p] || String(p + 1)).join(', ') }))
+  }
+  /** LIB-10: the bar is right (or put right): take its mark off, and go on. */
+  async function doubtChecked() {
+    if (!currentEntry || !pickedDoubt) return
+    const { measure, number } = pickedDoubt
+    try {
+      await api.barChecked(currentEntry.file, measure)
+    } catch (e) {
+      return say(String(e), true)
+    }
+    barDoubts = barDoubts.filter((b) => b.measure !== measure)
+    markBars()
+    if (barDoubts.length) await nextDoubt()
+    else say(t('edit.doubtLast', { bar: number }))
   }
   async function editAction(a: EditAction) {
     if (!opened || !currentEntry) return
@@ -1656,6 +1691,12 @@
         {:else}
           <span class="hint okbars">{t('edit.barsOk')}</span>
         {/if}
+        {#if barDoubts.length}
+          <span class="group" role="group" aria-label={t('edit.doubts')}>
+            <button class="chip doubtchip" onclick={nextDoubt} title={t('edit.doubtNext')}>{barDoubts.length === 1 ? t('edit.doubt1') : t('edit.doubtN', { n: barDoubts.length })}</button>
+            <button class="icon" disabled={!pickedDoubt} onclick={doubtChecked} title={t('edit.doubtOkTip')}>✓ {t('edit.doubtOk')}</button>
+          </span>
+        {/if}
         <span class="hint status" aria-live="polite"
           >{#if pickedInfo && picked}{t('edit.at', { bar: pickedInfo.number, part: pickedInfo.partName, note: describeNote(pickedInfo, i18n.lang === 'sv' ? 'sv' : 'en') })}{:else}{t('edit.hint')}{/if}{#if editMsg}<span class:err={editErr}> · {editMsg}</span>{/if}</span
         >
@@ -1764,6 +1805,7 @@
             boxes={opened.measure_boxes}
             measure={splitEdit && picked ? picked.measure : playingMeasure}
             follow={splitEdit ? true : follow}
+            label={splitEdit ? t('read.original') : undefined}
             onseek={seekMeasure}
             loop={loopA !== null ? [loopA, loopB ?? loopA] : null}
             mode={performance && pageMode === 'scroll' ? 'single' : pageMode}

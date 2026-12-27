@@ -107,12 +107,23 @@ pub(crate) struct Bar {
     pub length: Option<Frac>,
     /// The end of the last voice, right or wrong.
     span: Frac,
+    /// Only whole-bar rests: as long as the bar is in the other staves.
+    pub tacet: bool,
     /// Closed by a repeat or double bar line: there a short bar is normal.
     sign: bool,
 }
 
 fn is_grace(s: &Sym) -> bool {
     s.is_note_or_rest() && s.fraction() == Frac::ZERO
+}
+
+/// Whether the main voice `v` has nothing but a whole rest. That is how a bar
+/// of rest is written, whatever the time signature is.
+fn rests(syms: &[Sym], v: &str) -> bool {
+    let mut mine = syms
+        .iter()
+        .filter(|s| s.is_note_or_rest() && s.position.starts_with(v));
+    mine.next().is_some_and(|s| s.rhythm == "rest_1") && mine.next().is_none()
 }
 
 pub(crate) fn is_head(s: &Sym) -> bool {
@@ -130,16 +141,31 @@ pub(crate) fn bars(symbols: &[Symbol], style: Style) -> Vec<Bar> {
             from += 1;
         }
         let (mut clock, mut group, mut chord, mut fits) = (Clock::default(), vec![], false, true);
+        // A staff of a grand staff that rests is as long as the other one.
+        let resting = mains(style.grand)
+            .iter()
+            .filter(|v| rests(&syms[from..to], v));
+        let resting: Vec<&str> = resting.copied().collect();
+        let tacet = resting.len() == mains(style.grand).len();
+        let style = Style {
+            grand: style.grand && (tacet || resting.is_empty()),
+            ..style
+        };
+        let silent = |s: &Sym| !tacet && resting.iter().any(|v| s.position.starts_with(v));
         for s in &syms[from..to] {
             if s.rhythm == "chord" {
                 chord = true;
                 continue;
             }
-            if s.is_note_or_rest() {
+            if s.is_note_or_rest() && !silent(s) {
                 if !chord && !group.is_empty() {
                     fits &= clock.add(&std::mem::take(&mut group), style);
                 }
-                group.push((s.position.clone(), s.fraction()));
+                let voice = match resting.is_empty() || tacet {
+                    true => s.position.clone(),
+                    false => s.position.replace("lower", "upper"),
+                };
+                group.push((voice, s.fraction()));
             }
             chord = false;
         }
@@ -149,6 +175,7 @@ pub(crate) fn bars(symbols: &[Symbol], style: Style) -> Vec<Bar> {
             to,
             length: clock.end(style.grand).filter(|_| fits),
             span: clock.free.values().max().copied().unwrap_or(Frac::ZERO),
+            tacet,
             sign: to == 0 || syms[to - 1].rhythm != "barline",
         }
     };
@@ -179,7 +206,7 @@ pub(crate) fn wanted(order: &[(usize, usize)], read: &[Vec<Bar>]) -> Vec<Vec<Vec
     let lengths = |of: &dyn Fn(usize) -> bool| -> Vec<Frac> {
         (0..read.len())
             .filter(|&j| of(j))
-            .flat_map(|j| read[j].iter().filter_map(|b| b.length))
+            .flat_map(|j| read[j].iter().filter(|b| !b.tacet).filter_map(|b| b.length))
             .collect()
     };
     let page = mode(&lengths(&|_| true));
@@ -198,9 +225,12 @@ pub(crate) fn wanted(order: &[(usize, usize)], read: &[Vec<Bar>]) -> Vec<Vec<Vec
             (0..n)
                 .map(|k| {
                     let b = &read[i][k];
+                    if b.tacet {
+                        return vec![];
+                    }
                     let others: Vec<Frac> = row
                         .iter()
-                        .filter(|&&j| j != i)
+                        .filter(|&&j| j != i && !read[j][k].tacet)
                         .filter_map(|&j| read[j][k].length)
                         .collect();
                     let theirs = mode(&others);
@@ -684,6 +714,30 @@ mod tests {
         assert!(is_grace(&Sym::parse("note_8G C5 _ _ _ upper")));
         assert!(!is_grace(&Sym::parse("note_8 C5 _ _ _ upper")));
         assert!(!is_grace(&Sym::parse("chord . . . . .")));
+    }
+
+    #[test]
+    fn lib_10_a_whole_rest_lasts_as_long_as_the_bar() {
+        let rest = |s: &str| s.replace("note_1 C4", "rest_1 _");
+        let read = |grand, b: &[&str]| -> Vec<Bar> {
+            let s: Vec<Symbol> = strip(b).iter().map(|s| rest(s)).collect();
+            bars(&s, choir(grand))
+        };
+        let half = |n| Some(Frac::new(n, 2));
+        let single = read(false, &["1", "2."]);
+        assert!(single[0].tacet && !single[1].tacet);
+        // The right hand rests, then the left, then both, in 3/2.
+        let piano = read(
+            true,
+            &[
+                "1 + 2:lower 2:lower 2:lower",
+                "2 + 1:lower 2 2",
+                "1 + 1:lower",
+            ],
+        );
+        let got: Vec<_> = piano.iter().map(|b| (b.length, b.tacet)).collect();
+        assert_eq!(got[..2], [(half(3), false), (half(3), false)]);
+        assert!(got[2].1);
     }
 
     #[test]

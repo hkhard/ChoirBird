@@ -246,6 +246,7 @@ const SCREENS = [
   ['conductor-edit', async (p) => {
     await p.evaluate(() => {
       window.__store.barIssues = [{ part: 0, measure: 1, number: '2', voice: '1', staff: 1, have: 3, want: 4 }]
+      window.__store.barDoubts = [{ measure: 2, number: '3', parts: [0], staves: [0] }, { measure: 3, number: '4', parts: [0, 1], staves: [0, 1] }]
     })
     await p.locator('ul.scores > li', { hasText: 'Lacrymosa' }).first().locator('button.open').click()
     await p.click('.condrow button[data-action="edit-notes"]')

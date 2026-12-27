@@ -2765,7 +2765,7 @@ const H = Number(process.env.H || 1133)
     await page.click('.top button[aria-label="Library"]')
   })
 
-  await step('cond_22 ConductorBird: conductor row and menu, edit notes beside the PDF with keys, undo, bar check, keymap setting', async () => {
+  await step('cond_22 ConductorBird: conductor row and menu, edit notes beside the PDF with keys, undo, bar check, lib_10 bars to check, keymap setting', async () => {
     if (await page.locator('.top button[aria-label="Library"]').count()) await page.click('.top button[aria-label="Library"]')
     await setEdition('conductor')
     const tab0 = await page.evaluate(() => localStorage.getItem('cantor.tab'))
@@ -2780,6 +2780,7 @@ const H = Number(process.env.H || 1133)
       // A part hidden for reading still shows while the conductor edits.
       s.hidden_parts = [0]
       window.__store.barIssues = [{ part: 0, measure: 1, number: '2', voice: '1', staff: 1, have: 3, want: 4 }]
+      window.__store.barDoubts = [{ measure: 2, number: '3', parts: [1], staves: [1] }, { measure: 3, number: '4', parts: [0, 1], staves: [0, 1] }]
       window.__store.conductorSettings = { code_step: 30, qr_join: true, on_delete: 'ask', keymap: 'musescore' }
     })
     await page.reload()
@@ -2870,11 +2871,45 @@ const H = Number(process.env.H || 1133)
     // The bar check: one bar does not add up; the chip goes there.
     await page.click('.editbar .barchip')
     await page.waitForSelector('.editbar .status >> text=Bar 2')
+    // LIB-10: bars the note reading was unsure of: the chip steps through
+    // them, "Checked" takes the mark off and goes on.
+    const doubted = () => page.locator('.score.editing g.staff.bardoubt').count()
+    // Only the staves in doubt: one in bar 3, two in bar 4.
+    if ((await doubted()) !== 3) throw new Error('bars marked for checking: ' + (await doubted()))
+    await page.click('.editbar .doubtchip')
+    await page.waitForSelector('.editbar .status >> text=/unsure of bar 3 \\(/')
+    await page.waitForFunction(() => document.querySelector('.score.editing g.picked')?.getAttribute('data-id')?.split('-')[2] === '2')
+    // Both marks are really seen: thick coral lines on screen, one dashed.
+    for (const [cls, dash] of [['g.measure.barbad > g.staff', false], ['g.staff.bardoubt', true]]) {
+      const l = await page.evaluate((cls) => {
+        const p = document.querySelector(`.score.editing ${cls} > path`)
+        if (!p) return null
+        const s = getComputedStyle(p)
+        return { width: parseFloat(s.strokeWidth) * p.getScreenCTM().a, colour: s.stroke, dash: s.strokeDasharray !== 'none', html: p.outerHTML.slice(0, 200) }
+      }, cls)
+      if (!l || l.width < 1.2 || l.width > 4 || l.colour !== 'rgb(184, 62, 38)' || l.dash !== dash) throw new Error(`mark ${cls}: ` + JSON.stringify(l))
+    }
+    await shot('lib-10-bars-to-check')
+    await page.click('.editbar button:has-text("Checked")')
+    await page.waitForSelector('.editbar .status >> text=/unsure of bar 4 \\(/')
+    if ((await page.locator('.doubtchip').innerText()) !== 'One bar to check' || (await doubted()) !== 2) throw new Error('mark still there')
+    await page.click('.editbar button:has-text("Checked")')
+    await page.waitForSelector('.editbar .status >> text=/last one/')
+    if ((await page.locator('.doubtchip').count()) || (await doubted())) throw new Error('chip or mark left')
     // The keys, as a cheat sheet.
     await page.click('.editbar button:has-text("Keys")')
     await page.waitForSelector('.keyshelp >> text=Next note')
     await shot('cond-22-edit-notes')
     await page.click('.editbar button:has-text("Keys")')
+    // NFR-08: the scan scrolls from the keyboard; the notes are not changed.
+    const pane = page.locator('.score.pdf.side .pdfhost')
+    const edits0 = await page.evaluate(() => window.__store.corrections.length)
+    await pane.focus()
+    const room = await pane.evaluate((el) => el.scrollHeight - el.clientHeight)
+    const top0 = await pane.evaluate((el) => (el.scrollTop = 0))
+    await page.keyboard.press('ArrowDown')
+    if (room > 1 && (await pane.evaluate((el) => el.scrollTop)) <= top0) throw new Error('scan did not scroll')
+    if ((await page.evaluate(() => window.__store.corrections.length)) !== edits0) throw new Error('scrolling the scan edited a note')
     // The divider: drag it until the scan is gone; it stays to bring it back.
     const sp = page.locator('.splitter[role=separator]')
     if ((await sp.getAttribute('aria-valuenow')) !== '50') throw new Error('split not 50/50: ' + (await sp.getAttribute('aria-valuenow')))

@@ -98,6 +98,11 @@ fn first_clefs(part: &Element, staves: u32) -> Vec<(String, i32)> {
         .collect()
 }
 
+/// How many staves each part has.
+pub fn staves_per_part(xml: &str) -> Result<Vec<u32>, String> {
+    Ok(parse(xml)?.children("part").map(staff_count).collect())
+}
+
 /// The staves of a score, top to bottom (parts in file order).
 pub fn staves(xml: &str) -> Result<Vec<StaffInfo>, String> {
     let root = parse(xml)?;

@@ -26,6 +26,31 @@ pub struct PageLayout {
     pub barlines: Vec<f64>,
 }
 
+/// LIB-10: a bar of a staff that may be read wrongly. On a page `part` and
+/// `measure` count from 0 and `staff` from 1 in its part.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PageDoubt {
+    pub part: usize,
+    pub staff: u32,
+    pub measure: usize,
+}
+
+/// The same in the whole score, as kept in `<stem>.doubts.json`. The staff
+/// counts from 0 at the top of the score, over all parts: choosing what the
+/// staves are (LIB-13) makes other parts of the same staves.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
+pub struct BarDoubt {
+    pub measure: usize,
+    pub staff: usize,
+}
+
+/// Where the bars in doubt of a score are kept.
+pub fn doubts_path(dir: &Path, stem: &str) -> PathBuf {
+    dir.join(".originals").join(format!("{stem}.doubts.json"))
+}
+
 /// Recognises one page image (PNG) to MusicXML.
 pub trait PageRecognizer: Send {
     /// `scan`: the page is a scanned or photographed image (worth cleaning
@@ -45,6 +70,11 @@ pub trait PageRecognizer: Send {
 
     /// LIB-15: systems of the page last recognised (empty when unknown).
     fn layout(&mut self) -> Vec<PageLayout> {
+        Vec::new()
+    }
+
+    /// LIB-10: bars of the page last recognised that may be wrong.
+    fn doubts(&mut self) -> Vec<PageDoubt> {
         Vec::new()
     }
 }
@@ -245,6 +275,7 @@ fn run<R: PageRecognizer, P: PdfPages>(
     let scans = cantor_library::scan::scanned_pages(&bytes);
     let mut xmls = Vec::with_capacity(n);
     let mut layouts: Vec<(u32, Vec<PageLayout>, Vec<usize>)> = Vec::new();
+    let mut doubts: Vec<Vec<PageDoubt>> = Vec::new();
     for (i, png) in pages.iter().enumerate() {
         let mut last = -1.0f32;
         let mut on = |f: f32| {
@@ -282,6 +313,7 @@ fn run<R: PageRecognizer, P: PdfPages>(
                         s.barlines.iter_mut().for_each(|b| *b = on_page(*b));
                     }
                     layouts.push(((i + 1) as u32, layout, system_measure_counts(&x)));
+                    doubts.push(rec.doubts());
                     xmls.push(x)
                 }
                 // A page without music (title page, lyrics) is skipped.
@@ -293,7 +325,7 @@ fn run<R: PageRecognizer, P: PdfPages>(
     if xmls.is_empty() {
         return fail("no music found on any page".into());
     }
-    let joined = match join_pages(&xmls) {
+    let (joined, places) = match join_pages(&xmls) {
         Ok(x) => x,
         Err(e) => return fail(e),
     };
@@ -306,6 +338,12 @@ fn run<R: PageRecognizer, P: PdfPages>(
     let tmp = out.with_extension("musicxml.part");
     if let Err(e) = std::fs::write(&tmp, &joined).and_then(|_| std::fs::rename(&tmp, &out)) {
         return fail(e.to_string());
+    }
+    // LIB-10: the bars to check, for the note editor.
+    if let (Some(dir), Some(stem)) = (out.parent(), out.file_stem()) {
+        let path = doubts_path(dir, &stem.to_string_lossy());
+        let found = score_doubts(&joined, &places, &doubts);
+        save_doubts(&path, &found);
     }
     // LIB-13: a staff layout chosen for an earlier reading no longer fits.
     if let (Some(dir), Some(stem)) = (out.parent(), out.file_stem()) {
@@ -349,10 +387,18 @@ pub fn musicxml_path(pdf: &Path) -> PathBuf {
 /// goes to the first unused line with its clef after the previous match, or
 /// becomes a new line there. Lines a page doesn't show get a measure rest per
 /// measure, so every part keeps the same bars. Measure numbers continue.
-pub fn join_pages(pages: &[String]) -> Result<String, String> {
+///
+/// Also says where every page went.
+pub fn join_pages(pages: &[String]) -> Result<(String, Vec<Place>), String> {
     if pages.len() == 1 {
-        return Ok(pages[0].clone());
+        let parts = split_parts(&pages[0]).map_or(0, |p| p.len());
+        let place = Place {
+            first: 0,
+            lines: (0..parts).collect(),
+        };
+        return Ok((pages[0].clone(), vec![place]));
     }
+    let mut places: Vec<Place> = Vec::new();
     // Each line: its clef sign and its measures so far.
     let mut lines: Vec<(char, Vec<String>)> = Vec::new();
     let mut total = 0usize;
@@ -376,6 +422,8 @@ pub fn join_pages(pages: &[String]) -> Result<String, String> {
                         .find(|p| p.1 > k)
                         .map_or(lines.len(), |&(l, _)| l + inserted);
                     lines.insert(at, (signs[k], rest_bars(total, signs[k])));
+                    let earlier = places.iter_mut().flat_map(|p| &mut p.lines);
+                    earlier.filter(|l| **l >= at).for_each(|l| *l += 1);
                     for p in placed.iter_mut() {
                         if p.0 >= at {
                             p.0 += 1;
@@ -389,6 +437,10 @@ pub fn join_pages(pages: &[String]) -> Result<String, String> {
             ms.resize_with(bars, || rest_measure(None));
             placed.push((l, ms));
         }
+        places.push(Place {
+            first: total,
+            lines: placed.iter().map(|p| p.0).collect(),
+        });
         for (l, line) in lines.iter_mut().enumerate() {
             match placed.iter().position(|p| p.0 == l) {
                 Some(k) => line.1.extend(std::mem::take(&mut placed[k].1)),
@@ -419,10 +471,63 @@ pub fn join_pages(pages: &[String]) -> Result<String, String> {
             )
         })
         .collect();
-    Ok(format!(
+    let xml = format!(
         "{}<part-list>{list}</part-list>{body}</score-partwise>",
         &first[..head_end]
-    ))
+    );
+    Ok((xml, places))
+}
+
+/// Where a page is in the joined score.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Place {
+    /// Its first measure.
+    pub first: usize,
+    /// The line (part of the score) of each of its parts.
+    pub lines: Vec<usize>,
+}
+
+/// The bars in doubt of all pages, in the joined score, sorted.
+fn score_doubts(joined: &str, places: &[Place], doubts: &[Vec<PageDoubt>]) -> Vec<BarDoubt> {
+    let staves = cantor_score::staves_per_part(joined).unwrap_or_default();
+    let mut out: Vec<BarDoubt> = places
+        .iter()
+        .zip(doubts)
+        .flat_map(|(place, page)| {
+            page.iter().filter_map(|d| {
+                let line = *place.lines.get(d.part)?;
+                let above: u32 = staves.get(..line)?.iter().sum();
+                Some(BarDoubt {
+                    measure: place.first + d.measure,
+                    staff: (above + d.staff.saturating_sub(1)) as usize,
+                })
+            })
+        })
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// Write the bars in doubt; no file when there are none.
+pub fn save_doubts(path: &Path, doubts: &[BarDoubt]) {
+    if doubts.is_empty() {
+        let _ = std::fs::remove_file(path);
+        return;
+    }
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let bytes = serde_json::to_vec(doubts).unwrap_or_default();
+    let _ = cantor_library::import::write_atomic(path, &bytes);
+}
+
+/// The bars in doubt of a score; none when nothing is kept.
+pub fn read_doubts(path: &Path) -> Vec<BarDoubt> {
+    std::fs::read(path)
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
 }
 
 /// The longest order-preserving matching of `lines` to `parts` by equal
@@ -674,7 +779,21 @@ mod lib_10_app {
             ("G", 2, &[("E", 4)]),
             ("F", 4, &[("C", 3)]),
         ]);
-        let joined = join_pages(&[p1, p2]).unwrap();
+        let (joined, places) = join_pages(&[p1, p2]).unwrap();
+        // The solo came in above the last line of page 1.
+        let place = |first, lines: &[usize]| Place {
+            first,
+            lines: lines.to_vec(),
+        };
+        assert_eq!(places, [place(0, &[0, 2, 3]), place(2, &[0, 1, 2, 3])]);
+        let doubt = |part, measure| PageDoubt {
+            part,
+            staff: 1,
+            measure,
+        };
+        let found = score_doubts(&joined, &places, &[vec![doubt(2, 1)], vec![doubt(1, 0)]]);
+        let bar = |measure, staff| BarDoubt { measure, staff };
+        assert_eq!(found, [bar(1, 3), bar(2, 1)]);
         assert_eq!(
             lines(&joined),
             vec![

@@ -106,9 +106,50 @@ Afterwards one rule was added: the search may not turn a note into a grace
 note, which takes no time and makes any bar fit. The figures above did not
 change (the set was no longer unseen then).
 
-**Marking is harder now.** The rule finds 75.6% of the wrong bars that are left
-(82.1% before the repair) and marks 9.4% of the right ones, because the easy
-ones are gone. The marking screen needs a better sign than this rule.
+**The old doubt rule** found 75.6% of the wrong bars that were left and marked
+9.4% of the right ones. Part of that was the test, not the reader:
+
+- One piece (bwv4.8) is typed in with a key signature in one staff only, which
+  no choir sheet has. It gave 19 of the 44 wrong bars the rule missed.
+- The page maker trimmed a short last page to its few bars, so it was blown up
+  far beyond any real page. The app does **not** miss such pages, as an earlier
+  version of this text said: at sheet size, all 7 pages tried are read.
+
+The page maker no longer does either.
+
+## Which bars to check
+
+`crates/homr/src/doubt.rs` doubts a bar of a staff when
+
+- its rhythm does not agree with itself, with the other staves, or with the
+  usual length of a bar, or
+- the decoder was unsure of a symbol in it. Each kind has its own limit: a sure
+  decoder says 0.90 for a rhythm but over 0.999 for a pitch, or
+- the clef, key or time of the line was unsure.
+
+**Test on 40 new pieces**, never seen before the rule was frozen (`56aea03`).
+Pages 138, bars 5244, after the repair (which took the wrong bars from 199 to
+121):
+
+| Pages | Wrong bars marked | Right bars marked |
+|---|---|---|
+| Clean | 21 of 24 (87.5%) | 3.4% |
+| Scan | 12 of 12 | 3.2% |
+| Photo | 83 of 85 (97.6%) | 19.8% |
+| All | 116 of 121 (95.9%) | 8.6% |
+| Wanted | 95% | at most 10% |
+
+The old rule gives 94.2% and 8.9% on these pages, so most of the gain over
+75.6% comes from the corrected test pages.
+
+Afterwards one thing was corrected: a whole rest fills the bar in any time, so a
+silent bar in 3/2 is no longer doubted. The figures above did not change (the
+set was no longer unseen then).
+
+**Real sheets** (22 different pages): 251 of 727 staff bars are marked (35%), and
+149 of 292 bars have a mark in some staff. So the conductor has about half of the
+bars to look at there. How many of the marks are right is not known, as there is
+no answer key.
 
 **Real sheets** (22 different pages): bars whose rhythm cannot be right fell
 from 109 to 55 of 388. There is no answer key, so a bar that adds up can still be wrong.
@@ -122,8 +163,6 @@ old print some are guesses.
 - Only Bach and Palestrina, engraved by one program. No lyrics, ties, slurs or
   dynamics were judged.
 - Not measured on an iPad: neither the accuracy nor the time of the repair.
-- A last page with only a line or so of music can be missed ("no staffs
-  found"): 2 of 147 pages. The app skips such a page without saying so.
 
 ## Run it again
 

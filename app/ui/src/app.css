@@ -928,10 +928,16 @@ select {
 .score.editing:focus-visible {
   box-shadow: 0 0 0 0.1875rem var(--accent);
 }
-.score g.measure.barbad > g.staff > path,
-.score g.measure.barbad g.staff path {
-  stroke: var(--accent);
-  stroke-width: 2.5;
+/* COND-22: bars that do not add up; LIB-10: bars to check, dashed, so the two
+ * differ without colour. Lengths are in the engraving's own units (about 36 to
+ * a pixel), and its style sheet names an id, hence !important. */
+.score g.staff.bardoubt > path,
+.score g.measure.barbad > g.staff > path {
+  stroke: var(--accent) !important;
+  stroke-width: 45 !important;
+}
+.score g.measure:not(.barbad) > g.staff.bardoubt > path {
+  stroke-dasharray: 250 170;
 }
 .editbar .group {
   display: inline-flex;

@@ -7,6 +7,8 @@ pub struct HomrRecognizer {
     models: cantor_homr::Models,
     /// LIB-15: the systems of the page last recognised.
     last: Vec<crate::convert::PageLayout>,
+    /// LIB-10: its bars in doubt.
+    doubts: Vec<crate::convert::PageDoubt>,
 }
 
 impl HomrRecognizer {
@@ -25,6 +27,7 @@ impl HomrRecognizer {
             .map(|models| HomrRecognizer {
                 models,
                 last: Vec::new(),
+                doubts: Vec::new(),
             })
             .map_err(|e| e.to_string())
     }
@@ -51,6 +54,15 @@ impl PageRecognizer for HomrRecognizer {
         };
         let read = cantor_homr::recognize_page_with_layout(&mut self.models, page, &mut p)
             .map_err(|e| e.to_string())?;
+        self.doubts = read
+            .doubts
+            .iter()
+            .map(|d| crate::convert::PageDoubt {
+                part: d.part,
+                staff: d.staff,
+                measure: d.measure,
+            })
+            .collect();
         self.last = read
             .systems
             .into_iter()
@@ -76,6 +88,10 @@ impl PageRecognizer for HomrRecognizer {
 
     fn layout(&mut self) -> Vec<crate::convert::PageLayout> {
         std::mem::take(&mut self.last)
+    }
+
+    fn doubts(&mut self) -> Vec<crate::convert::PageDoubt> {
+        std::mem::take(&mut self.doubts)
     }
 }
 

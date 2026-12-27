@@ -839,6 +839,12 @@ exports.setup = async function setup(page, dir) {
           return true
         },
         bar_check: () => store.barIssues ?? [],
+        bar_doubts: () => store.barDoubts ?? [],
+        bar_checked: ({ measure }) => {
+          const before = (store.barDoubts ?? []).length
+          store.barDoubts = (store.barDoubts ?? []).filter((b) => b.measure !== measure)
+          return store.barDoubts.length < before
+        },
         conductor_notes_changed: ({ setlist }) => (store.notesChanged ?? {})[setlist] ?? [],
         conductor_menu: ({ enabled }) => {
           store.menu = enabled

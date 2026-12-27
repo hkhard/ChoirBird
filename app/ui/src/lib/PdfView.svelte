@@ -13,6 +13,8 @@
   import { t } from './i18n.svelte'
 
   interface Props {
+    /** Beside the note editor: names the pane and lets the keyboard scroll it. */
+    label?: string
     url: string
     boxes: MeasureBox[] | null
     /** Written measure index now playing, -1 for none. */
@@ -51,6 +53,7 @@
     onedit = () => {},
     onside = null,
     onpage = () => {},
+    label,
   }: Props = $props()
 
   let host: HTMLDivElement | undefined = $state()
@@ -281,10 +284,36 @@
   }
 
   let common = $derived({ boxes, measure, loop, ann, tool, inkColor, layer, stamp, onedit, onseek })
+
+  // Beside the note editor (`label` given): reached with Tab, the scan scrolls
+  // with the keys that otherwise edit the notes. A click leaves the focus in
+  // the notes.
+  function scrollKey(e: KeyboardEvent) {
+    const host = e.currentTarget as HTMLElement
+    const step = { ArrowUp: -60, ArrowDown: 60, PageUp: -host.clientHeight * 0.9, PageDown: host.clientHeight * 0.9 }[e.key]
+    if (step === undefined || e.target !== host || e.metaKey || e.ctrlKey || e.altKey) return
+    e.preventDefault()
+    e.stopPropagation()
+    host.scrollBy({ top: step })
+  }
+  function keepFocus(e: MouseEvent) {
+    const host = e.currentTarget as HTMLElement
+    if (e.clientX < host.getBoundingClientRect().left + host.clientWidth) e.preventDefault()
+  }
 </script>
 
 <div class="pdfwrap">
-<div class="pdfhost" class:scroll={mode === 'scroll' || fitWidth} bind:this={host}>
+<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions (it scrolls: keyboard users need to reach it) -->
+<div
+  class="pdfhost"
+  class:scroll={mode === 'scroll' || fitWidth}
+  bind:this={host}
+  role={label ? 'region' : undefined}
+  aria-label={label}
+  tabindex={label ? 0 : undefined}
+  onkeydown={label ? scrollKey : undefined}
+  onmousedown={label ? keepFocus : undefined}
+>
   {#if error}<p class="error">{error}</p>{/if}
   {#if doc && box.w > 0}
     {#if fitWidth}
@@ -347,6 +376,10 @@
     /* Desk around the page: a step away from the paper, never a glare
        edge around a black night page. */
     background: color-mix(in srgb, var(--paper, #fff) 88%, var(--paper-ink, #000));
+  }
+  .pdfhost:focus-visible {
+    outline: 0.1875rem solid var(--accent);
+    outline-offset: -0.1875rem;
   }
   .pdfhost.scroll {
     display: block;

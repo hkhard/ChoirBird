@@ -27,8 +27,8 @@ pub use parse::{
     musicxml_bytes, parse_musicxml, parse_mxl, parse_score_file, read_header, ParseError,
 };
 pub use staves::{
-    apply_arrangement, apply_staff_layout, fit_read_score, resolve_arrangement, staves, systems,
-    StaffInfo, StaffRole, SystemChoice, SystemInfo,
+    apply_arrangement, apply_staff_layout, fit_read_score, resolve_arrangement, staves,
+    staves_per_part, systems, StaffInfo, StaffRole, SystemChoice, SystemInfo,
 };
 pub use transpose::{
     musicxml_concert_pitch, musicxml_for_instrument, musicxml_transposed, transposed_fifths,

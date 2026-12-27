@@ -2280,6 +2280,87 @@ fn bar_check(file: String, paths: State<'_, Paths>) -> Result<Vec<BarProblem>, S
         .collect())
 }
 
+/// LIB-10: a bar that note reading may have got wrong, for the user to check.
+#[derive(serde::Serialize, Debug, PartialEq)]
+struct BarToCheck {
+    measure: usize,
+    number: String,
+    /// The parts in doubt, from 0.
+    parts: Vec<usize>,
+    /// The staves in doubt, from 0 at the top of the score.
+    staves: Vec<usize>,
+}
+
+/// LIB-10: the bars still to check, first to last.
+#[tauri::command]
+fn bar_doubts(file: String, paths: State<'_, Paths>) -> Result<Vec<BarToCheck>, String> {
+    let e = paths.entry(&file)?;
+    e.score_file
+        .map_or(Ok(Vec::new()), |name| bar_doubts_in(&e.dir, &e.stem, &name))
+}
+
+fn bar_doubts_in(dir: &std::path::Path, stem: &str, name: &str) -> Result<Vec<BarToCheck>, String> {
+    let doubts = convert::read_doubts(&convert::doubts_path(dir, stem));
+    if doubts.is_empty() {
+        return Ok(Vec::new());
+    }
+    let bytes = std::fs::read(dir.join(name)).map_err(|e| e.to_string())?;
+    let score = cantor_score::parse_score_file(&bytes).map_err(|e| e.to_string())?;
+    let xml = cantor_score::musicxml_bytes(&bytes).map_err(|e| e.to_string())?;
+    let staves = cantor_score::staves_per_part(&String::from_utf8_lossy(&xml))?;
+    let part_of: Vec<usize> = staves
+        .iter()
+        .enumerate()
+        .flat_map(|(p, &n)| std::iter::repeat_n(p, n as usize))
+        .collect();
+    let mut out: Vec<BarToCheck> = Vec::new();
+    for d in doubts {
+        let part = part_of.get(d.staff).copied().unwrap_or(0);
+        // The notes may have been replaced by a shorter piece since.
+        let Some(m) = score
+            .parts
+            .get(part)
+            .and_then(|p| p.measures.get(d.measure))
+        else {
+            continue;
+        };
+        match out.last_mut().filter(|b| b.measure == d.measure) {
+            Some(b) => {
+                if !b.parts.contains(&part) {
+                    b.parts.push(part);
+                }
+                b.staves.push(d.staff);
+            }
+            None => out.push(BarToCheck {
+                measure: d.measure,
+                number: m.number.clone(),
+                parts: vec![part],
+                staves: vec![d.staff],
+            }),
+        }
+    }
+    Ok(out)
+}
+
+/// LIB-10: the user has checked a bar. False when it was not to be checked.
+#[tauri::command]
+fn bar_checked(file: String, measure: usize, paths: State<'_, Paths>) -> Result<bool, String> {
+    let e = paths.entry(&file)?;
+    Ok(bar_checked_in(&e.dir, &e.stem, measure))
+}
+
+fn bar_checked_in(dir: &std::path::Path, stem: &str, measure: usize) -> bool {
+    let path = convert::doubts_path(dir, stem);
+    let mut doubts = convert::read_doubts(&path);
+    let before = doubts.len();
+    doubts.retain(|d| d.measure != measure);
+    if doubts.len() == before {
+        return false;
+    }
+    convert::save_doubts(&path, &doubts);
+    true
+}
+
 /// LIB-13: one staff, for the "What are these staves?" dialog.
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
 pub struct StaffDto {
@@ -3275,6 +3356,7 @@ fn delete_score_in(paths: &Paths, file: &str) -> Result<(), String> {
             .join(cantor_library::import::ORIGINALS_DIR)
             .join(format!("{}.4sc", e.stem)),
     );
+    let _ = std::fs::remove_file(convert::doubts_path(&e.dir, &e.stem));
     let _ = std::fs::remove_file(annotations_path(paths, file));
     let _ = std::fs::remove_dir_all(practice_dir(paths, file));
     // Setlists keep a placeholder with the title (SET-01).
@@ -4060,6 +4142,8 @@ pub fn run() {
             note_undo,
             note_original,
             bar_check,
+            bar_doubts,
+            bar_checked,
             setlist_own_scores,
             score_settings,
             save_score_settings,
@@ -4872,6 +4956,45 @@ mod cond_22_app {
         ] {
             assert!(note_edit_of(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn lib_10_bars_in_doubt_are_listed_by_bar_and_go_when_checked() {
+        use convert::BarDoubt;
+        let d = std::env::temp_dir().join(format!("cantor-l10d-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let bar = |n: u32| {
+            format!(r#"<measure number="{n}"><note><rest/><duration>4</duration></note></measure>"#)
+        };
+        let xml = format!(
+            r#"<score-partwise><part-list><score-part id="A"><part-name>S</part-name></score-part><score-part id="B"><part-name>P</part-name></score-part></part-list><part id="A">{0}{1}</part><part id="B"><measure number="1"><attributes><divisions>1</divisions><staves>2</staves></attributes><note><rest/><duration>4</duration></note></measure>{1}</part></score-partwise>"#,
+            bar(1),
+            bar(2)
+        );
+        std::fs::write(d.join("EP.musicxml"), xml).unwrap();
+        let list = || bar_doubts_in(&d, "EP", "EP.musicxml").unwrap();
+        assert_eq!(list(), []);
+        // Staves 1 and 2 are the piano's. Bar 9 is not in the score.
+        let at = |measure, staff| BarDoubt { measure, staff };
+        let path = convert::doubts_path(&d, "EP");
+        convert::save_doubts(&path, &[at(0, 0), at(1, 0), at(1, 1), at(1, 2), at(9, 0)]);
+        let check = |measure: usize, parts: &[usize], staves: &[usize]| BarToCheck {
+            measure,
+            number: (measure + 1).to_string(),
+            parts: parts.to_vec(),
+            staves: staves.to_vec(),
+        };
+        assert_eq!(
+            list(),
+            [check(0, &[0], &[0]), check(1, &[0, 1], &[0, 1, 2])]
+        );
+        assert!(bar_checked_in(&d, "EP", 1));
+        assert!(!bar_checked_in(&d, "EP", 1));
+        assert_eq!(list(), [check(0, &[0], &[0])]);
+        assert!(bar_checked_in(&d, "EP", 0) && bar_checked_in(&d, "EP", 9));
+        assert!(!path.exists());
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
