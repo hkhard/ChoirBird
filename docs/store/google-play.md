@@ -97,9 +97,9 @@ For Android phones and tablets (Android 8 and later), in English and Swedish.
 **Release notes** (500):
 
 ```
+• New: change what a part plays as. In the Mixer, tap the instrument under the part's name.
+• Fixed: exported practice tracks use the instrument you chose.
 • Fixed: ChoirBird could be closed by the device while reading the notes in a long scan. Reading now uses much less memory.
-• Better: "Read the notes" reads PDFs and scans more accurately, and a picture of an open book is read as two pages.
-• A piece you have already read keeps its old reading. Import the PDF again to try the new one.
 ```
 
 ### Swedish (sv-SE)
@@ -169,9 +169,9 @@ För Android-telefoner och surfplattor (Android 8 och senare), på svenska och e
 **Release notes** (500):
 
 ```
+• Nytt: byt instrument på en stämma. Tryck på instrumentet under stämmans namn i Mixern.
+• Rättat: exporterade övningsspår använder instrumentet du valt.
 • Rättat: ChoirBird kunde stängas av enheten medan noterna i en lång skanning lästes in. Inläsningen använder nu mycket mindre minne.
-• Bättre: "Läs in noterna" läser PDF:er och skanningar säkrare, och en bild av en uppslagen bok läses som två sidor.
-• Har du redan läst in ett stycke behåller det sin gamla läsning. Importera PDF:en igen för att prova den nya.
 ```
 
 ## App content (Policy › App content)

@@ -80,6 +80,22 @@ Mozart's Lacrymosa is included so you can try it straight away.
 
 ChoirBird is free software (GNU AGPL-3.0). The source is linked in About ChoirBird › Licence.
 
+## What to Test (build 1.2.11)
+
+Svenska:
+• Nytt: byt instrument på en stämma. Öppna Mixern och tryck på instrumentet under stämmans namn. Välj bland ljud som är bra att öva med, eller bland alla instrument. Bytet sparas för stycket.
+• Rättat: exporterade övningsspår använder instrumentet du valt.
+• Rättat i 1.2.10: ChoirBird stängs inte längre mitt i "Läs in noterna" på långa skanningar.
+• Prova: byt instrument på din stämma medan musiken spelar. Hörs bytet direkt? Är knappen lätt att träffa på telefonen?
+• Berätta vad som var svårt, gick fel eller saknas (skärmbild i TestFlight).
+
+English:
+• New: change what a part plays as. Open the Mixer and tap the instrument under the part's name. Choose from sounds that are good to practise with, or from all instruments. The change is kept for the piece.
+• Fixed: exported practice tracks use the instrument you chose.
+• Fixed in 1.2.10: ChoirBird no longer closes in the middle of "Read the notes" on long scans.
+• Try: change the instrument of your part while the music plays. Do you hear the change at once? Is the button easy to hit on a phone?
+• Tell us what was hard, went wrong or is missing (screenshot in TestFlight).
+
 ## What to Test (build 1.2.10)
 
 Svenska:
