@@ -3801,6 +3801,36 @@ const H = Number(process.env.H || 1133)
     if (sc.sw <= sc.cw) throw new Error('zoomed page does not scroll sideways')
     if (sc.left < -1) throw new Error('left edge of the zoomed page cannot be reached')
     await shot('50b-zoomed')
+    // Space with a mouse drag moves the zoomed page, and plays nothing.
+    const playing = () => page.evaluate(() => window.__store.playing === true || !!document.querySelector('footer button.play[aria-label="Pause"], .transport button[aria-label="Pause"]'))
+    const at = () => page.evaluate(() => {
+      const h = document.querySelector('.pdfhost')
+      return { x: h.scrollLeft, y: h.scrollTop }
+    })
+    const pb = await page.locator('.pdfhost').boundingBox()
+    const mx = pb.x + pb.width / 2
+    const my = pb.y + pb.height / 2
+    await page.evaluate(() => document.querySelector('.pdfhost').scrollTo(0, 0))
+    const bar0 = await page.evaluate(() => window.__playingBar?.() ?? -1)
+    await page.keyboard.down('Space')
+    await page.mouse.move(mx, my)
+    await page.mouse.down()
+    await page.mouse.move(mx - 60, my - 80, { steps: 4 })
+    await page.mouse.up()
+    await page.keyboard.up('Space')
+    await page.waitForTimeout(150)
+    const moved = await at()
+    if (Math.abs(moved.x - 60) > 3 || Math.abs(moved.y - 80) > 3) throw new Error('space drag moved the page to ' + JSON.stringify(moved))
+    if (await playing()) throw new Error('a space drag started playback')
+    if ((await page.evaluate(() => window.__playingBar?.() ?? -1)) !== bar0) throw new Error('a space drag moved the play position')
+    // A plain Space still plays and pauses.
+    await page.keyboard.press('Space')
+    await page.waitForTimeout(200)
+    if (!(await playing())) throw new Error('Space alone did not play')
+    await page.keyboard.press('Space')
+    await page.waitForTimeout(200)
+    if (await playing()) throw new Error('Space alone did not pause')
+    await page.evaluate(() => document.querySelector('.pdfhost').scrollTo(0, 0))
     // The keys.
     await page.keyboard.press(`${mod}+Equal`)
     const w2 = await settle(w1, true)

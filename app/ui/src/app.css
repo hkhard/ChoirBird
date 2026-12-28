@@ -311,6 +311,17 @@ select {
 .zoombar .pct {
   min-width: 3.5rem;
 }
+/* VIEW-09: Space is held, so the page can be dragged. */
+.body.canpan .score.pdf,
+.body.canpan .score.pdf * {
+  cursor: grab;
+}
+.body.panning .score.pdf,
+.body.panning .score.pdf * {
+  cursor: grabbing;
+  user-select: none;
+  -webkit-user-select: none;
+}
 .score {
   flex: 1;
   position: relative;

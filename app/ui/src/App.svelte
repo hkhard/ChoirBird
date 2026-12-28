@@ -1425,13 +1425,61 @@
     node.addEventListener('wheel', wheel, { passive: false })
     node.addEventListener('gesturestart', gstart)
     node.addEventListener('gesturechange', gchange)
+    // Space with a mouse drag moves a page that is bigger than its pane,
+    // as in drawing programs. Caught first, so it is neither a page turn
+    // nor a tap on a bar.
+    let pan: { host: HTMLElement; x: number; y: number; left: number; top: number; id: number } | null = null
+    const pdown = (e: PointerEvent) => {
+      if (!spaceHeld || e.button !== 0) return
+      const host = (e.target as Element | null)?.closest?.('.score.pdf')?.querySelector<HTMLElement>('.pdfhost')
+      if (!host) return
+      e.preventDefault()
+      e.stopPropagation()
+      pan = { host, x: e.clientX, y: e.clientY, left: host.scrollLeft, top: host.scrollTop, id: e.pointerId }
+      spacePanned = true
+      panning = true
+      node.setPointerCapture?.(e.pointerId)
+    }
+    const pmove = (e: PointerEvent) => {
+      if (!pan || e.pointerId !== pan.id) return
+      e.stopPropagation()
+      pan.host.scrollTo({ left: pan.left - (e.clientX - pan.x), top: pan.top - (e.clientY - pan.y) })
+    }
+    const pup = (e: PointerEvent) => {
+      if (!pan || e.pointerId !== pan.id) return
+      e.stopPropagation()
+      pan = null
+      panning = false
+      node.releasePointerCapture?.(e.pointerId)
+      // The click that ends the drag is not a tap on a bar.
+      const eat = (c: Event) => (c.stopPropagation(), c.preventDefault())
+      node.addEventListener('click', eat, { capture: true, once: true })
+      setTimeout(() => node.removeEventListener('click', eat, { capture: true }), 0)
+    }
+    node.addEventListener('pointerdown', pdown, { capture: true })
+    node.addEventListener('pointermove', pmove, { capture: true })
+    node.addEventListener('pointerup', pup, { capture: true })
+    node.addEventListener('pointercancel', pup, { capture: true })
     return {
       destroy() {
         node.removeEventListener('wheel', wheel)
         node.removeEventListener('gesturestart', gstart)
         node.removeEventListener('gesturechange', gchange)
+        node.removeEventListener('pointerdown', pdown, { capture: true })
+        node.removeEventListener('pointermove', pmove, { capture: true })
+        node.removeEventListener('pointerup', pup, { capture: true })
+        node.removeEventListener('pointercancel', pup, { capture: true })
       },
     }
+  }
+  /** VIEW-09: Space is held (it may become a drag of the page). */
+  let spaceHeld = $state(false)
+  let spacePanned = false
+  let panning = $state(false)
+  /** Is the original page bigger than its pane right now? */
+  function pdfScrolls(): boolean {
+    const h = pdfPane?.querySelector('.pdfhost')
+    return !!h && (h.scrollWidth > h.clientWidth + 1 || h.scrollHeight > h.clientHeight + 1)
   }
   /** Ctrl/Cmd with + (also =), - and 0. */
   function zoomKey(e: KeyboardEvent): boolean {
@@ -1490,6 +1538,26 @@
     const target = e.target as HTMLElement | null
     if (target && ['INPUT', 'SELECT', 'TEXTAREA'].includes(target.tagName)) return
     if (zoomKey(e)) return
+    // VIEW-09: on a computer, Space over a page that scrolls waits for its
+    // release: with a mouse drag in between it moved the page, and without
+    // one it does what Space always does.
+    if (desktop && e.code === 'Space' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && (spaceHeld || pdfScrolls())) {
+      e.preventDefault()
+      if (!e.repeat && !spaceHeld) {
+        spaceHeld = true
+        spacePanned = false
+      }
+      return
+    }
+    runKey(e)
+  }
+  function onKeyUp(e: KeyboardEvent) {
+    if (e.code !== 'Space' || !spaceHeld) return
+    spaceHeld = false
+    if (!spacePanned && opened) runKey(e)
+  }
+  function runKey(e: KeyboardEvent) {
+    if (!opened) return
     // COND-22: the note editor takes its keys first.
     if (fullEditor) {
       const a = actionOf(keymap, e)
@@ -1513,6 +1581,8 @@
 
 <svelte:window
   onkeydown={onKey}
+  onkeyup={onKeyUp}
+  onblur={() => (spaceHeld = false)}
   onresize={() => {
     vw = window.innerWidth
     vh = window.innerHeight
@@ -1889,7 +1959,7 @@
     {/if}
 
     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-    <div class="body" onclickcapture={phoneTap} use:zoomGestures>
+    <div class="body" class:canpan={spaceHeld} class:panning onclickcapture={phoneTap} use:zoomGestures>
       <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
       {#if (view === 'pdf' || splitEdit) && opened.pdf_url}
         <div class="score pdf" class:side={splitEdit} class:gone={splitEdit && pdfShare === 0} bind:this={pdfPane} style:flex-grow={splitEdit ? pdfShare : null} use:swipe={{ enabled: swipeTurns && !(annotating && !performance), onswipe: swipePage, canturn: canSwipe, peek: (d) => pdfView?.peek(d) ?? null }}>
