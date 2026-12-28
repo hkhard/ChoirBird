@@ -278,6 +278,38 @@ select {
   display: flex;
   gap: 8px;
   min-height: 0;
+  position: relative;
+}
+/* VIEW-09: zoom, on a computer. Over the bottom of the page, out of the
+   way of the page number (right) and the side turn zones. */
+.zoombar {
+  position: absolute;
+  left: 50%;
+  bottom: 0.5rem;
+  transform: translateX(-50%);
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 0.125rem;
+  padding: 0.125rem;
+  border-radius: 999px;
+  /* Solid: it sits on the music, and its text must stay readable. */
+  background: var(--surface);
+  border: 1px solid var(--glass-border);
+  box-shadow: 0 0.125rem 0.5rem rgb(0 0 0 / 0.15);
+}
+.zoombar button {
+  min-width: 2rem;
+  height: 2rem;
+  padding: 0 0.5rem;
+  border: none;
+  background: transparent;
+  border-radius: 999px;
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+}
+.zoombar .pct {
+  min-width: 3.5rem;
 }
 .score {
   flex: 1;

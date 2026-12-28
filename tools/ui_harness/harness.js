@@ -3769,6 +3769,129 @@ const H = Number(process.env.H || 1133)
     if (!seen) throw new Error('playing system scrolled out of view')
   })
 
+  // VIEW-09: the checks, for one computer (`mod` is its command key).
+  const zoomChecks = async (page, mod, name) => {
+    const shot = async (n) => page.screenshot({ path: path.join(out, `${n}-${name}.png`) })
+    const bar = page.locator('.zoombar')
+    await bar.waitFor()
+    const pct = () => bar.locator('.pct').innerText()
+    const cw = () => page.evaluate(() => document.querySelector('.pdfhost canvas').getBoundingClientRect().width)
+    const settle = async (was, grow) => {
+      for (let i = 0; i < 40; i++) {
+        await page.waitForTimeout(100)
+        const w = await cw()
+        if (grow ? w > was * 1.1 : w < was / 1.1) return w
+      }
+      throw new Error(`page did not ${grow ? 'grow' : 'shrink'} from ${Math.round(was)} px`)
+    }
+    if ((await pct()) !== '100%') throw new Error('starts at ' + (await pct()))
+    const w0 = await cw()
+    // The button.
+    await bar.locator('button[aria-label="Zoom in"]').click()
+    const w1 = await settle(w0, true)
+    if ((await pct()) !== '125%') throw new Error('after one step ' + (await pct()))
+    if (Math.abs(w1 / w0 - 1.25) > 0.03) throw new Error(`page ${w1 / w0} times as wide, not 1.25`)
+    // A zoomed page scrolls sideways too, and nothing is cut off on the left.
+    const sc = await page.evaluate(() => {
+      const h = document.querySelector('.pdfhost')
+      h.scrollLeft = 0
+      const c = h.querySelector('canvas').getBoundingClientRect()
+      return { sw: h.scrollWidth, cw: h.clientWidth, left: c.left - h.getBoundingClientRect().left }
+    })
+    if (sc.sw <= sc.cw) throw new Error('zoomed page does not scroll sideways')
+    if (sc.left < -1) throw new Error('left edge of the zoomed page cannot be reached')
+    await shot('50b-zoomed')
+    // The keys.
+    await page.keyboard.press(`${mod}+Equal`)
+    const w2 = await settle(w1, true)
+    await page.keyboard.press(`${mod}+Minus`)
+    const w2b = await settle(w2, false)
+    // The Mac's Cmd key does the same.
+    await page.keyboard.press('Meta+Equal')
+    await settle(w2b, true)
+    await page.keyboard.press('Meta+Minus')
+    await settle(w2, false)
+    // Ctrl + wheel: what a trackpad pinch sends on Windows.
+    const hb = await page.locator('.pdfhost').boundingBox()
+    await page.mouse.move(hb.x + hb.width / 2, hb.y + hb.height / 2)
+    const w3 = await cw()
+    await page.keyboard.down('Control')
+    await page.mouse.wheel(0, -60)
+    await page.keyboard.up('Control')
+    await settle(w3, true)
+    // Back to the fitted page.
+    await page.keyboard.press(`${mod}+Digit0`)
+    for (let i = 0; i < 40 && Math.abs((await cw()) - w0) > 2; i++) await page.waitForTimeout(100)
+    if (Math.abs((await cw()) - w0) > 2) throw new Error(`reset gives ${await cw()} px, was ${w0}`)
+    if ((await pct()) !== '100%') throw new Error('after reset ' + (await pct()))
+    // The notation has its own zoom: bigger notes, laid out again.
+    await page.locator('.top button[aria-pressed]', { hasText: 'Notation' }).first().click()
+    await page.waitForSelector('.score svg g.note')
+    // The pane settles (the first layout is redone once it has its size).
+    await page.waitForTimeout(800)
+    const nh = () => page.evaluate(() => document.querySelector('.score svg g.staff').getBoundingClientRect().height)
+    const n0 = await nh()
+    await bar.locator('button[aria-label="Zoom in"]').click()
+    let n1 = n0
+    for (let i = 0; i < 50 && n1 < n0 * 1.1; i++) {
+      await page.waitForTimeout(100)
+      n1 = await nh()
+    }
+    if (n1 < n0 * 1.1) throw new Error(`staff ${n1} px after zoom, was ${n0}`)
+    // Still one whole page in the pane: no sideways overflow.
+    const fits = await page.evaluate(() => {
+      const s = document.querySelector('.score:not(.pdf)')
+      return s.querySelector('svg').getBoundingClientRect().width <= s.getBoundingClientRect().width + 1
+    })
+    if (!fits) throw new Error('zoomed notation is wider than its pane')
+    await shot('50c-zoomed-notation')
+    await bar.locator('button.pct').click()
+    for (let i = 0; i < 50 && Math.abs((await nh()) - n0) > 1; i++) await page.waitForTimeout(100)
+    if (Math.abs((await nh()) - n0) > 1) throw new Error(`notation zoom did not reset: staff ${await nh()} px, was ${n0}, zoomed ${n1}`)
+    await page.locator('.top button[aria-pressed]', { hasText: 'Original' }).first().click()
+    await page.waitForSelector('.pdfhost canvas')
+  }
+
+  await step('view_09 on a computer the page zooms: buttons, Ctrl/Cmd with + - 0, Ctrl with the wheel (pinch); the notation too; not on an iPad', async () => {
+    // An iPad pinches the page itself: no zoom buttons there.
+    if (await page.locator('.zoombar').count()) throw new Error('zoom buttons on an iPad')
+    // ConductorBird on Windows. (With a Mac's user agent the app asks for
+    // the PDF over cantor://, which the harness cannot serve; the Mac's
+    // Cmd key takes the same path as Ctrl and is tried here too.)
+    const computers = [
+      ['windows', 'Control', 'conductor', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Edg/131.0 Harness'],
+    ]
+    for (const [name, mod, edition, ua] of computers) {
+      const cx = await browser.newContext({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 1, hasTouch: false })
+      const p = await cx.newPage()
+      await p.addInitScript(([u, e]) => {
+        Object.defineProperty(navigator, 'userAgent', { get: () => u })
+        sessionStorage.setItem('__edition', e)
+      }, [ua, edition])
+      await require('./mock.js').setup(p, DIR)
+      try {
+        await p.goto(process.env.CANTOR_UI_URL || 'http://localhost:5173/')
+        await p.evaluate(() => {
+          localStorage.setItem('cantor.lang', 'en')
+          window.__store.hints = ['tour']
+        })
+        await p.reload()
+        await p.waitForSelector('ul.scores > li')
+        await p.locator('ul.scores > li', { hasText: 'Lacrymosa' }).first().locator('button.open').click()
+        await p.waitForSelector('.pdfhost canvas')
+        const h = p.locator('.readerhint button.primary')
+        if (await h.count()) await h.click()
+        await p.waitForTimeout(800)
+        await zoomChecks(p, mod, name)
+      } catch (e) {
+        await p.screenshot({ path: path.join(out, `fail-view_09-${name}.png`) }).catch(() => {})
+        throw new Error(`${name}: ${e.message}`)
+      } finally {
+        await cx.close()
+      }
+    }
+  })
+
   await step('perf_06 bar by bar: tapping right and left moves one bar', async () => {
     await page.click('.top button[aria-label="More"]')
     await page.check('label:has-text("Tap moves one bar") input')

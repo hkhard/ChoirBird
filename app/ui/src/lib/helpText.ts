@@ -79,7 +79,7 @@ function en(c: Ctx): Topic[] {
     {
       id: 'play',
       title: 'Reading and playing',
-      keywords: 'play read open mixer part voice instrument sound tempo loop count-in metronome transpose page turn pedal cursor',
+      keywords: 'play read open mixer part voice instrument sound tempo loop count-in metronome transpose page turn pedal cursor zoom bigger smaller pinch magnify',
       blocks: [
         { steps: [
           `${tap} a piece in the library to open it.`,
@@ -89,6 +89,7 @@ function en(c: Ctx): Topic[] {
         ] },
         { h: 'Practise a hard passage', p: 'Under the play controls: Tempo slows the music down without changing the pitch, Loop repeats bars you choose (tap the first bar, then the last), Count-in gives you a bar of clicks before it starts.' },
         { h: 'Pages', p: `Under More you choose Single, Two pages, Half page or Scroll, and whether a ${tap.toLowerCase()} turns a page or moves one bar. Page-turn pedals (AirTurn, PageFlip) work too: More, Pedal.` },
+        ...(touch ? [] : [{ h: 'Zoom', p: `Pinch on the trackpad, or hold ${c.platform === 'mac' ? '⌘' : 'Ctrl'} and scroll, to make the page bigger or smaller. ${c.platform === 'mac' ? '⌘' : 'Ctrl'} with + and − do the same, and with 0 the page fits the window again. The − 100% + buttons are at the bottom of the page. A zoomed original scrolls in all directions; the notation is laid out again with bigger notes.` }]),
         { h: 'Original or notation', p: 'Original shows the PDF as it is. Notation shows the notes newly drawn, with only the parts you choose and transposed if you like.' },
       ],
     },
@@ -419,7 +420,7 @@ function sv(c: Ctx): Topic[] {
     {
       id: 'play',
       title: 'Läsa och spela',
-      keywords: 'spela läs öppna mixer stämma instrument ljud tempo slinga loop inräkning metronom transponera bläddra pedal markör',
+      keywords: 'spela läs öppna mixer stämma instrument ljud tempo slinga loop inräkning metronom transponera bläddra pedal markör zoom zooma större mindre nyp förstora',
       blocks: [
         { steps: [
           `${tap} ett stycke i biblioteket för att öppna det.`,
@@ -429,6 +430,7 @@ function sv(c: Ctx): Topic[] {
         ] },
         { h: 'Öva ett svårt ställe', p: 'Vid uppspelningsknapparna: Tempo saktar ner utan att tonhöjden ändras, Slinga upprepar takter du väljer (tryck på första takten och sedan på sista), Inräkning ger en takt klick innan det börjar.' },
         { h: 'Sidor', p: 'Under Mer väljer du En sida, Två sidor, Halvsida eller Rulla, och om en tryckning bläddrar en sida eller flyttar en takt. Bläddringspedaler (AirTurn, PageFlip) fungerar också: Mer, Pedal.' },
+        ...(touch ? [] : [{ h: 'Zooma', p: `Nyp på styrplattan, eller håll ner ${c.platform === 'mac' ? '⌘' : 'Ctrl'} och rulla, för att göra sidan större eller mindre. ${c.platform === 'mac' ? '⌘' : 'Ctrl'} med + och − gör samma sak, och med 0 passar sidan fönstret igen. Knapparna − 100% + finns längst ner på sidan. Ett zoomat original rullar åt alla håll; notbilden ritas om med större noter.` }]),
         { h: 'Original eller notbild', p: 'Original visar PDF:en som den är. Notbild visar noterna nyritade, med bara de stämmor du väljer och transponerade om du vill.' },
       ],
     },

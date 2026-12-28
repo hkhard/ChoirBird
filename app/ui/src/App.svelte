@@ -9,7 +9,7 @@
   import VoicePanel from './lib/VoicePanel.svelte'
   import InstrumentPicker from './lib/InstrumentPicker.svelte'
   import { scoreFileUrl, type PageMode } from './lib/pdf'
-  import { t, i18n, exportFormats, type Key } from './lib/i18n.svelte'
+  import { t, i18n, exportFormats, desktop, type Key } from './lib/i18n.svelte'
   import { ask } from './lib/prompts.svelte'
   import Dialog from './lib/Dialog.svelte'
   import StaffDialog from './lib/StaffDialog.svelte'
@@ -368,7 +368,7 @@
     if (seq !== openSeq || !opened) return
     const w = scoreEl?.clientWidth ?? Math.max(600, window.innerWidth - (mixerOpen ? 320 : 0))
     const h = scoreEl?.clientHeight ?? Math.max(600, window.innerHeight - 140)
-    const eng = await engrave(notationXml(o.musicxml), w, h)
+    const eng = await engrave(notationXml(o.musicxml), w, h, noteZoom)
     if (seq !== openSeq) return
     // The audio was rebuilt: put the mixer and tempo back on it.
     strips.forEach((st, c) => {
@@ -715,7 +715,7 @@
     else {
       const w = Math.max(600, window.innerWidth - (mixerOpen ? 320 : 0))
       const h2 = Math.max(600, window.innerHeight - 140)
-      engraved = await engrave(notationXml(), w, h2)
+      engraved = await engrave(notationXml(), w, h2, noteZoom)
     }
   }
 
@@ -964,7 +964,7 @@
       const w = scoreEl?.clientWidth ?? Math.max(600, window.innerWidth - (mixerOpen ? 320 : 0))
       const h = scoreEl?.clientHeight ?? Math.max(600, window.innerHeight - 140)
       const tEngrave = globalThis.performance.now()
-      engraved = await engrave(notationXml(), w, h)
+      engraved = await engrave(notationXml(), w, h, noteZoom)
       api.perfMark(`engrave ${entry.title} (${engraved.pages} pages, ${opened.measures.length} bars)`, globalThis.performance.now() - tEngrave).catch(() => {})
       lastSize = `${w}x${h}`
       page = 1
@@ -1284,7 +1284,7 @@
     const key = `${w}x${h}`
     if (key === lastSize || w < 200) return
     lastSize = key
-    engraved = await engrave(notationXml(), w, h)
+    engraved = await engrave(notationXml(), w, h, noteZoom)
     const loc = engraved.measurePage.get(currentMeasure >= 0 ? currentMeasure : 0)
     page = loc?.page ?? 1
     svg = engraved.render(page)
@@ -1353,6 +1353,96 @@
   let pdfView: { turn: (d: number) => void; turnPage: (d: number) => void; goto: (p: number) => void; pageInfo: () => { page: number; pages: number }; peek: (d: number) => ReturnType<NonNullable<import('./lib/swipe').SwipeOpts['peek']>> } | undefined = $state()
   /** PERF-07: shown PDF page and count (for the performance bar). */
   let pdfPage = $state({ page: 1, pages: 1 })
+
+  // VIEW-09: zoom on a computer (an iPad pinches the page itself). The
+  // original page and the notation each have their own: the page is drawn
+  // bigger and scrolls, the notation is laid out again with bigger notes.
+  const ZOOM_STEP = 1.25
+  const zoomMod = /Macintosh/.test(navigator.userAgent) ? '⌘' : 'Ctrl+'
+  const ZOOM_MAX = { pdf: 4, note: 3 }
+  const ZOOM_MIN = 0.5
+  let pdfZoom = $state(1)
+  let noteZoom = $state(1)
+  /** What the page is drawn at: follows `pdfZoom` once a pinch pauses. */
+  let pdfZoomDrawn = $state(1)
+  let zoomTimer = 0
+  type ZoomPane = 'pdf' | 'note'
+  /** The pane the buttons and keys zoom: the one being read or edited. */
+  const zoomPane = $derived<ZoomPane>(view === 'pdf' && !splitEdit && opened?.pdf_url ? 'pdf' : 'note')
+  const zoomNow = $derived(zoomPane === 'pdf' ? pdfZoom : noteZoom)
+  function setZoom(pane: ZoomPane, z: number) {
+    z = Math.round(Math.min(ZOOM_MAX[pane], Math.max(ZOOM_MIN, z)) * 100) / 100
+    if (Math.abs(z - 1) < 0.03) z = 1
+    clearTimeout(zoomTimer)
+    if (pane === 'pdf') {
+      if (z === pdfZoom) return
+      pdfZoom = z
+      zoomTimer = setTimeout(() => (pdfZoomDrawn = z), 60) as unknown as number
+    } else {
+      if (z === noteZoom) return
+      noteZoom = z
+      zoomTimer = setTimeout(() => {
+        lastSize = ''
+        relayout()
+      }, 120) as unknown as number
+    }
+  }
+  /** One step on the 25 % ladder (100, 125, 156, ...). */
+  function zoomStep(pane: ZoomPane, d: number) {
+    const z = pane === 'pdf' ? pdfZoom : noteZoom
+    const n = Math.round(Math.log(z) / Math.log(ZOOM_STEP)) + d
+    setZoom(pane, Math.pow(ZOOM_STEP, n))
+  }
+  function paneOf(e: Event): ZoomPane | null {
+    const el = (e.target as Element | null)?.closest?.('.score')
+    return el ? (el.classList.contains('pdf') ? 'pdf' : 'note') : null
+  }
+  /** Ctrl/Cmd with the wheel, which is also what a trackpad pinch sends in
+   *  WebView2; WKWebView on the Mac sends gesture events instead. */
+  function zoomGestures(node: HTMLElement) {
+    if (!desktop) return
+    const wheel = (e: WheelEvent) => {
+      if (!(e.ctrlKey || e.metaKey)) return
+      const pane = paneOf(e)
+      if (!pane) return
+      e.preventDefault()
+      const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY
+      setZoom(pane, (pane === 'pdf' ? pdfZoom : noteZoom) * Math.exp(-dy * 0.01))
+    }
+    let from = 1
+    const gstart = (e: Event) => {
+      const pane = paneOf(e)
+      if (!pane) return
+      e.preventDefault()
+      from = pane === 'pdf' ? pdfZoom : noteZoom
+    }
+    const gchange = (e: Event) => {
+      const pane = paneOf(e)
+      if (!pane) return
+      e.preventDefault()
+      setZoom(pane, from * ((e as Event & { scale?: number }).scale ?? 1))
+    }
+    node.addEventListener('wheel', wheel, { passive: false })
+    node.addEventListener('gesturestart', gstart)
+    node.addEventListener('gesturechange', gchange)
+    return {
+      destroy() {
+        node.removeEventListener('wheel', wheel)
+        node.removeEventListener('gesturestart', gstart)
+        node.removeEventListener('gesturechange', gchange)
+      },
+    }
+  }
+  /** Ctrl/Cmd with + (also =), - and 0. */
+  function zoomKey(e: KeyboardEvent): boolean {
+    if (!desktop || !(e.ctrlKey || e.metaKey) || e.altKey) return false
+    const d = e.key === '+' || e.key === '=' ? 1 : e.key === '-' || e.key === '_' ? -1 : e.key === '0' ? 0 : null
+    if (d === null) return false
+    e.preventDefault()
+    if (d === 0) setZoom(zoomPane, 1)
+    else zoomStep(zoomPane, d)
+    return true
+  }
   /** The page and count of whichever view is showing. */
   let shownPage = $derived(view === 'pdf' && opened?.pdf_url ? pdfPage : { page, pages: engraved?.pages ?? 1 })
   /** Score items of the open setlist, in order: [item index, title]. */
@@ -1399,6 +1489,7 @@
     if (!opened) return
     const target = e.target as HTMLElement | null
     if (target && ['INPUT', 'SELECT', 'TEXTAREA'].includes(target.tagName)) return
+    if (zoomKey(e)) return
     // COND-22: the note editor takes its keys first.
     if (fullEditor) {
       const a = actionOf(keymap, e)
@@ -1798,7 +1889,7 @@
     {/if}
 
     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-    <div class="body" onclickcapture={phoneTap}>
+    <div class="body" onclickcapture={phoneTap} use:zoomGestures>
       <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
       {#if (view === 'pdf' || splitEdit) && opened.pdf_url}
         <div class="score pdf" class:side={splitEdit} class:gone={splitEdit && pdfShare === 0} bind:this={pdfPane} style:flex-grow={splitEdit ? pdfShare : null} use:swipe={{ enabled: swipeTurns && !(annotating && !performance), onswipe: swipePage, canturn: canSwipe, peek: (d) => pdfView?.peek(d) ?? null }}>
@@ -1820,6 +1911,7 @@
             onedit={annEdit}
             onside={barTaps ? stepBar : null}
             onpage={(p, n) => (pdfPage = { page: p, pages: n })}
+            zoom={pdfZoomDrawn}
           />
         </div>
       {/if}
@@ -1876,6 +1968,15 @@
           <button class="pageturn right" onclick={(e) => { e.stopPropagation(); turn(1) }} aria-label={t('read.next')}></button>
         {/if}
       </div>
+      {/if}
+
+      {#if desktop && !phone && !performance}
+        <!-- VIEW-09 -->
+        <div class="zoombar" role="group" aria-label={t('zoom.group')}>
+          <button class="icon" onclick={() => zoomStep(zoomPane, -1)} disabled={zoomNow <= ZOOM_MIN} aria-label={t('zoom.out')} title="{t('zoom.out')} ({zoomMod}−)">−</button>
+          <button class="pct" onclick={() => setZoom(zoomPane, 1)} aria-label={t('zoom.reset', { n: Math.round(zoomNow * 100) })} title="{t('zoom.fit')} ({zoomMod}0)">{Math.round(zoomNow * 100)}%</button>
+          <button class="icon" onclick={() => zoomStep(zoomPane, 1)} disabled={zoomNow >= ZOOM_MAX[zoomPane]} aria-label={t('zoom.in')} title="{t('zoom.in')} ({zoomMod}+)">+</button>
+        </div>
       {/if}
 
       {#if (phone ? sheetOpen : mixerOpen) && opened.channels.length}

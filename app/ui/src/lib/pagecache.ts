@@ -49,10 +49,16 @@ function recolour(c: HTMLCanvasElement, bg: number[], fg: number[]) {
   ctx.putImageData(img, 0, 0)
 }
 
+/** Longest side of a page bitmap in device pixels. A zoomed page (VIEW-09)
+ * on a 2x screen would otherwise pass what a canvas can hold. */
+const MAX_SIDE = 8192
+
 async function render(doc: PDFDocumentProxy, n: number, w: number, h: number, dpr: number): Promise<Rendered | null> {
   const page = await doc.getPage(n)
   const base = page.getViewport({ scale: 1 })
   const scale = h > 0 ? Math.min(w / base.width, h / base.height) : w / base.width
+  const side = Math.max(base.width, base.height) * scale * dpr
+  if (side > MAX_SIDE) dpr *= MAX_SIDE / side
   const vp = page.getViewport({ scale: scale * dpr })
   const off = document.createElement('canvas')
   off.width = Math.floor(vp.width)

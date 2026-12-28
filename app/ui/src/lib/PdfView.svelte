@@ -36,6 +36,9 @@
     onside?: ((d: number) => void) | null
     /** PERF-07: the shown page and page count, whenever they change. */
     onpage?: (page: number, pages: number) => void
+    /** VIEW-09: 1 = the page as the mode fits it; above 1 the pane scrolls
+     * both ways. */
+    zoom?: number
   }
   let {
     url,
@@ -53,6 +56,7 @@
     onedit = () => {},
     onside = null,
     onpage = () => {},
+    zoom = 1,
     label,
   }: Props = $props()
 
@@ -128,7 +132,7 @@
   $effect(() => {
     if (!doc || box.w <= 0 || mode === 'scroll') return
     const d = doc
-    const [w, h] = fitWidth ? [box.w - 8, fitH] : twoUp ? [box.w / 2 - 6, box.h] : [box.w, box.h]
+    const [w, h] = (fitWidth ? [box.w - 8, fitH] : twoUp ? [box.w / 2 - 6, box.h] : [box.w, box.h]).map((v) => v * zoom)
     const near = twoUp ? [page + 2, page + 3, page - 2, page - 1] : [page + 1, page - 1, page + 2]
     const todo = near.filter((p) => p >= 1 && p <= pages)
     untrack(() => prefetch(d, todo, w, h))
@@ -182,6 +186,27 @@
     const h = host
     // Wait for the canvas to get its size.
     const go = () => (el.clientHeight > 40 ? h.scrollTo({ top: firstSystemTop(page) }) : requestAnimationFrame(go))
+    requestAnimationFrame(go)
+  })
+
+  // VIEW-09: a zoom keeps the middle of what is shown in the middle. The
+  // page gets its new size when its bitmap is ready, so wait for that.
+  let zoomedAt = 1
+  $effect(() => {
+    const z = zoom
+    const h = host
+    if (z === zoomedAt || !h) return
+    const k = z / zoomedAt
+    zoomedAt = z
+    const cx = h.scrollLeft + h.clientWidth / 2
+    const cy = h.scrollTop + h.clientHeight / 2
+    const sw = h.scrollWidth
+    const sh = h.scrollHeight
+    let n = 0
+    const go = () => {
+      if (h.scrollWidth === sw && h.scrollHeight === sh && n++ < 120) return void requestAnimationFrame(go)
+      h.scrollTo({ left: cx * k - h.clientWidth / 2, top: cy * k - h.clientHeight / 2 })
+    }
     requestAnimationFrame(go)
   })
 
@@ -307,6 +332,7 @@
 <div
   class="pdfhost"
   class:scroll={mode === 'scroll' || fitWidth}
+  class:zoomed={zoom > 1}
   bind:this={host}
   role={label ? 'region' : undefined}
   aria-label={label}
@@ -318,27 +344,27 @@
   {#if doc && box.w > 0}
     {#if fitWidth}
       <div class="column">
-        <PdfPage {doc} n={page} fitW={box.w - 8} {fitH} {...common} bind:el={fitEl} />
+        <PdfPage {doc} n={page} fitW={(box.w - 8) * zoom} fitH={fitH * zoom} {...common} bind:el={fitEl} />
       </div>
     {:else if mode === 'scroll'}
       <div class="column">
         {#each Array.from({ length: pages }, (_, i) => i + 1) as n (n)}
-          <PdfPage {doc} {n} fitW={Math.min(box.w - 16, 1400)} fitH={0} {...common} bind:el={pageEls[n - 1]} />
+          <PdfPage {doc} {n} fitW={Math.min(box.w - 16, 1400) * zoom} fitH={0} {...common} bind:el={pageEls[n - 1]} />
         {/each}
       </div>
     {:else if twoUp}
       <div class="spread">
-        <PdfPage {doc} n={page} fitW={box.w / 2 - 6} fitH={box.h} {...common} />
+        <PdfPage {doc} n={page} fitW={(box.w / 2 - 6) * zoom} fitH={box.h * zoom} {...common} />
         {#if page + 1 <= pages}
-          <PdfPage {doc} n={page + 1} fitW={box.w / 2 - 6} fitH={box.h} {...common} />
+          <PdfPage {doc} n={page + 1} fitW={(box.w / 2 - 6) * zoom} fitH={box.h * zoom} {...common} />
         {/if}
       </div>
     {:else}
       <div class="stack">
-        <PdfPage {doc} n={page} fitW={box.w} fitH={box.h} {...common} />
+        <PdfPage {doc} n={page} fitW={box.w * zoom} fitH={box.h * zoom} {...common} />
         {#if mode === 'half' && half && page + 1 <= pages}
           <div class="halfover">
-            <PdfPage {doc} n={page + 1} fitW={box.w} fitH={box.h} {...common} clip="inset(0 0 50% 0)" />
+            <PdfPage {doc} n={page + 1} fitW={box.w * zoom} fitH={box.h * zoom} {...common} clip="inset(0 0 50% 0)" />
             <div class="halfline"></div>
           </div>
         {/if}
@@ -385,6 +411,20 @@
     display: block;
     overflow-y: auto;
     -webkit-overflow-scrolling: touch;
+  }
+  /* VIEW-09: a zoomed page scrolls both ways. Auto margins centre it while
+     it fits and let every edge be reached once it does not. */
+  .pdfhost.zoomed {
+    display: flex;
+    align-items: flex-start;
+    justify-content: flex-start;
+    overflow: auto;
+  }
+  .pdfhost.zoomed > .column,
+  .pdfhost.zoomed > .spread,
+  .pdfhost.zoomed > .stack {
+    margin: auto;
+    flex-shrink: 0;
   }
   .column {
     display: flex;
