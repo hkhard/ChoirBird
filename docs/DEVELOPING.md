@@ -249,7 +249,11 @@ to get the exact source. Before handing out a build:
    in `docs/store/testflight.md`.
 
 First upload: ChoirBird 0.2.0 (build 0.2.0.110, tag `v0.2.0`), 2026-11-23,
-"Upload succeeded". Latest: ChoirBird 1.2.11 (build 406, tag `v1.2.11`, `HOMR=1`), 2026-12-28,
+"Upload succeeded". Latest: ChoirBird 1.2.12 (build 412, tag `v1.2.12`, `HOMR=1`), 2026-12-29,
+with the API key: the same code as 1.2.11 on iPad and iPhone (zoom is for computers only). App Store
+version 1.2.12 was made through the API with What's New in sv and en and this build attached,
+state "Prepare for Submission", manual release, not sent for review. Note: the API build
+number is the full `1.2.12.412`, so filter on that, not on `412`. Before that: ChoirBird 1.2.11 (build 406, tag `v1.2.11`, `HOMR=1`), 2026-12-28,
 with the API key: a part's instrument is changed from its mixer row. Before that: ChoirBird 1.2.10 (build 403, tag `v1.2.10`, `HOMR=1`), 2026-12-27,
 with the API key: note reading no longer runs out of memory. Building both
 stores from one worktree: run `git restore app/src-tauri/gen/apple` between
