@@ -126,14 +126,15 @@ npx cf d1 query 2a608421-06f6-4109-96ff-53476e824cdb \
   this one). A universal build (`--target universal-apple-darwin`, with
   ONNX Runtime for both) would serve both; the clearinghouse already
   offers a `universal` row to either.
-- **Plesk and large files:** the Plesk git remote refuses the push
+- **Plesk and large files:** the Plesk git remote first refused the push
   (2026-12-29, ConductorBird 1.2.12, 171 MB: `HTTP 413`, before anything
-  reached the site). Until the limit is raised in Plesk (Domains >
+  reached the site). The owner then raised the limit in Plesk (Domains >
   nikielhard.se > Apache & nginx Settings > Additional nginx directives:
-  `client_max_body_size 512m;`) nothing can be published this way. Key
-  based SSH to the site is denied. After a refused push, take the commit
-  back in the site repo (`git reset --soft HEAD~1`, unstage and remove the
-  two files), or the site's next push fails the same way.
+  `client_max_body_size 512m;`; it took effect within 30 minutes) and the
+  push went through. Key based SSH to the site is denied. After a refused
+  push, take the commit back in the site repo (`git reset --soft HEAD~1`,
+  unstage and remove the two files), or the site's next push fails the
+  same way.
 - **`cf` login:** `cf` was not logged in on 2026-12-29 and needs Node
   22.19 or newer (`/opt/homebrew/bin/node` is). The stored `wrangler` login
   can read and write the same table:
