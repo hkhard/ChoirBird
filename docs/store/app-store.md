@@ -186,13 +186,17 @@ ChoirBird is free software under the GNU AGPL-3.0. The source code of every vers
 For iPad and iPhone, in English and Swedish.
 ```
 
-**What's New in This Version** (4000):
+**What's New in This Version** (4000; for 1.2.12, the first update after 1.0.0):
 
 ```
-The first App Store release of ChoirBird.
-• Read the notes from a PDF, on your device.
-• Repeats, first and second endings, D.S. al Coda and Coda play as written.
-• Tied and slurred notes on the same pitch are held as one note.
+A big update since the first release.
+• Join your choir: tap Choir and use the conductor's invitation code, link or QR code, or a shared Dropbox or Google Drive folder.
+• Setlists from your conductor come straight from the conductor's computer or from others in the choir, not from a server. Renames and deletions follow along, and your annotations stay.
+• Change what a part plays as: tap the instrument under the part's name in the Mixer.
+• "Read the notes" reads PDFs and scans more accurately, reads a picture of an open book as two pages, and no longer closes the app on long scans.
+• Help in the app, with search, and a short introduction the first time you open it.
+• Add scores from inside a setlist, rename setlists, and choose what happens to the scores when you delete one.
+• Tap the top of the screen to scroll back to the start.
 ```
 
 ### Swedish
@@ -262,13 +266,17 @@ ChoirBird är fri programvara under GNU AGPL-3.0. Källkoden för varje version 
 För iPad och iPhone, på svenska och engelska.
 ```
 
-**Nyheter i den här versionen** (4000):
+**Nyheter i den här versionen** (4000; för 1.2.12, den första uppdateringen efter 1.0.0):
 
 ```
-ChoirBirds första version på App Store.
-• Läs in noterna ur en PDF, direkt på enheten.
-• Repriser, volta (1. och 2. gång), D.S. al Coda och Coda spelas som de är skrivna.
-• Bundna noter och legatobågar på samma ton hålls ut som en ton.
+En stor uppdatering sedan första versionen.
+• Gå med i din kör: tryck på Kör och använd dirigentens inbjudningskod, länk eller QR-kod, eller en delad mapp i Dropbox eller Google Drive.
+• Setlistor från dirigenten kommer direkt från dirigentens dator eller från andra i kören, inte från en server. Namnbyten och borttagningar följer med, och dina anteckningar finns kvar.
+• Byt instrument på en stämma: tryck på instrumentet under stämmans namn i Mixern.
+• "Läs in noterna" läser PDF:er och skanningar säkrare, läser en bild av en uppslagen bok som två sidor och stänger inte längre appen på långa skanningar.
+• Hjälp i appen, med sökning, och en kort introduktion första gången du öppnar den.
+• Lägg till noter inifrån en setlist, byt namn på setlistor och välj vad som händer med noterna när du tar bort en.
+• Tryck högst upp på skärmen för att rulla tillbaka till början.
 ```
 
 ## App Review information

@@ -80,6 +80,20 @@ Mozart's Lacrymosa is included so you can try it straight away.
 
 ChoirBird is free software (GNU AGPL-3.0). The source is linked in About ChoirBird › Licence.
 
+## What to Test (build 1.2.12)
+
+Svenska:
+• Den här versionen är kandidaten för App Store. På iPhone och iPad fungerar den som 1.2.11.
+• Allt från 1.2.11 finns med: byt instrument på en stämma i Mixern, och "Läs in noterna" klarar långa skanningar.
+• Prova det du brukar göra före en repetition: öppna en setlist från kören, spela din stämma, bläddra, anteckna. Fungerar något sämre än förut?
+• Berätta vad som var svårt, gick fel eller saknas (skärmbild i TestFlight).
+
+English:
+• This build is the candidate for the App Store. On iPhone and iPad it works like 1.2.11.
+• Everything from 1.2.11 is included: change a part's instrument in the Mixer, and "Read the notes" handles long scans.
+• Try what you usually do before a rehearsal: open a setlist from the choir, play your part, turn pages, annotate. Does anything work worse than before?
+• Tell us what was hard, went wrong or is missing (screenshot in TestFlight).
+
 ## What to Test (build 1.2.11)
 
 Svenska:
