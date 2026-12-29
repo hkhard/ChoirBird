@@ -139,6 +139,9 @@ npx cf d1 query 2a608421-06f6-4109-96ff-53476e824cdb \
   22.19 or newer (`/opt/homebrew/bin/node` is). The stored `wrangler` login
   can read and write the same table:
   `npx --no-install wrangler d1 execute choirbird-clearinghouse --remote --command "..."`.
-- **The download buttons** on the ChoirBird and ConductorBird pages still
-  say the Mac version is coming soon. `downloads/<app>/latest.json` names
-  the newest file for it.
+- **The download buttons:** the ConductorBird page has "Download for Mac"
+  (en and se, site commit `202dab6`, 2026-12-29). It points at the 1.2.12
+  file and a small script moves it to whatever
+  `downloads/conductorbird/latest.json` names, so it follows the next
+  release by itself. The ChoirBird page still says the Mac version is
+  coming soon, since ChoirBird for Mac has not been released.
