@@ -97,6 +97,9 @@ Status 2026-12-13:
   that is fixed, not refused. The listing texts now name ChoirBird only as
   a Microsoft Store app (it is listed there); paste them and resubmit with
   the capability request kept.
+- ChoirBird, 2026-12-31: the product owner uploaded package 1.2.12.0
+  (x64 + arm64, CI run 52404077998, tag `v1.2.12`) in Partner Center and
+  sent it in. **Waiting for Microsoft's certification.**
 - Tip: if Packages stays on "Analyzing package" for many minutes, reload
   the page. The upload was already done and Save became active.
 
