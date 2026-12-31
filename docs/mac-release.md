@@ -126,6 +126,13 @@ npx cf d1 query 2a608421-06f6-4109-96ff-53476e824cdb \
   this one). A universal build (`--target universal-apple-darwin`, with
   ONNX Runtime for both) would serve both; the clearinghouse already
   offers a `universal` row to either.
+- **Page text changes need a new cache prefix:** the site's page cache
+  (Grav `advanced-pagecache`) keeps a page for a week and skips only
+  addresses with a query. On 2026-12-31 the plain addresses still showed
+  the old ConductorBird page (no Mac download) two days after the push.
+  After changing a page, raise `cache.prefix` in the site's
+  `user/config/system.yaml` (g10 to g11 that day) and push. Check the live
+  page on its plain address, without `?v=...`.
 - **Plesk and large files:** the Plesk git remote first refused the push
   (2026-12-29, ConductorBird 1.2.12, 171 MB: `HTTP 413`, before anything
   reached the site). The owner then raised the limit in Plesk (Domains >
