@@ -115,6 +115,21 @@ fn keeps_data_where_the_installer_app_keeps_it(e: Edition) {
     assert!(m.contains("MinVersion=\"10.0.19041.0\""));
 }
 
+/// ConductorBird's register holds choir members' personal data. Microsoft
+/// refused `unvirtualizedResources` for it (certification 10.6.3,
+/// 2026-12-31): data must not be left behind by an uninstall. So Windows
+/// keeps the data in the package's own folder and removes it with the app.
+fn lets_windows_keep_the_data_in_the_package(e: Edition) {
+    let m = manifest(e);
+    assert!(!m.contains("FileSystemWriteVirtualization"));
+    assert!(!m.contains("RegistryWriteVirtualization"));
+    // Checked on the element itself: the comment may name the capability.
+    assert!(!m.contains("Name=\"unvirtualizedResources\""));
+    assert!(!m.contains("xmlns:desktop6"));
+    // The only restricted capability left is the one a Win32 app needs.
+    assert_eq!(m.matches("<rescap:Capability ").count(), 1);
+}
+
 fn declares_the_link_schemes(e: Edition) {
     let c = conf(e);
     let schemes = c["plugins"]["deep-link"]["desktop"]["schemes"]
@@ -214,8 +229,8 @@ fn cond_24_msix_starts_the_conductor_exe_as_a_full_trust_app() {
 }
 
 #[test]
-fn cond_24_msix_keeps_data_where_the_installer_app_keeps_it() {
-    keeps_data_where_the_installer_app_keeps_it(CONDUCTOR);
+fn cond_24_msix_lets_windows_keep_the_data_in_the_package() {
+    lets_windows_keep_the_data_in_the_package(CONDUCTOR);
 }
 
 #[test]

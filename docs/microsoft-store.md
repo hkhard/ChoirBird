@@ -35,11 +35,14 @@ and `tools/msix/bundle.ps1`; the package must match them exactly.
   Store submission needs a higher version than the last, so bump
   `tauri.conf.json` (and tag) before packing a new submission. (Up to
   0.1.100.0 the third part was the CI run number.)
-- The app's data stays in the real `%APPDATA%\se.nikielhard.conductorbird`
-  (file system write virtualization off, capability
-  `unvirtualizedResources`): the same folder the NSIS installer's app uses,
-  so a conductor who moves from the installer to the Store keeps the
-  register, and uninstalling does not delete it.
+- The Store app's data is in the package's own folder (write virtualization
+  on, the Windows default; no `unvirtualizedResources`), and Windows removes
+  it when the app is uninstalled. Microsoft refused the capability on
+  2026-12-31 (10.6.3) because the register holds choir members' personal
+  data. The NSIS installer's app still uses the real
+  `%APPDATA%\se.nikielhard.conductorbird`; a conductor moves between the two
+  with a backup file or the synced library folder. The help text warns
+  about the uninstall. ChoirBird still has the capability (approved).
 - Private scores in `app/src-tauri/resources/scores` are never packed.
 
 ## Test install on a Windows PC or VM
@@ -65,10 +68,9 @@ Remove with `Get-AppxPackage HansKstelHrd.ConductorBird | Remove-AppxPackage`.
 4. Packages: upload `ConductorBird.msixbundle`.
 5. Restricted capabilities, explain in "Submission options > Notes for
    certification":
-   - `runFullTrust`: a desktop (Win32) app built with Tauri.
-   - `unvirtualizedResources`: the app keeps the conductor's member
-     register and library in `%APPDATA%`, shared with the same app
-     installed from our own installer, and must not lose it on uninstall.
+   - `runFullTrust`: a desktop (Win32) app built with Tauri. It is the
+     only restricted capability; say that `unvirtualizedResources` is
+     withdrawn (the text is in the listing file).
 6. Store listing in Swedish and English: the texts, certification notes
    and screenshots are in `docs/store/microsoft-store-listing.md`. Privacy
    policy `https://nikielhard.se/en/conductorbird/privacy` (live since
@@ -97,6 +99,11 @@ Status 2026-12-13:
   that is fixed, not refused. The listing texts now name ChoirBird only as
   a Microsoft Store app (it is listed there); paste them and resubmit with
   the capability request kept.
+- ConductorBird, 2026-12-31: certification failed again, 10.6.3 only: the
+  request for `unvirtualizedResources` was denied (personal data left
+  behind after an uninstall; no answers on what was virtualized). Decision
+  by the product owner the same day: remove the capability. Resubmit with
+  the new package and the new certification notes.
 - ChoirBird, 2026-12-31: the product owner uploaded package 1.2.12.0
   (x64 + arm64, CI run 52404077998, tag `v1.2.12`) in Partner Center and
   sent it in. **Waiting for Microsoft's certification.**

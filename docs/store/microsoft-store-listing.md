@@ -250,9 +250,9 @@ Payments: the conductor plan (EUR 9.95 a month or EUR 95 a year, tax included) i
 
 Restricted capabilities:
 - runFullTrust: ConductorBird is a full-trust desktop (Win32) app packaged as MSIX.
-- unvirtualizedResources: the conductor's library and member register live in %APPDATA%\se.nikielhard.conductorbird. With write virtualization on, Windows would delete them when the app is uninstalled, and the conductor would lose their choir's register. Conductors who already use our own installer's version also keep the same data when they move to the Store version.
+- The earlier request for unvirtualizedResources is withdrawn (certification report of 2026-12-31, 10.6.3). This package does not declare it. File system and registry write virtualization are both left on, the Windows default: the manifest has no FileSystemWriteVirtualization or RegistryWriteVirtualization element.
 
-Personal data: the member register (names and contact details of the conductor's choir members) is stored only on the conductor's own computers and in a private folder they choose. It is never sent to our server.
+Personal data: the member register (names and contact details of the conductor's choir members) is stored only on the conductor's own computer, inside the package's own data folder, and in a private folder they choose if they turn on folder sync. It is never sent to our server. Deleting: each person is deleted from the register in the app (Conductor > Member Register). Uninstalling the app removes the package's data folder, so the library and the register are removed with it; nothing is left behind. The privacy policy describes this: https://nikielhard.se/en/conductorbird/privacy
 ```
 
 ### English (en-us)

@@ -220,6 +220,7 @@ function backupEn(c: Ctx): Topic {
         'Restoring replaces the library. What was there before is kept aside, not deleted.',
       ] },
       c.platform === 'android' ? { tip: 'On Android your library is deleted with the app. The app reminds you to back up when you have scores of your own and no recent backup.' } : {},
+      c.platform === 'windows' && c.conductor ? { tip: 'Installed from the Microsoft Store: uninstalling the app also removes the library and the member register from this computer. Make a backup first if you want to keep them.' } : {},
     ],
   }
 }
@@ -561,6 +562,7 @@ function backupSv(c: Ctx): Topic {
         'Återställningen ersätter biblioteket. Det som fanns innan sparas undan, det raderas inte.',
       ] },
       c.platform === 'android' ? { tip: 'På Android raderas biblioteket med appen. Appen påminner dig om att säkerhetskopiera när du har egna noter och ingen ny säkerhetskopia.' } : {},
+      c.platform === 'windows' && c.conductor ? { tip: 'Installerad från Microsoft Store: när du avinstallerar appen tas också biblioteket och medlemsregistret bort från den här datorn. Säkerhetskopiera först om du vill ha dem kvar.' } : {},
     ],
   }
 }

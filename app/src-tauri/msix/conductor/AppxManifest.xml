@@ -4,23 +4,23 @@
   tools/msix/pack.ps1 fills the @...@ fields; the identity comes from
   Partner Center (Product identity) and must match it exactly.
 
-  File system write virtualization is off, so the app keeps its data in the
-  real %APPDATA%\se.nikielhard.conductorbird, the same folder the NSIS
-  installer's app uses: the register carries over between the two, and an
-  uninstall does not delete the conductor's register.
+  Windows keeps the app's data in the package's own folder and removes it
+  when the app is uninstalled. The register holds choir members' personal
+  data, and Microsoft refused the capability unvirtualizedResources for it
+  (certification 10.6.3, 2026-12-31). The NSIS installer's app keeps its
+  data in the real %APPDATA%\se.nikielhard.conductorbird, so moving between
+  the two is done with a backup file or the synced library folder.
 -->
 <Package
   xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
   xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
-  xmlns:desktop6="http://schemas.microsoft.com/appx/manifest/desktop/windows10/6"
   xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
-  IgnorableNamespaces="uap desktop6 rescap">
+  IgnorableNamespaces="uap rescap">
   <Identity Name="@IDENTITY_NAME@" Publisher="@PUBLISHER@" Version="@VERSION@" ProcessorArchitecture="@ARCH@" />
   <Properties>
     <DisplayName>ConductorBird</DisplayName>
     <PublisherDisplayName>@PUBLISHER_DISPLAY_NAME@</PublisherDisplayName>
     <Logo>Assets\StoreLogo.png</Logo>
-    <desktop6:FileSystemWriteVirtualization>disabled</desktop6:FileSystemWriteVirtualization>
   </Properties>
   <Dependencies>
     <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.26100.0" />
@@ -51,6 +51,5 @@
   <Capabilities>
     <Capability Name="internetClient" />
     <rescap:Capability Name="runFullTrust" />
-    <rescap:Capability Name="unvirtualizedResources" />
   </Capabilities>
 </Package>
