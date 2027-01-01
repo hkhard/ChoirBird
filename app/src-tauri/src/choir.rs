@@ -328,6 +328,8 @@ pub fn import_received_bundle(
         bytes,
         origin.clone(),
     )?;
+    // PERF-04: the song, its start and its tempo that came with the set.
+    crate::take_received_recordings(paths, &got.recordings);
     if let Some(o) = origin {
         let sent = st
             .setlist(&got.setlist_id)

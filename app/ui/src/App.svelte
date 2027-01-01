@@ -277,6 +277,11 @@
   let settings: ScoreSettings | null = $state(null)
   let parts: string[] = $state([])
   let moreOpen = $state(false)
+  /** PERF-04: the recording's live controls float over the score; the menu steps aside. */
+  let trackLive = $state(false)
+  $effect(() => {
+    if (!moreOpen) trackLive = false
+  })
   let pageMode: PageMode = $state((localStorage.getItem('cantor.pageMode') as PageMode) ?? 'single')
   /** Open from a setlist: position for previous/next piece (SET-01). */
   let setCtx: { list: Setlist; index: number } | null = $state(null)
@@ -986,6 +991,8 @@
   function close() {
     persist()
     insOpen = false
+    // The menu belongs to the piece that is left; the next one opens clean.
+    moreOpen = false
     setCtx = null
     stopPolling()
     api.pause().catch(() => {})
@@ -1710,7 +1717,7 @@
         >
       {/if}
       {#if moreOpen}
-        <div class="popover glass more">
+        <div class="popover glass more" class:away={trackLive}>
           {#if phone}
             <!-- On a phone the header has no room: view and annotate live here. -->
             {#if opened.pdf_url && opened.musicxml}
@@ -1820,6 +1827,8 @@
               {position}
               bars={opened.measures.length}
               measures={opened.measures}
+              offer={opened.offered_song ?? null}
+              onlive={(on) => (trackLive = on)}
               onplayfrom={async (sec) => {
                 if (playing) await toggle()
                 await api.seek(sec)

@@ -772,6 +772,8 @@ exports.setup = async function setup(page, dir) {
           pdf_url: file === '1:Christmas' ? null : '0/score.pdf',
           measure_boxes: file === '1:Lacrymosa' || file === '0:Demo' ? boxes : null,
           track: store.track && file === '1:Mine' ? { offset_sec: store.track.offset_sec, markers: store.track.markers, duration_sec: 30, anchors: store.track.anchors ?? [], apple: store.track.apple ?? null } : null,
+          // PERF-04: a song that came with a set and waits for the singer's yes.
+          offered_song: !store.track && file === '1:Mine' && store.appleMusic ? (store.offeredSong ?? null) : null,
           _transpose: transpose,
         }),
         status: () => {
@@ -814,6 +816,13 @@ exports.setup = async function setup(page, dir) {
           const apple = { store_id: '1440818588', title: 'Uptown Funk', artist: 'Mark Ronson', duration_sec: 270 }
           store.track = { offset_sec: 0, markers: [], anchors: [], duration_sec: 270, fired: new Set(), apple }
           return apple
+        },
+        apple_music_accept: ({ useIt }) => {
+          const song = store.offeredSong
+          if (!song) return
+          if (useIt && store.appleMusic === 'denied') throw 'apple-music-denied'
+          if (useIt) store.track = { offset_sec: 0.35, markers: [], anchors: [], duration_sec: song.duration_sec, fired: new Set(), apple: song }
+          store.offeredSong = null
         },
         apple_music_remove: () => {
           store.track = null

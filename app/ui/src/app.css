@@ -821,6 +821,11 @@ select {
   font-weight: 700;
 }
 
+/* PERF-04: the recording's live controls float over the score meanwhile. */
+.popover.more.away {
+  display: none;
+}
+
 /* Reader "•••" popover: performance, choir, transpose, parts, page mode */
 .popover.more {
   display: flex;

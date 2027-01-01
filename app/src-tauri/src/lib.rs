@@ -950,6 +950,9 @@ struct Opened {
     has_transposing: bool,
     /// PERF-04 backing track settings, when the score has a recording.
     track: Option<TrackInfo>,
+    /// PERF-04: a song from Apple Music that came with a set and waits for
+    /// the singer's yes (`apple_music_accept`).
+    offered_song: Option<apple_music::Song>,
 }
 
 /// PERF-04: settings of a score's backing track, kept in `<stem>.track.json`.
@@ -973,6 +976,95 @@ struct TrackInfo {
     /// the score has no recording as a file). See `apple_music.rs`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     apple: Option<apple_music::Song>,
+    /// The song came with a set from the conductor and the singer has not
+    /// said yes to it: it is shown as an offer and not played. (A singer
+    /// without Apple Music would else wait for a song that never starts.)
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    offered: bool,
+}
+
+/// The most bar marks and page turns taken from a received set.
+const RECEIVED_MARKS: usize = 4000;
+
+/// PERF-04: what a set tells the singers about a score's recording: the
+/// song from Apple Music, where the music starts in it and the bar marks
+/// (so also the tempo). `None`: nothing worth sending. A recording that is
+/// a file is not sent (it is the conductor's own), but its marks are.
+fn recording_to_share(info: &TrackInfo) -> Option<String> {
+    if info.apple.is_none() && info.anchors.is_empty() && info.offset_sec == 0.0 {
+        return None;
+    }
+    serde_json::to_string(&TrackInfo {
+        offered: false,
+        ..info.clone()
+    })
+    .ok()
+}
+
+/// PERF-04: the recording settings to keep when a set brings `incoming`
+/// (JSON from `recording_to_share`, from anyone: checked here). `None`:
+/// keep what the singer has.
+///
+/// * The singer's own recording stays: a file of their own, or another song
+///   they chose themselves.
+/// * A song comes in as an offer, unless the singer already uses that song:
+///   then the conductor's new start and tempo simply apply.
+fn received_recording(
+    existing: Option<&TrackInfo>,
+    has_file: bool,
+    incoming: &str,
+) -> Option<TrackInfo> {
+    let mut inc: TrackInfo = serde_json::from_str(incoming).ok()?;
+    // A catalogue id is digits (letters in some stores); nothing else.
+    inc.apple = inc.apple.filter(|s| {
+        !s.store_id.is_empty()
+            && s.store_id.len() <= 64
+            && s.store_id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
+            && s.duration_sec.is_finite()
+    });
+    if let Some(s) = inc.apple.as_mut() {
+        for t in [&mut s.title, &mut s.artist, &mut s.album] {
+            *t = t.chars().filter(|c| !c.is_control()).take(300).collect();
+        }
+    }
+    if !inc.offset_sec.is_finite() || !inc.duration_sec.is_finite() {
+        return None;
+    }
+    inc.anchors.retain(|a| a.1.is_finite());
+    inc.anchors.truncate(RECEIVED_MARKS);
+    // The same order as marks set here (`set_track_info`).
+    inc.anchors.sort_by_key(|a| a.0);
+    inc.markers.retain(|m| m.0.is_finite());
+    inc.markers.truncate(RECEIVED_MARKS);
+    inc.markers.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mine = existing.filter(|e| !e.offered);
+    let same_song = |e: &TrackInfo| matches!((&e.apple, &inc.apple), (Some(a), Some(b)) if a.store_id == b.store_id);
+    if has_file || mine.is_some_and(|e| e.apple.is_some() && !same_song(e)) {
+        return None;
+    }
+    inc.offered = inc.apple.is_some() && !mine.is_some_and(same_song);
+    Some(inc)
+}
+
+/// PERF-04: write the recording settings that came with a set (`score id,
+/// JSON`), following `received_recording`.
+pub(crate) fn take_received_recordings(paths: &Paths, recordings: &[(String, String)]) {
+    for (id, json) in recordings {
+        let Ok(e) = paths.entry(id) else { continue };
+        let path = paths
+            .track_dir(id, &e)
+            .join(format!("{}.track.json", e.stem));
+        let existing: Option<TrackInfo> = std::fs::read(&path)
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok());
+        if let Some(info) = received_recording(existing.as_ref(), e.track_file.is_some(), json) {
+            if let Err(err) = save_track_info(paths, id, &e, &info) {
+                log::warn!("received recording for {id}: {err}");
+            }
+        }
+    }
 }
 
 /// Where a score's `<stem>.track.json` is written.
@@ -1026,6 +1118,7 @@ fn choose_song(paths: &Paths, file: &str, song: &apple_music::Song) -> Result<()
     let e = paths.entry(file)?;
     let mut info = load_track_info(paths, file, &e);
     info.apple = Some(song.clone());
+    info.offered = false;
     info.anchors.clear();
     info.offset_sec = 0.0;
     info.duration_sec = song.duration_sec;
@@ -1121,6 +1214,61 @@ async fn apple_music_pick(
         let _ = (&file, &app);
         Err("apple-music-unsupported".into())
     }
+}
+
+/// PERF-04: the singer says yes to (or no to: `use_it` false) the song
+/// that came with a set. Yes asks for access to Apple Music where that is
+/// needed, and on the Mac checks that the song can be played.
+#[tauri::command]
+async fn apple_music_accept(
+    file: String,
+    use_it: bool,
+    app: tauri::AppHandle,
+) -> Result<(), String> {
+    let paths = app.state::<Paths>();
+    let e = paths.entry(&file)?;
+    let mut info = load_track_info(&paths, &file, &e);
+    if !info.offered {
+        return Ok(());
+    }
+    if !use_it {
+        return save_track_info(&paths, &file, &e, &TrackInfo::default());
+    }
+    let Some(song) = info.apple.clone() else {
+        return Err("apple-music-unsupported".into());
+    };
+    if !apple_music_available() {
+        return Err("apple-music-unsupported".into());
+    }
+    #[cfg(target_os = "ios")]
+    {
+        let (atx, arx) = std::sync::mpsc::channel();
+        apple_music::authorize(atx);
+        let allowed = tauri::async_runtime::spawn_blocking(move || arx.recv().unwrap_or(false))
+            .await
+            .map_err(|e| e.to_string())?;
+        if !allowed {
+            return Err("apple-music-denied".into());
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let id = song.store_id.clone();
+        let ready = tauri::async_runtime::spawn_blocking(move || {
+            if !apple_music::authorize() {
+                return Err("apple-music-denied".to_string());
+            }
+            Ok(apple_music::can_play(&id))
+        })
+        .await
+        .map_err(|e| e.to_string())??;
+        if !ready {
+            return Err("apple-music-cannot-play".into());
+        }
+    }
+    let _ = &song;
+    info.offered = false;
+    save_track_info(&paths, &file, &e, &info)
 }
 
 /// PERF-04: the score no longer follows a song from Apple Music.
@@ -3497,6 +3645,8 @@ fn setlist_bundle(paths: &Paths, id: &str) -> Result<(String, Vec<u8>), String> 
             settings: st.settings(sid).cloned(),
             // SET-03/04: instructions, hints and practice tracks.
             instructions: st.instructions(sid).cloned(),
+            // PERF-04: the song, its start and the tempo go with the set.
+            recording: recording_to_share(&load_track_info(paths, sid, &e)),
             practice: practice_tracks(paths, sid)
                 .into_iter()
                 .filter_map(|(part, f)| {
@@ -3768,6 +3918,7 @@ fn open_score(
                 measure_boxes: None,
                 has_transposing: false,
                 track: Some(track_info),
+                offered_song: None,
             });
         }
         let mut p = guard::lock(&player);
@@ -3789,6 +3940,7 @@ fn open_score(
             measure_boxes: None,
             has_transposing: false,
             track: None,
+            offered_song: None,
         });
     };
     let bytes = std::fs::read(entry.dir.join(&score_file)).map_err(|e| e.to_string())?;
@@ -3816,10 +3968,16 @@ fn open_score(
     }
     let tm = cantor_timeline::build_timemap(&score);
     // PERF-04: with bar anchors the score follows the recording. A file
-    // comes before a song from Apple Music.
-    let apple = match (&entry.track_file, &track_info.apple) {
+    // comes before a song from Apple Music, and a song that came with a set
+    // is not played before the singer has said yes to it.
+    let song_here = match (&entry.track_file, &track_info.apple) {
         (None, Some(song)) if apple_music_available() => Some(song.clone()),
         _ => None,
+    };
+    let (apple, offered_song) = if track_info.offered {
+        (None, song_here)
+    } else {
+        (song_here, None)
     };
     let (tm, track_info) = if entry.track_file.is_some() || apple.is_some() {
         follow_recording(tm, &track_info)
@@ -3891,6 +4049,7 @@ fn open_score(
             apple: apple.clone(),
             ..track_info.clone()
         }),
+        offered_song,
     })
 }
 
@@ -4696,6 +4855,7 @@ pub fn run() {
             apple_music_search,
             apple_music_mode,
             apple_music_choose,
+            apple_music_accept,
             apple_music_remove,
             sync_now,
             choose_sync_folder,
@@ -5666,6 +5826,76 @@ mod nfr_14 {
             starts: vec![0.0, 2.4, 4.8],
         };
         assert!(tempo_marks(&short, 0.0, 90.0).is_none());
+    }
+
+    #[test]
+    fn perf_04_a_received_song_is_an_offer_until_the_singer_takes_it() {
+        use crate::{apple_music::Song, received_recording, recording_to_share, TrackInfo};
+        let song = |id: &str| Song {
+            store_id: id.into(),
+            title: "Uptown Funk".into(),
+            artist: "Mark Ronson".into(),
+            album: String::new(),
+            duration_sec: 269.7,
+        };
+        // Nothing set: nothing is sent.
+        assert!(recording_to_share(&TrackInfo::default()).is_none());
+        let conductor = TrackInfo {
+            offset_sec: 0.35,
+            anchors: vec![(0, 0.35), (96, 200.7)],
+            apple: Some(song("1440818588")),
+            ..Default::default()
+        };
+        let sent = recording_to_share(&conductor).unwrap();
+        assert!(!sent.contains("offered"));
+        // A singer with nothing gets the song as an offer, with the marks.
+        let got = received_recording(None, false, &sent).unwrap();
+        assert!(got.offered);
+        assert_eq!(got.anchors, conductor.anchors);
+        assert_eq!(got.apple, conductor.apple);
+        // Still an offer when a new version comes before they said yes.
+        assert!(
+            received_recording(Some(&got), false, &sent)
+                .unwrap()
+                .offered
+        );
+        // They took it: the conductor's corrected tempo then simply applies.
+        let taken = TrackInfo {
+            offered: false,
+            ..got.clone()
+        };
+        let corrected = recording_to_share(&TrackInfo {
+            anchors: vec![(0, 0.35), (96, 199.67)],
+            ..conductor.clone()
+        })
+        .unwrap();
+        let now = received_recording(Some(&taken), false, &corrected).unwrap();
+        assert!(!now.offered);
+        assert_eq!(now.anchors[1], (96, 199.67));
+        // Their own recording stays: another song they chose, or a file.
+        let own = TrackInfo {
+            apple: Some(song("999")),
+            ..Default::default()
+        };
+        assert!(received_recording(Some(&own), false, &sent).is_none());
+        assert!(received_recording(None, true, &sent).is_none());
+        // Marks without a song (the conductor's recording is a file) are
+        // not an offer: there is nothing to say yes to.
+        let marks = recording_to_share(&TrackInfo {
+            apple: None,
+            ..conductor.clone()
+        })
+        .unwrap();
+        assert!(!received_recording(None, false, &marks).unwrap().offered);
+        // From anyone: a song id that is not an id is dropped, and what is
+        // not the settings at all is refused.
+        let bad = sent.replace("1440818588", "../../etc");
+        assert!(received_recording(None, false, &bad)
+            .unwrap()
+            .apple
+            .is_none());
+        assert!(received_recording(None, false, "[1,2]").is_none());
+        assert!(received_recording(None, false, r#"{"offset_sec":1e999}"#).is_none());
     }
 
     #[test]
