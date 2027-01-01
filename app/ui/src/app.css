@@ -270,12 +270,7 @@ select {
   right: 8px;
   padding: 10px;
   border-radius: var(--radius-l);
-  /* Opaque: a popover sits inside the glass top bar, and a blur inside a
-     blur does not reach the page behind, so the music showed through the
-     text sharp and made it hard to read. */
-  background: var(--surface);
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
+  /* The background is set with the other menus, further down. */
 }
 
 .body {
@@ -939,10 +934,14 @@ select {
   }
 }
 
-/* Menus float over the score: solid enough for text contrast in every skin. */
+/* Menus float over the score: opaque, so the music does not show through
+   the text (they sit inside the glass top bar, and a blur inside a blur
+   does not reach the page behind). */
 .exportwrap .menu,
 .popover {
-  background: var(--glass-bg-strong);
+  background: var(--surface);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 
 .exportwrap .menu .fmt {

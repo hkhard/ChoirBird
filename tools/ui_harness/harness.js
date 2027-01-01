@@ -3133,6 +3133,13 @@ const H = Number(process.env.H || 1133)
     await page.click('.top button[aria-haspopup="dialog"]')
     await page.waitForSelector('.popover.more .track')
     const T = '.popover.more .track '
+    // The panel floats over the music: it must not let the notes show
+    // through its text (it once did, on the Mac).
+    const paper = await page.evaluate(() => {
+      const s = getComputedStyle(document.querySelector('.popover.more'))
+      return { bg: s.backgroundColor, blur: s.backdropFilter || s.webkitBackdropFilter }
+    })
+    if (/rgba\(.*,\s*0?\.\d+\)/.test(paper.bg) || paper.bg === 'transparent') throw new Error('the More panel is see-through: ' + paper.bg)
     // Marking bars is not the first thing offered any more.
     if (await page.locator(T + 'button:has-text("Follow the recording")').isVisible()) throw new Error('bar marking is not tucked away')
     const before = await page.evaluate(() => window.__store.track.offset_sec)
@@ -3317,6 +3324,12 @@ const H = Number(process.env.H || 1133)
     const first = await page.locator(T + 'ul.songs li button').first().innerText()
     if (!/Uptown Funk/.test(first) || !/Mark Ronson · Uptown Special · 4:30/.test(first)) throw new Error('song row: ' + first)
     await shot('17g-apple-music-search')
+    // A Mac that cannot play the song says so, and keeps the list.
+    await page.evaluate(() => (window.__store.appleCanPlay = false))
+    await page.locator(T + 'ul.songs li button').first().click()
+    await page.waitForSelector(T + '[role=alert] >> text=This Mac could not play the song')
+    if (await page.evaluate(() => !!window.__store.track)) throw new Error('a song that cannot be played was saved')
+    await page.evaluate(() => (window.__store.appleCanPlay = true))
     await page.locator(T + 'ul.songs li button').first().click()
     await page.waitForFunction(() => window.__store.track?.apple?.store_id === '1440818588' && window.__store.track.apple.album === 'Uptown Special')
     if (!(await page.locator('.popover.more').count())) await page.click('.top button[aria-haspopup="dialog"]')

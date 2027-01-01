@@ -1057,15 +1057,27 @@ async fn apple_music_search(term: String) -> Result<Vec<apple_music::Song>, Stri
 }
 
 /// PERF-04, the Mac: a song found by `apple_music_search` becomes the
-/// score's recording.
+/// score's recording. The Mac must be able to play it first
+/// (`apple-music-cannot-play`): a song that stays silent is worse than a
+/// refusal with a reason.
 #[tauri::command]
-fn apple_music_choose(
+async fn apple_music_choose(
     file: String,
     song: apple_music::Song,
     paths: State<'_, Paths>,
 ) -> Result<(), String> {
     if !apple_music_available() || song.store_id.is_empty() {
         return Err("apple-music-unsupported".into());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let id = song.store_id.clone();
+        let ready = tauri::async_runtime::spawn_blocking(move || apple_music::can_play(&id))
+            .await
+            .map_err(|e| e.to_string())?;
+        if !ready {
+            return Err("apple-music-cannot-play".into());
+        }
     }
     choose_song(&paths, &file, &song)
 }

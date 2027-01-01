@@ -43,7 +43,9 @@
         ? t('trk.appleNotCatalogue')
         : why.includes('apple-music-not-set-up')
           ? t('trk.appleNotSetUp')
-          : why
+          : why.includes('apple-music-cannot-play')
+            ? t('trk.appleCannotPlay')
+            : why
 
   async function pickApple() {
     msg = ''
@@ -379,6 +381,9 @@
       <input type="search" bind:value={term} aria-label={t('trk.appleSearch')} placeholder={t('trk.appleSearch')} autofocus />
       <button type="submit" disabled={busy || !term.trim()}>{busy ? t('trk.appleSearching') : t('trk.appleSearchGo')}</button>
     </form>
+    <!-- The reason sits right under the field: at the bottom of the panel
+         it was easy to miss, and a failed search looked like no answer. -->
+    {#if msg}<p class="why" role="alert">{msg}</p>{/if}
     {#if found}
       {#if found.length}
         <ul class="songs" aria-label={t('trk.appleResults')}>
@@ -398,7 +403,7 @@
     <button onclick={() => (searching = false)}>{t('common.cancel')}</button>
   {/if}
   <input bind:this={input} type="file" accept={pickerAccept("audio/*,.m4a,.mp3,.wav,.flac,.aif,.aiff")} style="display:none" onchange={pick} aria-label={t('trk.add')} />
-  {#if msg}<p class="hint" role="alert">{msg}</p>{/if}
+  {#if msg && !searching}<p class="why" role="alert">{msg}</p>{/if}
 </div>
 
 <style>
@@ -438,6 +443,14 @@
     min-width: 0;
     font-size: 1rem;
     min-height: 2.75rem;
+  }
+  .why {
+    margin: 0;
+    padding: 0.5rem 0.625rem;
+    border-radius: var(--radius-s, 0.5rem);
+    border: 1px solid var(--accent);
+    color: var(--ink);
+    font-size: 0.875rem;
   }
   .songs {
     list-style: none;

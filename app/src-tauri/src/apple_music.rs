@@ -581,6 +581,17 @@ mod imp {
         super::parse_search(&answer)
     }
 
+    /// Whether this Mac can play the song: it is put in the player and got
+    /// ready. Not when the Mac is not signed in to Apple Music, has no
+    /// subscription or is not authorised for the account; MusicKit does not
+    /// say which. Waits for the answer: not for the main thread.
+    pub fn can_play(store_id: &str) -> bool {
+        match CString::new(store_id) {
+            Ok(id) => unsafe { cb_music_load(id.as_ptr()) == 1 },
+            Err(_) => false,
+        }
+    }
+
     /// MusicKit's application player. The bridge moves every call to the
     /// main thread itself, so this is used from the stepping thread.
     struct Kit;
@@ -639,7 +650,7 @@ mod imp {
 }
 
 #[cfg(target_os = "macos")]
-pub use imp::{authorize, available, search, start};
+pub use imp::{authorize, available, can_play, search, start};
 #[cfg(target_os = "ios")]
 pub use imp::{authorize, present, start, Picked};
 #[cfg(any(target_os = "ios", target_os = "macos"))]

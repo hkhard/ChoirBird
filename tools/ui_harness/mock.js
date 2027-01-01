@@ -806,6 +806,7 @@ exports.setup = async function setup(page, dir) {
           ]
         },
         apple_music_choose: ({ song }) => {
+          if (store.appleCanPlay === false) throw 'apple-music-cannot-play'
           store.track = { offset_sec: 0, markers: [], anchors: [], duration_sec: song.duration_sec, fired: new Set(), apple: song }
         },
         apple_music_pick: () => {
