@@ -559,6 +559,9 @@ export const api = {
   /** The system's song picker; null when cancelled. */
   appleMusicPick: (file: string) => invoke<TrackInfo['apple']>('apple_music_pick', { file }),
   appleMusicRemove: (file: string) => invoke<void>('apple_music_remove', { file }),
+  /** PERF-04: find the later bars in the recording by listening, from one known bar. Saves nothing. */
+  findTrackBars: (file: string, visit: number, trackSec: number) =>
+    invoke<{ anchors: [number, number][]; confidence: number }>('find_track_bars', { file, visit, trackSec }),
   setTrackInfo: (file: string, offsetSec: number, markers: [number, number][], anchors?: [number, number][]) =>
     invoke<void>('set_track_info', { file, offsetSec, markers, anchors: anchors ?? null }),
   /** DATA-02: folder sync (iCloud Drive, OneDrive, Google Drive …). */

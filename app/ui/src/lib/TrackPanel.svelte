@@ -61,6 +61,7 @@
   async function startTaps() {
     taps = []
     next = 1
+    msg = ''
     tapping = true
     await onstart?.()
   }
@@ -87,6 +88,30 @@
     anchors = []
     await save([])
     onchanged()
+  }
+  // Listening: from the last bar tapped, the app finds the later bars in
+  // the recording itself. The taps before it are kept.
+  let finding = $state(false)
+  async function findRest() {
+    const from = taps[taps.length - 1]
+    if (!from || finding) return
+    finding = true
+    msg = ''
+    await onstop?.()
+    try {
+      const found = await api.findTrackBars(file, from[0], from[1])
+      const kept = ($state.snapshot(taps) as [number, number][]).slice(0, -1)
+      const last = kept[kept.length - 1]
+      // Never a bar before the one tapped before it.
+      const rest = found.anchors.filter((a) => !last || a[1] > last[1])
+      tapping = false
+      anchors = [...kept, ...rest]
+      await save(anchors)
+      onchanged()
+    } catch (err) {
+      msg = String(err).includes('no-beat') ? t('trk.autoNone') : String(err)
+    }
+    finding = false
   }
 
   async function pick(e: Event) {
@@ -141,8 +166,13 @@
         <input type="number" min="1" max={bars} step="1" value={next} onchange={(e) => (next = Math.max(1, Math.min(bars, Math.round(Number((e.target as HTMLInputElement).value)) || 1)))} />
       </label>
       <p class="hint" aria-live="polite">{t('trk.tapped', { n: taps.length })}</p>
+      {#if !apple}
+        <p class="hint">{t('trk.autoHint')}</p>
+        <button onclick={findRest} disabled={!taps.length || finding}>{finding ? t('trk.autoBusy') : t('trk.auto')}</button>
+      {/if}
+      {#if msg}<p class="hint" role="alert">{msg}</p>{/if}
       <div class="row">
-        <button onclick={() => endTaps(true)} disabled={!taps.length}>{t('trk.tapDone')}</button>
+        <button onclick={() => endTaps(true)} disabled={!taps.length || finding}>{t('trk.tapDone')}</button>
         <button onclick={() => endTaps(false)}>{t('common.cancel')}</button>
       </div>
     {:else}

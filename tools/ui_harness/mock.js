@@ -804,6 +804,14 @@ exports.setup = async function setup(page, dir) {
         apple_music_remove: () => {
           store.track = null
         },
+        // PERF-04: the bars after a known one, two seconds apart (or no
+        // beat heard, when the test says so).
+        find_track_bars: ({ visit, trackSec }) => {
+          if (store.noBeat) throw 'no-beat'
+          const anchors = []
+          for (let v = visit; v < 8; v++) anchors.push([v, trackSec + (v - visit) * 2])
+          return { anchors, confidence: 5 }
+        },
         set_track_info: ({ offsetSec, markers, anchors }) => {
           store.track = { ...store.track, offset_sec: offsetSec, markers, anchors: anchors ?? store.track.anchors ?? [], fired: new Set() }
         },

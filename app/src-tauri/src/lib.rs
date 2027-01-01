@@ -1060,6 +1060,91 @@ fn apple_music_remove(file: String, paths: State<'_, Paths>) -> Result<(), Strin
     save_track_info(&paths, &file, &e, &info)
 }
 
+/// PERF-04: where the bars of a score start in a recording, found by
+/// listening from one known bar (`start`: played bar index and its second
+/// in the recording). Gives a mark for that bar and every later one, and
+/// how clearly a tempo was heard; `None` when none was. The beats and note
+/// starts come from the timemap; `cantor_audio::beat` finds them in the
+/// sound.
+fn find_bars(
+    tm: &cantor_timeline::Timemap,
+    clip: &cantor_audio::AudioClip,
+    start: (usize, f64),
+) -> Option<(Vec<(usize, f64)>, f64)> {
+    let all = tm.beat_times();
+    // The played bar of every beat.
+    let mut visit = 0usize;
+    let mut bar_of = Vec::with_capacity(all.len());
+    for (i, b) in all.iter().enumerate() {
+        if b.1 && i > 0 {
+            visit += 1;
+        }
+        bar_of.push(visit);
+    }
+    let first = bar_of.iter().position(|v| *v == start.0)?;
+    let beats: Vec<f64> = all[first..].iter().map(|b| b.0).collect();
+    let mut notes: Vec<f64> = tm
+        .notes
+        .iter()
+        .map(|n| n.sec_on)
+        .filter(|s| *s >= beats[0])
+        .collect();
+    notes.sort_by(f64::total_cmp);
+    let moments = cantor_audio::beat::score_moments(&beats, &notes);
+    let env = cantor_audio::beat::onset_envelope(clip);
+    let fit = cantor_audio::beat::follow_beats(&env, &moments, start.1)?;
+    let mut marks = Vec::new();
+    for (i, b) in all.iter().enumerate().skip(first) {
+        if i > first && !b.1 {
+            continue;
+        }
+        let at = moments.partition_point(|m| m.0 < b.0 - 1e-9);
+        marks.push((bar_of[i], *fit.times.get(at)?));
+    }
+    Some((marks, fit.confidence))
+}
+
+/// What `find_track_bars` answers.
+#[derive(Serialize)]
+struct FoundBars {
+    anchors: Vec<(usize, f64)>,
+    /// How clearly a tempo was heard (2.5 is the least that is accepted).
+    confidence: f64,
+}
+
+/// PERF-04: find the bars of the score in its recording by listening, from
+/// one known bar. Nothing is saved: the UI shows the result and saves it
+/// with `set_track_info`. Fails with `no-beat` when no tempo can be heard.
+#[tauri::command]
+async fn find_track_bars(
+    file: String,
+    visit: usize,
+    track_sec: f64,
+    app: tauri::AppHandle,
+) -> Result<FoundBars, String> {
+    let (score_path, track_path) = {
+        let paths = app.state::<Paths>();
+        let e = paths.entry(&file)?;
+        let score = e.score_file.clone().ok_or("no notes in this score")?;
+        let track = e.track_file.clone().ok_or("no recording")?;
+        (e.dir.join(score), paths.track_dir(&file, &e).join(track))
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        let bytes = std::fs::read(&score_path).map_err(|e| e.to_string())?;
+        let score = cantor_score::parse_score_file(&bytes).map_err(|e| e.to_string())?;
+        let tm = cantor_timeline::build_timemap(&score);
+        // 22 kHz is plenty for where sounds begin, and quick to read.
+        let clip = cantor_audio::decode_file(&track_path, 22_050)?;
+        let (anchors, confidence) = find_bars(&tm, &clip, (visit, track_sec)).ok_or("no-beat")?;
+        Ok(FoundBars {
+            anchors,
+            confidence,
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// PERF-04: the score clock in step with the recording's bar anchors, and
 /// the track settings with the offset that goes with it. All the time math
 /// is `Timemap::following`.
@@ -4393,6 +4478,7 @@ pub fn run() {
             attach_track,
             remove_track,
             set_track_info,
+            find_track_bars,
             apple_music_available,
             apple_music_pick,
             apple_music_remove,
@@ -5346,5 +5432,57 @@ mod nfr_14 {
         assert!((on_track(8) - 44.0).abs() < 1e-6);
         assert_eq!(info.anchors, marked.anchors);
         assert_eq!(bent.measure_starts, tm.measure_starts);
+    }
+
+    #[test]
+    fn perf_04_bars_are_found_in_a_recording_by_listening() {
+        use crate::find_bars;
+        let x = std::fs::read(format!(
+            "{}/../../fixtures/scores/mozart-lacrymosa/mozart-lacrymosa-from-requiem-satb-with-piano.mxl",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .unwrap();
+        let tm = cantor_timeline::build_timemap(&cantor_score::parse_score_file(&x).unwrap());
+        // A recording of the first 12 bars: a hit on every beat, 10 % slower
+        // than written, with 2 s before the music.
+        let sr = 22_050u32;
+        let beats = tm.beat_times();
+        let bars: Vec<usize> = beats
+            .iter()
+            .enumerate()
+            .filter(|(_, b)| b.1)
+            .map(|(i, _)| i)
+            .collect();
+        let heard = &beats[..bars[12]];
+        let place = |score_sec: f64| 2.0 + score_sec / 0.9;
+        let mut buf = vec![0.0f32; ((place(heard.last().unwrap().0) + 2.0) * sr as f64) as usize];
+        for b in heard {
+            let at = (place(b.0) * sr as f64).round() as usize;
+            for i in 0..sr as usize / 25 {
+                let t = i as f32 / sr as f32;
+                buf[at + i] +=
+                    0.7 * (-t * 60.0).exp() * (2.0 * std::f32::consts::PI * 90.0 * t).sin();
+            }
+        }
+        let clip = cantor_audio::AudioClip::mono(sr, buf);
+        // The singer tapped bar 3 (played bar index 2), a little late.
+        let tap = place(beats[bars[2]].0) + 0.06;
+        let (marks, confidence) = find_bars(&tm, &clip, (2, tap)).expect("a tempo is heard");
+        assert!(confidence >= cantor_audio::beat::MIN_CONFIDENCE);
+        // One mark for bar 3 and for every bar after it, in order.
+        assert_eq!(marks[0].0, 2);
+        assert_eq!(marks.len(), tm.measure_starts.len() - 2);
+        assert!(marks
+            .windows(2)
+            .all(|w| w[1].0 == w[0].0 + 1 && w[1].1 > w[0].1));
+        // The bars that sound are within 50 ms of where they are.
+        for &(visit, at) in marks.iter().take(9) {
+            let truth = place(beats[bars[visit]].0);
+            assert!((at - truth).abs() < 0.05, "bar {visit} at {at}, is {truth}");
+        }
+        // A bar that is not in the score, and a recording of nothing.
+        assert!(find_bars(&tm, &clip, (9999, 2.0)).is_none());
+        let silence = cantor_audio::AudioClip::mono(sr, vec![0.0; sr as usize * 30]);
+        assert!(find_bars(&tm, &silence, (0, 2.0)).is_none());
     }
 }

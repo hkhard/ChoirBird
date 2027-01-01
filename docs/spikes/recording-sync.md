@@ -5,7 +5,11 @@ as an option in the app, the bar marks may be shared) and then asked for
 Apple Music at once. Built: phase A (bar marks by tapping, for a file) and
 phase C (a song from Apple Music on iPhone and iPad, through MediaPlayer's
 `applicationQueuePlayer` instead of MusicKit for Swift, so no Swift and no
-developer token). Phase B (finding the marks automatically) is not built.
+developer token). Phase B is built in a simpler form than planned below:
+the score's beats and note starts are laid over the onsets of the recording
+from one tapped bar (`crates/audio/src/beat.rs`), not pitch profiles with
+time warping. It is tested on synthetic recordings only; the measurement on
+5 real recordings asked for below is still to do.
 Phase C has not run on a device: see `docs/IMPLEMENTATION_PLAN.md` for what
 is not verified. The text below is the investigation as it was written.
 

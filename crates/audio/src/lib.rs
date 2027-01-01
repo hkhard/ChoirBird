@@ -10,6 +10,7 @@
 //! without audio; [`SoundFontSynth`] wraps `rustysynth` for real sound.
 
 pub mod backing;
+pub mod beat;
 mod mixer;
 
 pub use backing::{
