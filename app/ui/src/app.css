@@ -837,6 +837,12 @@ select {
   gap: 10px;
   font-size: 0.9375rem;
 }
+.popover.more .focushint {
+  margin: -0.25rem 0 0;
+  max-width: 20rem;
+  font-size: 0.8125rem;
+  color: var(--muted);
+}
 .popover.more .col {
   display: flex;
   flex-direction: column;

@@ -1058,7 +1058,7 @@ const H = Number(process.env.H || 1133)
   await step('view_02 page modes', async () => {
     for (const m of ['two', 'half', 'scroll', 'single']) {
       await page.click('.top button:has-text("•••")')
-      await page.selectOption('.popover.more select >> nth=-1', m)
+      await page.selectOption('.popover.more select.pagemodesel', m)
       await page.click('.top button:has-text("•••")')
       await page.waitForTimeout(900)
       await shot('06-mode-' + m)
@@ -3919,6 +3919,171 @@ const H = Number(process.env.H || 1133)
       } finally {
         await cx.close()
       }
+    }
+  })
+
+  await step('view_10 a page zooms to show 1, 2 or 3 systems; turning moves group by group; each page keeps its own choice for the score on this device', async () => {
+    const cx = await browser.newContext({ viewport: { width: 1024, height: 1366 }, deviceScaleFactor: 1, hasTouch: true })
+    const p = await cx.newPage()
+    await require('./mock.js').setup(p, DIR)
+    const open = async () => {
+      await p.waitForSelector('ul.scores > li')
+      await p.locator('ul.scores > li', { hasText: 'Lacrymosa' }).first().locator('button.open').click()
+      await p.waitForSelector('.pdfhost canvas')
+      const h = p.locator('.readerhint button.primary')
+      if (await h.count()) await h.click()
+      await p.waitForTimeout(600)
+    }
+    const more = async (fn) => {
+      if (!(await p.locator('.popover.more').count())) await p.click('.top button:has-text("•••")')
+      const r = await fn(p.locator('.popover.more select.focussel'))
+      if (await p.locator('.popover.more').count()) await p.click('.top button:has-text("•••")')
+      return r
+    }
+    const choose = (v) => more((s) => s.selectOption(v))
+    const chosen = () => more((s) => s.inputValue())
+    const focus = () => p.evaluate(() => document.querySelector('.pdfhost').dataset.focus ?? '')
+    const pageNo = async () => (await p.locator('.pageno').innerText()).split('/')[0]
+    /** Where group `g` of `n` systems sits in the pane, and the page's size. */
+    const seen = (n, g, pg) => p.evaluate(async ([n, g, pg]) => {
+      const f = await import('/src/lib/focus.ts')
+      const r = f.groupRect(f.systemsOnPage(window.__boxes, pg), n, g)
+      const host = document.querySelector('.pdfhost').getBoundingClientRect()
+      const c = document.querySelector('.pdfhost canvas').getBoundingClientRect()
+      const top = c.top + r.y * c.height, bottom = c.top + (r.y + r.h) * c.height
+      const left = c.left + r.x * c.width, right = c.left + (r.x + r.w) * c.width
+      return { inside: top >= host.top - 2 && bottom <= host.bottom + 2 && left >= host.left - 2 && right <= host.right + 2, fill: Math.max((bottom - top) / host.height, (right - left) / host.width), cw: c.width }
+    }, [n, g, pg])
+    const until = async (what, fn) => {
+      for (let i = 0; i < 50; i++) {
+        if (await fn()) return
+        await p.waitForTimeout(100)
+      }
+      throw new Error(what)
+    }
+    try {
+      await p.goto(process.env.CANTOR_UI_URL || 'http://localhost:5173/')
+      await p.evaluate(() => {
+        localStorage.setItem('cantor.lang', 'en')
+        localStorage.removeItem('choirbird.pageZoom.1:Lacrymosa')
+        window.__store.hints = ['tour']
+      })
+      await p.reload()
+      // The rules, without the screen.
+      const rules = await p.evaluate(async () => {
+        const f = await import('/src/lib/focus.ts')
+        const bx = [
+          { page: 1, x: 0.1, y: 0.1, w: 0.4, h: 0.1 }, { page: 1, x: 0.5, y: 0.11, w: 0.4, h: 0.1 },
+          { page: 1, x: 0.1, y: 0.3, w: 0.8, h: 0.1 }, { page: 1, x: 0.1, y: 0.5, w: 0.8, h: 0.1 },
+          { page: 2, x: 0.1, y: 0.2, w: 0.8, h: 0.2 },
+        ]
+        const s = f.systemsOnPage(bx, 1)
+        const bad = []
+        if (s.length !== 3) bad.push('three systems on the page, found ' + s.length)
+        if (Math.abs(s[0].w - 0.8) > 1e-9) bad.push('a system is as wide as its bars together')
+        if (f.groupCount(s, 2) !== 2 || f.groupOf(2, 2) !== 1) bad.push('3 systems by 2 are 2 groups')
+        if (f.systemOf(s, bx[3]) !== 2) bad.push('the bar at y 0.5 is in the third system')
+        // One system 0.1 high on a 1000 px page in an 800 x 600 pane: the
+        // width decides (0.8 * 1000 wide into 800 less air).
+        const z1 = f.focusZoom(s, 1, 1000, 1400, 800, 600)
+        if (Math.abs(z1 - 0.92) > 0.011) bad.push('zoom for one system ' + z1)
+        if (!(f.focusZoom(s, 3, 1000, 1400, 800, 600) < z1)) bad.push('three systems need a smaller zoom than one')
+        if (f.focusZoom([], 1, 1000, 1400, 800, 600) !== null) bad.push('no systems, no zoom')
+        const z = { 1: { systems: 2 }, 3: { zoom: 1.5 } }
+        if (f.zoomFor(z, 2)?.systems !== 2 || f.zoomFor(z, 4)?.zoom !== 1.5 || f.zoomFor({ 2: { systems: 1 } }, 1) !== null) bad.push('a choice holds from its page on')
+        const back = f.parseZooms('{"1":{"systems":2},"2":{"systems":9},"x":{"zoom":2},"3":{"zoom":99},"4":7}')
+        if (JSON.stringify(back) !== '{"1":{"systems":2},"3":{"zoom":4}}') bad.push('stored text read as ' + JSON.stringify(back))
+        if (Object.keys(f.parseZooms('not json')).length) bad.push('broken text is not empty')
+        return bad
+      })
+      if (rules.length) throw new Error(rules.join('; '))
+
+      await open()
+      const sysN = await p.evaluate(async () => (await import('/src/lib/focus.ts')).systemsOnPage(window.__boxes, 1).length)
+      if (sysN < 2) throw new Error('the test score has only ' + sysN + ' systems on page 1')
+      if ((await chosen()) !== '0' || (await focus())) throw new Error('a new score does not start with the whole page')
+      const w0 = (await seen(1, 0, 1)).cw
+
+      // One system: bigger, the first system whole and filling the pane.
+      await choose('1')
+      await until('no zoom to one system', async () => (await focus()) === `1/${sysN}`)
+      await until('one system does not fill the pane', async () => {
+        const s = await seen(1, 0, 1)
+        // The page's widest system decides the zoom (here the second), so
+        // the first fills a little less. In an upright pane a system is
+        // nearly as wide as the page: the margins are what there is to win.
+        return s.inside && s.fill > 0.8 && s.cw > w0 * 1.02
+      })
+      const w1 = (await seen(1, 0, 1)).cw
+      await p.screenshot({ path: path.join(out, '50d-one-system.png') })
+      // Turning shows the next system, on the same page.
+      const b = await p.locator('.pdfhost').boundingBox()
+      await p.mouse.click(b.x + b.width - 20, b.y + b.height / 2)
+      await until('a turn did not move to the second system', async () => (await focus()) === `2/${sysN}` && (await seen(1, 1, 1)).inside)
+      if ((await pageNo()) !== '1') throw new Error('a turn inside the page left the page')
+      await p.mouse.click(b.x + 20, b.y + b.height / 2)
+      await until('a turn back did not return to the first system', async () => (await focus()) === `1/${sysN}` && (await seen(1, 0, 1)).inside)
+
+      // Two systems: never bigger than one, both whole.
+      await choose('2')
+      await until('no zoom to two systems', async () => (await focus()) === `1/${Math.ceil(sysN / 2)}`)
+      await until('two systems are not both in view', async () => {
+        const s = await seen(2, 0, 1)
+        return s.inside && s.cw <= w1 + 1
+      })
+      await p.screenshot({ path: path.join(out, '50e-two-systems.png') })
+      // Past the page's last group the next page comes, at its first group,
+      // with the same choice.
+      for (let i = 0; i < Math.ceil(sysN / 2); i++) {
+        await p.mouse.click(b.x + b.width - 20, b.y + b.height / 2)
+        await p.waitForTimeout(350)
+      }
+      await until('the last group did not lead to page 2', async () => (await pageNo()) === '2')
+      await until('page 2 does not start at its first group', async () => (await focus()).startsWith('1/'))
+      if ((await chosen()) !== '2') throw new Error('page 2 did not take over the choice of page 1: ' + (await chosen()))
+      // Page 2 gets its own choice; page 1 keeps its own.
+      await choose('3')
+      await until('page 2 did not change to three systems', async () => (await chosen()) === '3' && (await seen(3, 0, 2)).inside)
+      await p.mouse.click(b.x + 20, b.y + b.height / 2)
+      await until('a turn back did not reach page 1', async () => (await pageNo()) === '1')
+      await until('going back does not land on the last group of page 1', async () => (await focus()) === `${Math.ceil(sysN / 2)}/${Math.ceil(sysN / 2)}`)
+      if ((await chosen()) !== '2') throw new Error('page 1 lost its choice: ' + (await chosen()))
+      const stored = await p.evaluate(() => localStorage.getItem('choirbird.pageZoom.1:Lacrymosa'))
+      if (stored !== '{"1":{"systems":2},"2":{"systems":3}}') throw new Error('stored ' + stored)
+
+      // Closed and opened again: both pages as they were left.
+      await p.reload()
+      await open()
+      await until('the choice of page 1 was not remembered', async () => (await focus()) === `1/${Math.ceil(sysN / 2)}` && (await seen(2, 0, 1)).inside)
+      for (let i = 0; i < Math.ceil(sysN / 2); i++) {
+        await p.mouse.click(b.x + b.width - 20, b.y + b.height / 2)
+        await p.waitForTimeout(350)
+      }
+      await until('page 2 not reached after reopening', async () => (await pageNo()) === '2')
+      if ((await chosen()) !== '3') throw new Error('the choice of page 2 was not remembered: ' + (await chosen()))
+
+      // Landscape (the page fitted to the width): still whole systems.
+      await p.setViewportSize({ width: 1366, height: 1024 })
+      await until('three systems not whole in landscape', async () => (await focus()).startsWith('1/') && (await seen(3, 0, 2)).inside)
+
+      // Following the music shows the group of the playing bar.
+      const bar = await p.evaluate(async () => {
+        const f = await import('/src/lib/focus.ts')
+        const s = f.systemsOnPage(window.__boxes, 2)
+        const i = window.__boxes.findIndex((b) => b.page === 2 && f.systemOf(s, b) === Math.min(3, s.length - 1))
+        return { i, g: f.groupOf(Math.min(3, s.length - 1), 3) }
+      })
+      await p.evaluate((m) => window.__seekBar?.(m), bar.i)
+      await until('the playing bar is not in view', async () => (await focus()).startsWith(`${bar.g + 1}/`) && (await seen(3, bar.g, 2)).inside)
+
+      // Back to the whole page.
+      await choose('0')
+      await until('the whole page did not come back', async () => !(await focus()))
+    } catch (e) {
+      await p.screenshot({ path: path.join(out, 'fail-view_10.png') }).catch(() => {})
+      throw e
+    } finally {
+      await cx.close()
     }
   })
 

@@ -9,6 +9,7 @@
   import VoicePanel from './lib/VoicePanel.svelte'
   import InstrumentPicker from './lib/InstrumentPicker.svelte'
   import { scoreFileUrl, type PageMode } from './lib/pdf'
+  import { loadZooms, saveZooms, zoomFor, type PageZooms } from './lib/focus'
   import { t, i18n, exportFormats, desktop, type Key } from './lib/i18n.svelte'
   import { ask } from './lib/prompts.svelte'
   import Dialog from './lib/Dialog.svelte'
@@ -901,6 +902,8 @@
         settings = await api.scoreSettings(entry.file).catch(() => null)
       }
       currentEntry = entry
+      pageZooms = loadZooms(entry.file)
+      applyPageZoom()
       if (!choir && settings && settings.choir !== 'auto') choir = settings.choir
       if (settings && choir) settings.choir = choir as ScoreSettings['choir']
       const o = await api.openScore(entry.file, choir, settings?.transpose ?? 0, settings?.concert_pitch ?? false)
@@ -1367,15 +1370,45 @@
   let pdfZoomDrawn = $state(1)
   let zoomTimer = 0
   type ZoomPane = 'pdf' | 'note'
+  // VIEW-10: what the user chose for each page of the open score, kept on
+  // this device: a number of systems to show, or a plain zoom.
+  let pageZooms: PageZooms = $state({})
+  const pageChoice = $derived(zoomFor(pageZooms, pdfPage.page))
+  const pdfSystems = $derived(pageChoice && 'systems' in pageChoice ? pageChoice.systems : 0)
+  /** The zoom the page is drawn at (told by the page view). */
+  let pdfShown = $state(1)
+  /** The page in view has its own zoom: use it. */
+  function applyPageZoom() {
+    const c = zoomFor(pageZooms, pdfPage.page)
+    const z = c && 'zoom' in c ? c.zoom : 1
+    clearTimeout(zoomTimer)
+    pdfZoom = z
+    pdfZoomDrawn = z
+  }
+  function choosePage(c: PageZooms[number]) {
+    pageZooms = { ...pageZooms, [pdfPage.page]: c }
+    if (currentEntry) saveZooms(currentEntry.file, pageZooms)
+  }
+  /** 1 to 3 systems on this page (and on from it), or 0 for the whole page. */
+  function setSystems(n: number) {
+    if (n === 1 || n === 2 || n === 3) choosePage({ systems: n })
+    else if (pageChoice) choosePage({ zoom: 1 })
+    applyPageZoom()
+  }
+  /** Systems can be shown: the single page view of a page with known bars. */
+  const canFocus = $derived(!!opened?.measure_boxes?.length && (pageMode === 'single' || (performance && pageMode === 'scroll')))
   /** The pane the buttons and keys zoom: the one being read or edited. */
   const zoomPane = $derived<ZoomPane>(view === 'pdf' && !splitEdit && opened?.pdf_url ? 'pdf' : 'note')
-  const zoomNow = $derived(zoomPane === 'pdf' ? pdfZoom : noteZoom)
+  const zoomNow = $derived(zoomPane === 'pdf' ? (pdfSystems ? pdfShown : pdfZoom) : noteZoom)
+  const zoomOf = (pane: ZoomPane) => (pane === 'pdf' ? (pdfSystems ? pdfShown : pdfZoom) : noteZoom)
   function setZoom(pane: ZoomPane, z: number) {
     z = Math.round(Math.min(ZOOM_MAX[pane], Math.max(ZOOM_MIN, z)) * 100) / 100
     if (Math.abs(z - 1) < 0.03) z = 1
     clearTimeout(zoomTimer)
     if (pane === 'pdf') {
-      if (z === pdfZoom) return
+      const was = pageChoice
+      if (was ? 'zoom' in was && was.zoom === z : z === 1) return
+      choosePage({ zoom: z })
       pdfZoom = z
       zoomTimer = setTimeout(() => (pdfZoomDrawn = z), 60) as unknown as number
     } else {
@@ -1389,7 +1422,7 @@
   }
   /** One step on the 25 % ladder (100, 125, 156, ...). */
   function zoomStep(pane: ZoomPane, d: number) {
-    const z = pane === 'pdf' ? pdfZoom : noteZoom
+    const z = zoomOf(pane)
     const n = Math.round(Math.log(z) / Math.log(ZOOM_STEP)) + d
     setZoom(pane, Math.pow(ZOOM_STEP, n))
   }
@@ -1407,14 +1440,14 @@
       if (!pane) return
       e.preventDefault()
       const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY
-      setZoom(pane, (pane === 'pdf' ? pdfZoom : noteZoom) * Math.exp(-dy * 0.01))
+      setZoom(pane, zoomOf(pane) * Math.exp(-dy * 0.01))
     }
     let from = 1
     const gstart = (e: Event) => {
       const pane = paneOf(e)
       if (!pane) return
       e.preventDefault()
-      from = pane === 'pdf' ? pdfZoom : noteZoom
+      from = zoomOf(pane)
     }
     const gchange = (e: Event) => {
       const pane = paneOf(e)
@@ -1744,13 +1777,34 @@
           {#if opened.pdf_url}
             <label class="row"
               >{t('read.pageMode')}
-              <select value={pageMode} onchange={(e) => setPageMode((e.target as HTMLSelectElement).value as PageMode)}>
+              <select class="pagemodesel" value={pageMode} onchange={(e) => setPageMode((e.target as HTMLSelectElement).value as PageMode)}>
                 <option value="single">{t('read.pageSingle')}</option>
                 <option value="two">{t('read.pageTwo')}</option>
                 <option value="half">{t('read.pageHalf')}</option>
                 <option value="scroll">{t('read.pageScroll')}</option>
               </select>
             </label>
+            {#if view === 'pdf'}
+              <!-- VIEW-10 -->
+              <label class="row"
+                >{t('focus.label')}
+                <select
+                  class="focussel"
+                  disabled={!canFocus}
+                  value={pdfSystems ? String(pdfSystems) : pageChoice && 'zoom' in pageChoice && pageChoice.zoom !== 1 ? 'z' : '0'}
+                  onchange={(e) => setSystems(Number((e.target as HTMLSelectElement).value) || 0)}
+                >
+                  <option value="0">{t('focus.page')}</option>
+                  <option value="1">{t('focus.one')}</option>
+                  <option value="2">{t('focus.two')}</option>
+                  <option value="3">{t('focus.three')}</option>
+                  {#if !pdfSystems && pageChoice && 'zoom' in pageChoice && pageChoice.zoom !== 1}
+                    <option value="z">{t('focus.own', { n: Math.round(pageChoice.zoom * 100) })}</option>
+                  {/if}
+                </select>
+              </label>
+              <p class="focushint">{canFocus ? t('focus.hint') : t('focus.cannot')}</p>
+            {/if}
           {/if}
           <label class="check"
             ><input type="checkbox" checked={barTaps} onchange={(e) => setBarTaps((e.target as HTMLInputElement).checked)} /> {t('read.barTaps')}</label
@@ -1980,8 +2034,13 @@
             {stamp}
             onedit={annEdit}
             onside={barTaps ? stepBar : null}
-            onpage={(p, n) => (pdfPage = { page: p, pages: n })}
+            onpage={(p, n) => {
+              pdfPage = { page: p, pages: n }
+              applyPageZoom()
+            }}
             zoom={pdfZoomDrawn}
+            systems={pdfSystems}
+            onzoom={(z) => (pdfShown = z)}
           />
         </div>
       {/if}

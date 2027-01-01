@@ -133,7 +133,7 @@ async function headerAction(page, label) {
 // Page view (••• menu): 'scroll' fills a phone screen with music.
 async function pageMode(page, m) {
   await page.click('.top button:has-text("•••")')
-  await page.selectOption('.popover.more select >> nth=-1', m).catch(() => {})
+  await page.selectOption('.popover.more select.pagemodesel', m).catch(() => {})
   await page.click('.top button:has-text("•••")')
   await page.waitForTimeout(900)
 }

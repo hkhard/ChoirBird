@@ -11,6 +11,7 @@
   import { prefetch, readyPage } from './pagecache'
   import type { AnnDoc, AnnCommand, Tool } from './annot'
   import { t } from './i18n.svelte'
+  import { focusZoom, groupCount, groupOf, groupRect, groupScroll, systemOf, systemsOnPage } from './focus'
 
   interface Props {
     /** Beside the note editor: names the pane and lets the keyboard scroll it. */
@@ -39,6 +40,12 @@
     /** VIEW-09: 1 = the page as the mode fits it; above 1 the pane scrolls
      * both ways. */
     zoom?: number
+    /** VIEW-10: show this many systems at a time (1 to 3; 0 = off, use
+     * `zoom`). Only in the single page view, on a page whose systems are
+     * known. */
+    systems?: number
+    /** The zoom the page is drawn at, whenever it changes. */
+    onzoom?: (zoom: number) => void
   }
   let {
     url,
@@ -57,6 +64,8 @@
     onside = null,
     onpage = () => {},
     zoom = 1,
+    systems = 0,
+    onzoom = () => {},
     label,
   }: Props = $props()
 
@@ -71,7 +80,10 @@
   let pageEls: (HTMLDivElement | undefined)[] = $state([])
 
   $effect(() => {
-    onpage(page, pages)
+    const p = page
+    const n = pages
+    // What the owner reads in its handler is not this effect's business.
+    untrack(() => onpage(p, n))
   })
 
   export function pageInfo() {
@@ -126,13 +138,76 @@
     // Page height allowed so the tallest system still fits, with a margin.
     return tallest > 0 ? (box.h * 0.94) / tallest : 0
   })
+  // VIEW-10: zoom so that `systems` systems fill the pane, and move from
+  // one such group to the next.
+  let stackEl: HTMLDivElement | undefined = $state()
+  /** Width over height of each page seen so far. */
+  let aspect: Record<number, number> = $state({})
+  $effect(() => {
+    const d = doc
+    const p = page
+    if (!d || systems <= 0 || p < 1 || p > pages || untrack(() => aspect[p])) return
+    d.getPage(p).then((pg) => {
+      const v = pg.getViewport({ scale: 1 })
+      if (d === doc && v.height > 0) aspect[p] = v.width / v.height
+    }, () => {})
+  })
+  let sys = $derived(systems > 0 && mode === 'single' ? systemsOnPage(boxes, page) : [])
+  /** The page at zoom 1, in CSS pixels. */
+  let base = $derived.by(() => {
+    const a = aspect[page] ?? Object.values(aspect)[0]
+    if (!a || box.w <= 0 || box.h <= 0) return null
+    const [mw, mh] = fitWidth ? [box.w - 8, fitH] : [box.w, box.h]
+    const w = mh > 0 ? Math.min(mw, mh * a) : mw
+    return { w, h: w / a }
+  })
+  let focusZ = $derived(sys.length && base ? focusZoom(sys, systems, base.w, base.h, box.w, box.h) : null)
+  let focusOn = $derived(focusZ !== null)
+  /** The zoom the page is drawn at. */
+  let z = $derived(focusZ ?? zoom)
+  $effect(() => {
+    const now = z
+    untrack(() => onzoom(now))
+  })
+  /** The group of systems in view (may be past the end: see `group`). */
+  let grp = $state(0)
+  let groups = $derived(focusOn ? groupCount(sys, systems) : 0)
+  let group = $derived(Math.max(0, Math.min(grp, groups - 1)))
+  let snapped = ''
+  let snappedPage = ''
+  $effect(() => {
+    const h = host
+    const el = fitWidth ? fitEl : stackEl
+    const r = focusOn ? groupRect(sys, systems, group) : null
+    if (!h || !el || !r || !base) return
+    const where = `${url}|${page}|${z}|${systems}|${Math.round(box.w)}x${Math.round(box.h)}`
+    const key = `${where}|${group}`
+    if (key === snapped) return
+    snapped = key
+    // Glide between groups on one page; a new page or zoom is just shown.
+    const glide = where === snappedPage && !matchMedia('(prefers-reduced-motion: reduce)').matches
+    snappedPage = where
+    const want = base.w * z
+    let n = 0
+    const go = () => {
+      // The page gets its size when its bitmap is ready.
+      if (Math.abs(el.clientWidth - want) > 2 && n++ < 120) return void requestAnimationFrame(go)
+      if (key !== snapped) return
+      const hr = h.getBoundingClientRect()
+      const er = el.getBoundingClientRect()
+      const to = groupScroll(r, er.width, er.height, er.left - hr.left + h.scrollLeft, er.top - hr.top + h.scrollTop, h.clientWidth, h.clientHeight)
+      h.scrollTo({ ...to, behavior: glide ? 'smooth' : 'auto' })
+    }
+    requestAnimationFrame(go)
+  })
+
   // NFR-03: draw the pages a turn will show next while the reader is still
   // on this one (one ahead and one behind; two ahead in a spread), at the
   // size the current mode shows them, so a turn only copies a bitmap.
   $effect(() => {
     if (!doc || box.w <= 0 || mode === 'scroll') return
     const d = doc
-    const [w, h] = (fitWidth ? [box.w - 8, fitH] : twoUp ? [box.w / 2 - 6, box.h] : [box.w, box.h]).map((v) => v * zoom)
+    const [w, h] = (fitWidth ? [box.w - 8, fitH] : twoUp ? [box.w / 2 - 6, box.h] : [box.w, box.h]).map((v) => v * z)
     const near = twoUp ? [page + 2, page + 3, page - 2, page - 1] : [page + 1, page - 1, page + 2]
     const todo = near.filter((p) => p >= 1 && p <= pages)
     untrack(() => prefetch(d, todo, w, h))
@@ -178,7 +253,7 @@
   // above it), also on the first page and after a rotation.
   let fittedFor = ''
   $effect(() => {
-    if (!fitWidth || !fitEl || !host) return
+    if (!fitWidth || !fitEl || !host || focusOn) return
     const key = `${url}|${page}|${Math.round(box.w)}`
     if (key === fittedFor) return
     fittedFor = key
@@ -193,11 +268,13 @@
   // page gets its new size when its bitmap is ready, so wait for that.
   let zoomedAt = 1
   $effect(() => {
-    const z = zoom
+    const zn = z
     const h = host
-    if (z === zoomedAt || !h) return
-    const k = z / zoomedAt
-    zoomedAt = z
+    if (zn === zoomedAt || !h) return
+    const k = zn / zoomedAt
+    zoomedAt = zn
+    // A page that shows whole systems is placed by its group instead.
+    if (untrack(() => focusOn)) return
     const cx = h.scrollLeft + h.clientWidth / 2
     const cy = h.scrollTop + h.clientHeight / 2
     const sw = h.scrollWidth
@@ -215,11 +292,12 @@
     if (twoUp && p % 2 === 0) p -= 1
     page = p
     half = false
+    grp = 0
     if (mode === 'scroll') {
       tick().then(() => pageEls[p - 1]?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
     }
     // Width-fitted page: start at its first system (the title is above).
-    if (fitWidth) tick().then(() => host?.scrollTo({ top: firstSystemTop(p) }))
+    if (fitWidth && !focusOn) tick().then(() => host?.scrollTo({ top: firstSystemTop(p) }))
   }
 
   /** PERF-05: a whole page, whatever the mode (swipe). */
@@ -234,6 +312,17 @@
   }
 
   export function turn(d: number) {
+    if (focusOn) {
+      // Through the page group by group, then on to the next page: its
+      // first group going forward, its last going back.
+      if (d > 0 && group < groups - 1) grp = group + 1
+      else if (d < 0 && group > 0) grp = group - 1
+      else if (page + d >= 1 && page + d <= pages) {
+        show(page + d)
+        if (d < 0) grp = Number.MAX_SAFE_INTEGER
+      }
+      return
+    }
     if (fitWidth && host) {
       // Down the page first, then on to the next one.
       const more = host.scrollTop + host.clientHeight < host.scrollHeight - 4
@@ -273,6 +362,18 @@
   function followTo(measure: number) {
     const b = boxes && measure >= 0 ? boxes[measure] : null
     if (!follow || !b || b.page > pages) return
+    if (systems > 0 && mode === 'single') {
+      const s = systemsOnPage(boxes, b.page)
+      const i = systemOf(s, b)
+      if (i >= 0) {
+        if (b.page !== page) {
+          page = b.page
+          half = false
+        }
+        grp = groupOf(i, systems)
+        return
+      }
+    }
     if (fitWidth) {
       const reveal = () => {
         if (!host || !fitEl) return
@@ -332,7 +433,8 @@
 <div
   class="pdfhost"
   class:scroll={mode === 'scroll' || fitWidth}
-  class:zoomed={zoom > 1}
+  class:zoomed={z > 1 || focusOn}
+  data-focus={focusOn ? `${group + 1}/${groups}` : undefined}
   bind:this={host}
   role={label ? 'region' : undefined}
   aria-label={label}
@@ -344,27 +446,27 @@
   {#if doc && box.w > 0}
     {#if fitWidth}
       <div class="column">
-        <PdfPage {doc} n={page} fitW={(box.w - 8) * zoom} fitH={fitH * zoom} {...common} bind:el={fitEl} />
+        <PdfPage {doc} n={page} fitW={(box.w - 8) * z} fitH={fitH * z} {...common} bind:el={fitEl} />
       </div>
     {:else if mode === 'scroll'}
       <div class="column">
         {#each Array.from({ length: pages }, (_, i) => i + 1) as n (n)}
-          <PdfPage {doc} {n} fitW={Math.min(box.w - 16, 1400) * zoom} fitH={0} {...common} bind:el={pageEls[n - 1]} />
+          <PdfPage {doc} {n} fitW={Math.min(box.w - 16, 1400) * z} fitH={0} {...common} bind:el={pageEls[n - 1]} />
         {/each}
       </div>
     {:else if twoUp}
       <div class="spread">
-        <PdfPage {doc} n={page} fitW={(box.w / 2 - 6) * zoom} fitH={box.h * zoom} {...common} />
+        <PdfPage {doc} n={page} fitW={(box.w / 2 - 6) * z} fitH={box.h * z} {...common} />
         {#if page + 1 <= pages}
-          <PdfPage {doc} n={page + 1} fitW={(box.w / 2 - 6) * zoom} fitH={box.h * zoom} {...common} />
+          <PdfPage {doc} n={page + 1} fitW={(box.w / 2 - 6) * z} fitH={box.h * z} {...common} />
         {/if}
       </div>
     {:else}
       <div class="stack">
-        <PdfPage {doc} n={page} fitW={box.w * zoom} fitH={box.h * zoom} {...common} />
+        <PdfPage {doc} n={page} fitW={box.w * z} fitH={box.h * z} {...common} bind:el={stackEl} />
         {#if mode === 'half' && half && page + 1 <= pages}
           <div class="halfover">
-            <PdfPage {doc} n={page + 1} fitW={box.w * zoom} fitH={box.h * zoom} {...common} clip="inset(0 0 50% 0)" />
+            <PdfPage {doc} n={page + 1} fitW={box.w * z} fitH={box.h * z} {...common} clip="inset(0 0 50% 0)" />
             <div class="halfline"></div>
           </div>
         {/if}
