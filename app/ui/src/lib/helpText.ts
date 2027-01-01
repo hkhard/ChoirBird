@@ -124,9 +124,10 @@ function en(c: Ctx): Topic[] {
     {
       id: 'tracks',
       title: 'Practice tracks',
-      keywords: 'practice track export audio m4a mp3 part listen car',
+      keywords: 'practice track export audio m4a mp3 part listen car recording follow original bars',
       blocks: [
         { p: 'Make audio files to practise with away from the music, for example in the car: open a piece, then Practice track per part. You get one file per part, with that part in front, to save or share.' },
+        { h: 'Play along with a real recording', p: 'Add a recording you have as a file (M4A, MP3, WAV) under the three dots in a piece, at Recording. It plays with the score and has its own volume in the mixer. To keep the score in step with it, choose "Follow the recording: mark bars". The recording plays from the start and you tap the big button each time the bar begins. For a recording in steady tempo the first and the last bar are enough: type the number of the last bar before you tap it. The parts, the cursor and the page turns then follow the recording, also when you slow it down.' },
       ],
     },
     devicesEn(c),
@@ -467,9 +468,10 @@ function sv(c: Ctx): Topic[] {
     {
       id: 'tracks',
       title: 'Övningsfiler',
-      keywords: 'övningsfil övningsspår exportera ljud m4a mp3 stämma lyssna bil',
+      keywords: 'övningsfil övningsspår exportera ljud m4a mp3 stämma lyssna bil inspelning följ original takter',
       blocks: [
         { p: 'Gör ljudfiler att öva med utan noter, till exempel i bilen: öppna ett stycke och välj Övningsfil per stämma. Du får en fil per stämma, med den stämman framlyft, att spara eller dela.' },
+        { h: 'Spela med en riktig inspelning', p: 'Lägg till en inspelning som du har som fil (M4A, MP3, WAV) under de tre punkterna i ett stycke, vid Inspelning. Den spelas med noterna och har sin egen volym i mixern. För att noterna ska hålla takt med den väljer du "Följ inspelningen: markera takter". Inspelningen spelas från början och du trycker på den stora knappen varje gång takten börjar. För en inspelning i jämnt tempo räcker första och sista takten: skriv numret på sista takten innan du trycker. Stämmorna, markören och sidvändningarna följer sedan inspelningen, även när du sänker tempot.' },
       ],
     },
     devicesSv(c),

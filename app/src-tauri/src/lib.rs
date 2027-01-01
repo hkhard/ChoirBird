@@ -961,6 +961,35 @@ struct TrackInfo {
     /// Length of the recording in seconds (filled when opened).
     #[serde(default)]
     duration_sec: f64,
+    /// Bar anchors `(played bar index, track second)`: where bars start in
+    /// the recording. With anchors the score follows the recording and
+    /// `offset_sec` comes from them (see [`follow_recording`]).
+    #[serde(default)]
+    anchors: Vec<(usize, f64)>,
+}
+
+/// PERF-04: the score clock in step with the recording's bar anchors, and
+/// the track settings with the offset that goes with it. All the time math
+/// is `Timemap::following`.
+fn follow_recording(
+    tm: cantor_timeline::Timemap,
+    info: &TrackInfo,
+) -> (cantor_timeline::Timemap, TrackInfo) {
+    let anchors: Vec<cantor_timeline::Anchor> = info
+        .anchors
+        .iter()
+        .map(|&(visit, track_sec)| cantor_timeline::Anchor { visit, track_sec })
+        .collect();
+    match tm.following(&anchors) {
+        Some((tm, offset_sec)) => (
+            tm,
+            TrackInfo {
+                offset_sec,
+                ..info.clone()
+            },
+        ),
+        None => (tm, info.clone()),
+    }
 }
 
 fn load_track_info(
@@ -2794,12 +2823,20 @@ fn set_track_info(
     file: String,
     offset_sec: f64,
     markers: Vec<(f64, u32)>,
+    anchors: Option<Vec<(usize, f64)>>,
     paths: State<'_, Paths>,
     player: State<'_, Shared>,
 ) -> Result<(), String> {
     let e = paths.entry(&file)?;
     let mut info = load_track_info(&paths, &file, &e);
     info.offset_sec = offset_sec;
+    // Bar anchors take effect when the score is opened again (they change
+    // the score clock); `None` keeps them.
+    if let Some(mut a) = anchors {
+        a.retain(|x| x.1.is_finite());
+        a.sort_by_key(|x| x.0);
+        info.anchors = a;
+    }
     info.markers = markers.clone();
     info.markers.sort_by(|a, b| a.0.total_cmp(&b.0));
     let dir = if file.starts_with("1:") {
@@ -3532,6 +3569,12 @@ fn open_score(
         }
     }
     let tm = cantor_timeline::build_timemap(&score);
+    // PERF-04: with bar anchors the score follows the recording.
+    let (tm, track_info) = if entry.track_file.is_some() {
+        follow_recording(tm, &track_info)
+    } else {
+        (tm, track_info)
+    };
     let title = entry.title.clone();
     let choir = match choir.as_deref() {
         Some("male") => Some(Choir::Male),
@@ -5167,5 +5210,36 @@ mod nfr_14 {
         let msix = include_str!("../../../tools/msix/pack.ps1");
         assert!(!msix.contains("GITHUB_RUN_NUMBER"));
         assert!(msix.contains("$($v[0]).$($v[1]).$($v[2]).0"));
+    }
+
+    #[test]
+    fn perf_04_saved_bar_marks_set_the_offset_and_the_score_clock() {
+        use crate::{follow_recording, TrackInfo};
+        let x = std::fs::read(format!(
+            "{}/../../fixtures/scores/mozart-lacrymosa/mozart-lacrymosa-from-requiem-satb-with-piano.mxl",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .unwrap();
+        let tm = cantor_timeline::build_timemap(&cantor_score::parse_score_file(&x).unwrap());
+        // No marks: the clock and the typed offset stand.
+        let plain = TrackInfo {
+            offset_sec: 1.5,
+            ..Default::default()
+        };
+        let (same, info) = follow_recording(tm.clone(), &plain);
+        assert_eq!(same, tm);
+        assert_eq!(info.offset_sec, 1.5);
+        // Marks as they are stored (an old file has none: serde default).
+        let old: TrackInfo = serde_json::from_str(r#"{"offset_sec":2.0,"markers":[]}"#).unwrap();
+        assert!(old.anchors.is_empty());
+        let marked: TrackInfo =
+            serde_json::from_str(r#"{"offset_sec":9.0,"anchors":[[0,4.0],[8,44.0]]}"#).unwrap();
+        let (bent, info) = follow_recording(tm.clone(), &marked);
+        // Bar 1 at second 4 and bar 9 at second 44 of the recording.
+        let on_track = |visit: usize| bent.seconds_at(bent.measure_starts[visit]) + info.offset_sec;
+        assert!((on_track(0) - 4.0).abs() < 1e-6);
+        assert!((on_track(8) - 44.0).abs() < 1e-6);
+        assert_eq!(info.anchors, marked.anchors);
+        assert_eq!(bent.measure_starts, tm.measure_starts);
     }
 }

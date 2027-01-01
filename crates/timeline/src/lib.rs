@@ -457,3 +457,82 @@ fn beat_grid((num, den): (u32, u32)) -> (Tick, u32) {
         (note, num.max(1))
     }
 }
+
+/// PERF-04: where a played bar starts in a recording. `visit` is the bar's
+/// index in the played order (`Timemap::measure_starts`), `track_sec` the
+/// second of the recording at which it begins.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Anchor {
+    pub visit: usize,
+    pub track_sec: f64,
+}
+
+impl Timemap {
+    /// PERF-04: the timemap in step with a recording, and the recording's
+    /// second at score second 0 (the backing track's offset). The recording
+    /// plays as it is; the score's tempo bends to it.
+    ///
+    /// * No usable anchor: `None`.
+    /// * One anchor: the same timemap, moved against the recording.
+    /// * More: between two anchors every tempo is scaled by the same factor,
+    ///   so that both bars start when the recording says (tempo changes
+    ///   written between them keep their proportion). Before the first and
+    ///   after the last anchor the factor is the mean over all anchors.
+    ///
+    /// Anchors are taken in played order; one that names no bar, has no
+    /// finite time, repeats a bar or runs backwards in time is dropped.
+    pub fn following(&self, anchors: &[Anchor]) -> Option<(Timemap, f64)> {
+        let mut sorted: Vec<Anchor> = anchors
+            .iter()
+            .copied()
+            .filter(|a| a.visit < self.measure_starts.len() && a.track_sec.is_finite())
+            .collect();
+        sorted.sort_by_key(|a| a.visit);
+        // (tick, score second, track second), strictly increasing in all.
+        let mut pts: Vec<(Tick, f64, f64)> = Vec::new();
+        for a in sorted {
+            let tick = self.measure_starts[a.visit];
+            match pts.last() {
+                Some(&(t, _, sec)) if tick <= t || a.track_sec <= sec => {}
+                _ => pts.push((tick, self.seconds_at(tick), a.track_sec)),
+            }
+        }
+        let (first, last) = (*pts.first()?, *pts.last()?);
+        if pts.len() == 1 {
+            return Some((self.clone(), first.2 - first.1));
+        }
+        // Score seconds per recording second, over everything anchored.
+        let mean = (last.1 - first.1) / (last.2 - first.2);
+        let factor = |tick: Tick| {
+            pts.windows(2)
+                .find(|w| tick >= w[0].0 && tick < w[1].0)
+                .map_or(mean, |w| (w[1].1 - w[0].1) / (w[1].2 - w[0].2))
+        };
+        let bpm_at = |tick: Tick| {
+            self.tempos
+                .iter()
+                .take_while(|t| t.0 <= tick)
+                .last()
+                .or(self.tempos.first())
+                .map_or(DEFAULT_TEMPO, |t| t.1)
+        };
+        let mut cuts: Vec<Tick> = self.tempos.iter().map(|t| t.0).collect();
+        cuts.extend(pts.iter().map(|p| p.0));
+        cuts.push(0);
+        cuts.sort_unstable();
+        cuts.dedup();
+        let tempos: Vec<(Tick, f64)> = cuts
+            .into_iter()
+            .map(|c| (c, bpm_at(c) * factor(c)))
+            .collect();
+        let mut out = self.clone();
+        for n in &mut out.notes {
+            n.sec_on = seconds_at(&tempos, n.tick_on);
+            n.sec_off = seconds_at(&tempos, n.tick_off);
+        }
+        out.duration_sec = seconds_at(&tempos, out.duration_ticks);
+        let offset = first.2 - seconds_at(&tempos, first.0);
+        out.tempos = tempos;
+        Some((out, offset))
+    }
+}

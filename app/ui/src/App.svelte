@@ -1818,6 +1818,15 @@
               track={opened.track}
               page={currentPage()}
               {position}
+              bars={opened.measures.length}
+              onstart={async () => {
+                if (playing) await toggle()
+                await toStart()
+                await toggle()
+              }}
+              onstop={async () => {
+                if (playing) await toggle()
+              }}
               onchanged={async () => {
                 if (currentEntry) await open(currentEntry, opened?.choir === 'auto' ? undefined : opened?.choir, setCtx ?? undefined)
               }}

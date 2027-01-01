@@ -108,6 +108,8 @@ export interface TrackInfo {
   offset_sec: number
   markers: [number, number][]
   duration_sec: number
+  /** PERF-04: bar marks `(played bar index, track second)`; with them the score follows the recording. */
+  anchors?: [number, number][]
 }
 
 export interface Strip {
@@ -550,8 +552,8 @@ export const api = {
       headers: { 'x-score': encodeURIComponent(file), 'x-name': encodeURIComponent(f.name) },
     }),
   removeTrack: (file: string) => invoke<void>('remove_track', { file }),
-  setTrackInfo: (file: string, offsetSec: number, markers: [number, number][]) =>
-    invoke<void>('set_track_info', { file, offsetSec, markers }),
+  setTrackInfo: (file: string, offsetSec: number, markers: [number, number][], anchors?: [number, number][]) =>
+    invoke<void>('set_track_info', { file, offsetSec, markers, anchors: anchors ?? null }),
   /** DATA-02: folder sync (iCloud Drive, OneDrive, Google Drive …). */
   syncNow: () =>
     invoke<{ folder: string | null; sent: number; received: number; changed: number; pending: number }>('sync_now'),

@@ -771,7 +771,7 @@ exports.setup = async function setup(page, dir) {
           sample_rate: 48000,
           pdf_url: file === '1:Christmas' ? null : '0/score.pdf',
           measure_boxes: file === '1:Lacrymosa' || file === '0:Demo' ? boxes : null,
-          track: store.track && file === '1:Mine' ? { offset_sec: store.track.offset_sec, markers: store.track.markers, duration_sec: 30 } : null,
+          track: store.track && file === '1:Mine' ? { offset_sec: store.track.offset_sec, markers: store.track.markers, duration_sec: 30, anchors: store.track.anchors ?? [] } : null,
           _transpose: transpose,
         }),
         status: () => {
@@ -793,8 +793,8 @@ exports.setup = async function setup(page, dir) {
         remove_track: () => {
           store.track = null
         },
-        set_track_info: ({ offsetSec, markers }) => {
-          store.track = { ...store.track, offset_sec: offsetSec, markers, fired: new Set() }
+        set_track_info: ({ offsetSec, markers, anchors }) => {
+          store.track = { ...store.track, offset_sec: offsetSec, markers, anchors: anchors ?? store.track.anchors ?? [], fired: new Set() }
         },
         play: () => {
           playing = true

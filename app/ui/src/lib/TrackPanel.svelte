@@ -11,17 +11,60 @@
     page: number
     /** Current playback position in score seconds. */
     position: number
+    /** Bars in the played order (0: nothing to mark). */
+    bars?: number
+    /** Play from the very start, and stop (for marking bars). */
+    onstart?: () => void | Promise<void>
+    onstop?: () => void | Promise<void>
     onchanged: () => void
   }
-  let { file, track, page, position, onchanged }: Props = $props()
+  let { file, track, page, position, bars = 0, onstart, onstop, onchanged }: Props = $props()
 
   let input: HTMLInputElement | undefined = $state()
   let busy = $state(false)
   let msg = $state('')
   // Editable copies of the saved settings (seeded when the panel opens).
-  const seed = () => ({ offset: track?.offset_sec ?? 0, markers: [...(track?.markers ?? [])] })
+  const seed = () => ({ offset: track?.offset_sec ?? 0, markers: [...(track?.markers ?? [])], anchors: [...(track?.anchors ?? [])] })
   let offset = $state(seed().offset)
   let markers: [number, number][] = $state(seed().markers)
+  /** Saved bar marks `(played bar index, track second)`. */
+  let anchors: [number, number][] = $state(seed().anchors)
+  // Marking bars: the recording plays and each tap says "this bar starts now".
+  let tapping = $state(false)
+  let taps: [number, number][] = $state([])
+  /** The bar the next tap marks (1-based, in the played order). */
+  let next = $state(1)
+
+  async function startTaps() {
+    taps = []
+    next = 1
+    tapping = true
+    await onstart?.()
+  }
+  function tap() {
+    if (next < 1 || next > bars) return
+    // The recording's second right now (true whatever marks are in force).
+    const at = position + offset
+    const last = taps[taps.length - 1]
+    // A bar cannot start before the one marked before it.
+    if (last && (at <= last[1] || next - 1 <= last[0])) return
+    taps = [...taps, [next - 1, at]]
+    next = Math.min(bars + 1, next + 1)
+  }
+  async function endTaps(keep: boolean) {
+    tapping = false
+    await onstop?.()
+    if (!keep || !taps.length) return
+    anchors = $state.snapshot(taps) as [number, number][]
+    await save(anchors)
+    // The score clock changes: open the score again.
+    onchanged()
+  }
+  async function clearAnchors() {
+    anchors = []
+    await save([])
+    onchanged()
+  }
 
   async function pick(e: Event) {
     const el = e.target as HTMLInputElement
@@ -39,8 +82,8 @@
     busy = false
   }
 
-  async function save() {
-    await api.setTrackInfo(file, offset, $state.snapshot(markers) as [number, number][])
+  async function save(marks?: [number, number][]) {
+    await api.setTrackInfo(file, offset, $state.snapshot(markers) as [number, number][], marks)
   }
 
   function fmt(s: number) {
@@ -64,6 +107,22 @@
 <div class="col track">
   <span>{t('trk.title')}</span>
   {#if track}
+    {#if tapping}
+      <p class="hint">{t('trk.tapHint')}</p>
+      <button class="tap" onclick={tap} disabled={next > bars}>{next > bars ? t('trk.tapEnd') : t('trk.tap', { n: next })}</button>
+      <label class="row"
+        >{t('trk.tapNext')}
+        <input type="number" min="1" max={bars} step="1" value={next} onchange={(e) => (next = Math.max(1, Math.min(bars, Math.round(Number((e.target as HTMLInputElement).value)) || 1)))} />
+      </label>
+      <p class="hint" aria-live="polite">{t('trk.tapped', { n: taps.length })}</p>
+      <div class="row">
+        <button onclick={() => endTaps(true)} disabled={!taps.length}>{t('trk.tapDone')}</button>
+        <button onclick={() => endTaps(false)}>{t('common.cancel')}</button>
+      </div>
+    {:else}
+    {#if anchors.length}
+      <p class="hint synced">{t('trk.synced', { n: anchors.length })}</p>
+    {:else}
     <label class="row"
       >{t('trk.offset')}
       <input
@@ -76,6 +135,13 @@
         }}
       />
     </label>
+    {/if}
+    {#if bars > 0}
+      <div class="row">
+        <button onclick={startTaps}>{t(anchors.length ? 'trk.tapAgain' : 'trk.tapStart')}</button>
+        {#if anchors.length}<button onclick={clearAnchors}>{t('trk.tapClear')}</button>{/if}
+      </div>
+    {/if}
     <div class="row">
       <button onclick={addTurn}>{t('trk.addTurn', { page: page + 1 })}</button>
     </div>
@@ -100,6 +166,7 @@
       <button onclick={() => input?.click()} disabled={busy}>{t('trk.replace')}</button>
       <button onclick={remove}>{t('trk.remove')}</button>
     </div>
+    {/if}
   {:else}
     <p class="hint">{t('trk.hint')}</p>
     <button onclick={() => input?.click()} disabled={busy}>{busy ? t('lib.importing') : t('trk.add')}</button>
@@ -112,6 +179,14 @@
   .track input[type='number'] {
     width: 6em;
     font-size: 1rem;
+  }
+  .track .tap {
+    min-height: 4.5rem;
+    font-size: 1.125rem;
+    font-weight: 600;
+    background: var(--accent);
+    color: var(--accent-ink);
+    touch-action: manipulation;
   }
   .markers {
     list-style: none;
