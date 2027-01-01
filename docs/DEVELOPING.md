@@ -249,7 +249,9 @@ to get the exact source. Before handing out a build:
    in `docs/store/testflight.md`.
 
 First upload: ChoirBird 0.2.0 (build 0.2.0.110, tag `v0.2.0`), 2026-11-23,
-"Upload succeeded". Latest: ChoirBird 1.2.13 (build 427, tag `v1.2.13`, `HOMR=1`), 2027-01-01,
+"Upload succeeded". Latest: ChoirBird 1.2.14 (build 436, tag `v1.2.14`, `HOMR=1`), 2027-01-02,
+the same way as 1.2.13 below: the recording comes with a shared set, the one-tap start, the tempo
+fit and the floating controls. Before it: ChoirBird 1.2.13 (build 427, tag `v1.2.13`, `HOMR=1`), 2027-01-01,
 for trying on a device: the score follows a recording (bar marks, finding bars by listening, a song
 from Apple Music) and zoom to systems. `xcodebuild -exportArchive` refused ("requires a provisioning
 profile with the Push Notifications feature"), so the signed IPA from `tools/ipad.sh release
