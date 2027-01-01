@@ -249,7 +249,13 @@ to get the exact source. Before handing out a build:
    in `docs/store/testflight.md`.
 
 First upload: ChoirBird 0.2.0 (build 0.2.0.110, tag `v0.2.0`), 2026-11-23,
-"Upload succeeded". Latest: ChoirBird 1.2.12 (build 412, tag `v1.2.12`, `HOMR=1`), 2026-12-29,
+"Upload succeeded". Latest: ChoirBird 1.2.13 (build 427, tag `v1.2.13`, `HOMR=1`), 2027-01-01,
+for trying on a device: the score follows a recording (bar marks, finding bars by listening, a song
+from Apple Music) and zoom to systems. `xcodebuild -exportArchive` refused ("requires a provisioning
+profile with the Push Notifications feature"), so the signed IPA from `tools/ipad.sh release
+app-store-connect` was uploaded as it was: `xcrun altool --upload-app -f gen/apple/build/arm64/ChoirBird.ipa
+-t ios --apiKey <key id> --apiIssuer <issuer>` (the key is found in `~/.appstoreconnect/private_keys`).
+Before that: ChoirBird 1.2.12 (build 412, tag `v1.2.12`, `HOMR=1`), 2026-12-29,
 with the API key: the same code as 1.2.11 on iPad and iPhone (zoom is for computers only). App Store
 version 1.2.12 was made through the API with What's New in sv and en and this build attached,
 state "Prepare for Submission", manual release, not sent for review. Note: the API build
