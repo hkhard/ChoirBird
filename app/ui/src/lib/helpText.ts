@@ -128,6 +128,7 @@ function en(c: Ctx): Topic[] {
       blocks: [
         { p: 'Make audio files to practise with away from the music, for example in the car: open a piece, then Practice track per part. You get one file per part, with that part in front, to save or share.' },
         { h: 'Play along with a real recording', p: 'Add a recording you have as a file (M4A, MP3, WAV) under the three dots in a piece, at Recording. It plays with the score and has its own volume in the mixer. To keep the score in step with it, choose "Follow the recording: mark bars". The recording plays from the start and you tap the big button each time the bar begins. For a recording in steady tempo the first and the last bar are enough: type the number of the last bar before you tap it. The parts, the cursor and the page turns then follow the recording, also when you slow it down.' },
+        { h: 'A song from Apple Music (iPhone and iPad)', p: 'With an Apple Music subscription you can use a song from Apple Music as the recording: under the three dots, at Recording, choose "Choose a song from Apple Music". The system plays the song beside the parts, so its volume follows the volume buttons of the device and it is not in the mixer. Mark the bars in the same way, so that the score follows the song. It needs a network, and only the name and the number of the song are saved with the score.' },
       ],
     },
     devicesEn(c),
@@ -472,6 +473,7 @@ function sv(c: Ctx): Topic[] {
       blocks: [
         { p: 'Gör ljudfiler att öva med utan noter, till exempel i bilen: öppna ett stycke och välj Övningsfil per stämma. Du får en fil per stämma, med den stämman framlyft, att spara eller dela.' },
         { h: 'Spela med en riktig inspelning', p: 'Lägg till en inspelning som du har som fil (M4A, MP3, WAV) under de tre punkterna i ett stycke, vid Inspelning. Den spelas med noterna och har sin egen volym i mixern. För att noterna ska hålla takt med den väljer du "Följ inspelningen: markera takter". Inspelningen spelas från början och du trycker på den stora knappen varje gång takten börjar. För en inspelning i jämnt tempo räcker första och sista takten: skriv numret på sista takten innan du trycker. Stämmorna, markören och sidvändningarna följer sedan inspelningen, även när du sänker tempot.' },
+        { h: 'En låt från Apple Music (iPhone och iPad)', p: 'Med ett Apple Music-abonnemang kan du använda en låt från Apple Music som inspelning: under de tre punkterna, vid Inspelning, väljer du "Välj en låt från Apple Music". Systemet spelar låten bredvid stämmorna, så dess volym följer enhetens volymknappar och den finns inte i mixern. Markera takterna på samma sätt, så att noterna följer låten. Det kräver nätverk, och bara låtens namn och nummer sparas med noterna.' },
       ],
     },
     devicesSv(c),

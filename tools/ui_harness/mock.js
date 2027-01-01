@@ -771,7 +771,7 @@ exports.setup = async function setup(page, dir) {
           sample_rate: 48000,
           pdf_url: file === '1:Christmas' ? null : '0/score.pdf',
           measure_boxes: file === '1:Lacrymosa' || file === '0:Demo' ? boxes : null,
-          track: store.track && file === '1:Mine' ? { offset_sec: store.track.offset_sec, markers: store.track.markers, duration_sec: 30, anchors: store.track.anchors ?? [] } : null,
+          track: store.track && file === '1:Mine' ? { offset_sec: store.track.offset_sec, markers: store.track.markers, duration_sec: 30, anchors: store.track.anchors ?? [], apple: store.track.apple ?? null } : null,
           _transpose: transpose,
         }),
         status: () => {
@@ -791,6 +791,17 @@ exports.setup = async function setup(page, dir) {
           store.track = { offset_sec: 0, markers: [], duration_sec: 30, fired: new Set() }
         },
         remove_track: () => {
+          store.track = null
+        },
+        // PERF-04: Apple Music (the harness turns it on with store.appleMusic).
+        apple_music_available: () => !!store.appleMusic,
+        apple_music_pick: () => {
+          if (store.appleMusic === 'denied') throw 'apple-music-denied'
+          const apple = { store_id: '1440818588', title: 'Uptown Funk', artist: 'Mark Ronson', duration_sec: 270 }
+          store.track = { offset_sec: 0, markers: [], anchors: [], duration_sec: 270, fired: new Set(), apple }
+          return apple
+        },
+        apple_music_remove: () => {
           store.track = null
         },
         set_track_info: ({ offsetSec, markers, anchors }) => {

@@ -7,6 +7,9 @@
 
 #[cfg(any(target_os = "ios", target_os = "macos"))]
 mod apple_convert;
+// The follower is tested everywhere; only iPhone and iPad use it.
+#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+mod apple_music;
 // The copy logic is tested everywhere; only Android uses it.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 mod android_assets;
@@ -966,6 +969,95 @@ struct TrackInfo {
     /// `offset_sec` comes from them (see [`follow_recording`]).
     #[serde(default)]
     anchors: Vec<(usize, f64)>,
+    /// A song from Apple Music as the recording (iPhone and iPad; used when
+    /// the score has no recording as a file). See `apple_music.rs`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    apple: Option<apple_music::Song>,
+}
+
+/// Where a score's `<stem>.track.json` is written.
+fn save_track_info(
+    paths: &Paths,
+    file: &str,
+    e: &cantor_library::import::LibraryEntry,
+    info: &TrackInfo,
+) -> Result<(), String> {
+    let dir = if file.starts_with("1:") {
+        e.dir.clone()
+    } else {
+        paths.user.clone()
+    };
+    cantor_library::import::write_atomic(
+        &dir.join(format!("{}.track.json", e.stem)),
+        &serde_json::to_vec_pretty(info).map_err(|e| e.to_string())?,
+    )
+    .map_err(|e| e.to_string())
+}
+
+/// PERF-04: can a song from Apple Music be the recording here?
+#[tauri::command]
+fn apple_music_available() -> bool {
+    cfg!(target_os = "ios")
+}
+
+/// PERF-04: let the singer choose a song from Apple Music as the score's
+/// recording. `None`: cancelled. The bar marks of an earlier recording go.
+#[tauri::command]
+async fn apple_music_pick(
+    file: String,
+    app: tauri::AppHandle,
+) -> Result<Option<apple_music::Song>, String> {
+    #[cfg(target_os = "ios")]
+    {
+        let (atx, arx) = std::sync::mpsc::channel();
+        apple_music::authorize(atx);
+        let allowed = tauri::async_runtime::spawn_blocking(move || arx.recv().unwrap_or(false))
+            .await
+            .map_err(|e| e.to_string())?;
+        if !allowed {
+            return Err("apple-music-denied".into());
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (etx, erx) = std::sync::mpsc::channel();
+        app.run_on_main_thread(move || {
+            let _ = etx.send(apple_music::present(tx));
+        })
+        .map_err(|e| e.to_string())?;
+        erx.recv().map_err(|e| e.to_string())??;
+        let picked: apple_music::Picked =
+            tauri::async_runtime::spawn_blocking(move || rx.recv().unwrap_or(Ok(None)))
+                .await
+                .map_err(|e| e.to_string())?;
+        let Some(song) = picked? else {
+            return Ok(None);
+        };
+        let paths = app.state::<Paths>();
+        let e = paths.entry(&file)?;
+        let mut info = load_track_info(&paths, &file, &e);
+        info.apple = Some(song.clone());
+        info.anchors.clear();
+        info.offset_sec = 0.0;
+        info.duration_sec = song.duration_sec;
+        save_track_info(&paths, &file, &e, &info)?;
+        Ok(Some(song))
+    }
+    #[cfg(not(target_os = "ios"))]
+    {
+        let _ = (&file, &app);
+        Err("apple-music-unsupported".into())
+    }
+}
+
+/// PERF-04: the score no longer follows a song from Apple Music.
+#[tauri::command]
+fn apple_music_remove(file: String, paths: State<'_, Paths>) -> Result<(), String> {
+    let e = paths.entry(&file)?;
+    let mut info = load_track_info(&paths, &file, &e);
+    info.apple = None;
+    info.anchors.clear();
+    info.offset_sec = 0.0;
+    apple_music::set_current(None);
+    save_track_info(&paths, &file, &e, &info)
 }
 
 /// PERF-04: the score clock in step with the recording's bar anchors, and
@@ -2839,16 +2931,8 @@ fn set_track_info(
     }
     info.markers = markers.clone();
     info.markers.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let dir = if file.starts_with("1:") {
-        e.dir.clone()
-    } else {
-        paths.user.clone()
-    };
-    cantor_library::import::write_atomic(
-        &dir.join(format!("{}.track.json", e.stem)),
-        &serde_json::to_vec_pretty(&info).map_err(|e| e.to_string())?,
-    )
-    .map_err(|e| e.to_string())?;
+    save_track_info(&paths, &file, &e, &info)?;
+    apple_music::set_offset(offset_sec);
     let _ = with_engine(&player, |eng| {
         eng.set_backing_offset(offset_sec);
         eng.set_turn_markers(
@@ -3492,6 +3576,8 @@ fn open_score(
     let dir_index = file.split(':').next().unwrap_or("0").to_string();
     let pdf_url = entry.pdf_file.as_ref().map(|f| format!("{dir_index}/{f}"));
     let track_info = load_track_info(&paths, &file, &entry);
+    // Set again below when this score follows a song from Apple Music.
+    apple_music::set_current(None);
     let Some(score_file) = entry.score_file.clone() else {
         // PDF only (e.g. a forScore .4sc): readable; plays its backing track
         // if one was added (PERF-04), no notes until converted.
@@ -3569,12 +3655,21 @@ fn open_score(
         }
     }
     let tm = cantor_timeline::build_timemap(&score);
-    // PERF-04: with bar anchors the score follows the recording.
-    let (tm, track_info) = if entry.track_file.is_some() {
+    // PERF-04: with bar anchors the score follows the recording. A file
+    // comes before a song from Apple Music.
+    let apple = match (&entry.track_file, &track_info.apple) {
+        (None, Some(song)) if apple_music_available() => Some(song.clone()),
+        _ => None,
+    };
+    let (tm, track_info) = if entry.track_file.is_some() || apple.is_some() {
         follow_recording(tm, &track_info)
     } else {
         (tm, track_info)
     };
+    apple_music::set_current(apple.clone().map(|song| apple_music::Current {
+        song,
+        offset_sec: track_info.offset_sec,
+    }));
     let title = entry.title.clone();
     let choir = match choir.as_deref() {
         Some("male") => Some(Choir::Male),
@@ -3631,7 +3726,11 @@ fn open_score(
         choir: choir_name.into(),
         voice_choir: voice_choir.into(),
         sample_rate: sr,
-        track: entry.track_file.as_ref().map(|_| track_info.clone()),
+        track: (entry.track_file.is_some() || apple.is_some()).then(|| TrackInfo {
+            // Only the recording in use is told to the UI.
+            apple: apple.clone(),
+            ..track_info.clone()
+        }),
     })
 }
 
@@ -3967,6 +4066,9 @@ pub fn run() {
             let slot: remote::SharedEngine = Default::default();
             remote::install(slot.clone());
             app.manage(slot);
+            // PERF-04: keeps a song from Apple Music in step with the score.
+            #[cfg(target_os = "ios")]
+            apple_music::start(app.handle().clone());
             app.manage(UiLang::default());
             // COND-05: `choirbird://join?…` from the clearinghouse join page.
             app.manage(choir::PendingLink::default());
@@ -4291,6 +4393,9 @@ pub fn run() {
             attach_track,
             remove_track,
             set_track_info,
+            apple_music_available,
+            apple_music_pick,
+            apple_music_remove,
             sync_now,
             choose_sync_folder,
             exposure::exposure_take,

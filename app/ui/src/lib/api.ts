@@ -110,6 +110,8 @@ export interface TrackInfo {
   duration_sec: number
   /** PERF-04: bar marks `(played bar index, track second)`; with them the score follows the recording. */
   anchors?: [number, number][]
+  /** PERF-04: a song from Apple Music is the recording (iPhone and iPad). */
+  apple?: { store_id: string; title: string; artist: string; duration_sec: number } | null
 }
 
 export interface Strip {
@@ -552,6 +554,11 @@ export const api = {
       headers: { 'x-score': encodeURIComponent(file), 'x-name': encodeURIComponent(f.name) },
     }),
   removeTrack: (file: string) => invoke<void>('remove_track', { file }),
+  /** PERF-04: can a song from Apple Music be the recording on this device? */
+  appleMusicAvailable: () => invoke<boolean>('apple_music_available'),
+  /** The system's song picker; null when cancelled. */
+  appleMusicPick: (file: string) => invoke<TrackInfo['apple']>('apple_music_pick', { file }),
+  appleMusicRemove: (file: string) => invoke<void>('apple_music_remove', { file }),
   setTrackInfo: (file: string, offsetSec: number, markers: [number, number][], anchors?: [number, number][]) =>
     invoke<void>('set_track_info', { file, offsetSec, markers, anchors: anchors ?? null }),
   /** DATA-02: folder sync (iCloud Drive, OneDrive, Google Drive …). */

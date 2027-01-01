@@ -1,7 +1,13 @@
 # Playing a score along with the real recording (investigation, 2027-01-01)
 
-Status: investigation and plan only. Nothing is built. Waiting for the
-product owner's yes on the recommendation below.
+Status 2027-01-01: the product owner answered (own file first, Apple Music
+as an option in the app, the bar marks may be shared) and then asked for
+Apple Music at once. Built: phase A (bar marks by tapping, for a file) and
+phase C (a song from Apple Music on iPhone and iPad, through MediaPlayer's
+`applicationQueuePlayer` instead of MusicKit for Swift, so no Swift and no
+developer token). Phase B (finding the marks automatically) is not built.
+Phase C has not run on a device: see `docs/IMPLEMENTATION_PLAN.md` for what
+is not verified. The text below is the investigation as it was written.
 
 ## The wish
 

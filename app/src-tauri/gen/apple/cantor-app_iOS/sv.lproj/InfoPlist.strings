@@ -1,2 +1,4 @@
 /* LIB-12: shown when ChoirBird first asks for the camera. */
 "NSCameraUsageDescription" = "ChoirBird använder kameran för att skanna noter till en PDF. Bilderna stannar på den här enheten.";
+/* PERF-04: shown when ChoirBird first asks for Apple Music. */
+"NSAppleMusicUsageDescription" = "ChoirBird spelar en låt som du väljer från Apple Music tillsammans med dina noter. Den läser inget annat i ditt musikbibliotek.";

@@ -3,6 +3,7 @@
   // the score (offset) and page turns on the track timeline.
   import { api, type TrackInfo } from './api'
   import { t, pickerAccept } from './i18n.svelte'
+  import { onMount } from 'svelte'
 
   interface Props {
     file: string
@@ -23,6 +24,28 @@
   let input: HTMLInputElement | undefined = $state()
   let busy = $state(false)
   let msg = $state('')
+  // A song from Apple Music can be the recording (iPhone and iPad).
+  let appleOk = $state(false)
+  onMount(() => {
+    api.appleMusicAvailable().then((ok) => (appleOk = ok), () => {})
+  })
+  const apple = $derived(track?.apple ?? null)
+
+  async function pickApple() {
+    busy = true
+    msg = ''
+    try {
+      if (await api.appleMusicPick(file)) onchanged()
+    } catch (err) {
+      const why = String(err)
+      msg = why.includes('apple-music-denied') ? t('trk.appleDenied') : why.includes('not-apple-music') ? t('trk.appleNotCatalogue') : why
+    }
+    busy = false
+  }
+  async function removeApple() {
+    await api.appleMusicRemove(file)
+    onchanged()
+  }
   // Editable copies of the saved settings (seeded when the panel opens).
   const seed = () => ({ offset: track?.offset_sec ?? 0, markers: [...(track?.markers ?? [])], anchors: [...(track?.anchors ?? [])] })
   let offset = $state(seed().offset)
@@ -107,6 +130,9 @@
 <div class="col track">
   <span>{t('trk.title')}</span>
   {#if track}
+    {#if apple}
+      <p class="hint apple"><strong>{t('trk.appleSong', { title: apple.title || apple.store_id, artist: apple.artist })}</strong><br />{t('trk.appleHint')}</p>
+    {/if}
     {#if tapping}
       <p class="hint">{t('trk.tapHint')}</p>
       <button class="tap" onclick={tap} disabled={next > bars}>{next > bars ? t('trk.tapEnd') : t('trk.tap', { n: next })}</button>
@@ -142,6 +168,7 @@
         {#if anchors.length}<button onclick={clearAnchors}>{t('trk.tapClear')}</button>{/if}
       </div>
     {/if}
+    {#if !apple}
     <div class="row">
       <button onclick={addTurn}>{t('trk.addTurn', { page: page + 1 })}</button>
     </div>
@@ -166,10 +193,20 @@
       <button onclick={() => input?.click()} disabled={busy}>{t('trk.replace')}</button>
       <button onclick={remove}>{t('trk.remove')}</button>
     </div>
+    {:else}
+      <div class="row">
+        <button onclick={pickApple} disabled={busy}>{t('trk.appleReplace')}</button>
+        <button onclick={removeApple}>{t('trk.appleRemove')}</button>
+      </div>
+    {/if}
     {/if}
   {:else}
     <p class="hint">{t('trk.hint')}</p>
     <button onclick={() => input?.click()} disabled={busy}>{busy ? t('lib.importing') : t('trk.add')}</button>
+    {#if appleOk && bars > 0}
+      <button onclick={pickApple} disabled={busy}>{t('trk.appleAdd')}</button>
+      <p class="hint">{t('trk.appleAddHint')}</p>
+    {/if}
   {/if}
   <input bind:this={input} type="file" accept={pickerAccept("audio/*,.m4a,.mp3,.wav,.flac,.aif,.aiff")} style="display:none" onchange={pick} aria-label={t('trk.add')} />
   {#if msg}<p class="hint" role="alert">{msg}</p>{/if}

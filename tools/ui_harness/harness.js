@@ -3124,6 +3124,65 @@ const H = Number(process.env.H || 1133)
     await page.click('.top button[aria-label="Library"]')
   })
 
+  await step('perf_04 a song from Apple Music can be the recording on iPhone and iPad: chosen, bars marked, removed; not offered elsewhere', async () => {
+    const openMine = async () => {
+      if (await page.locator('.top button[aria-label="Library"]').count()) await page.click('.top button[aria-label="Library"]')
+      await page.click('[role=tab] >> text=All scores')
+      await page.locator('ul.scores > li', { hasText: 'Min egen' }).locator('button.open').click()
+      await page.waitForSelector('.pdfhost canvas')
+      await page.click('.top button[aria-haspopup="dialog"]')
+      await page.waitForSelector('.popover.more .track')
+    }
+    const more = async () => {
+      if (!(await page.locator('.popover.more').count())) await page.click('.top button[aria-haspopup="dialog"]')
+      await page.waitForSelector('.popover.more .track')
+    }
+    // Without a recording, and not on an Apple device: only a file is offered.
+    await page.evaluate(() => {
+      window.__store.track = null
+      window.__store.appleMusic = false
+    })
+    await openMine()
+    await page.waitForSelector('.popover.more .track button:has-text("Add recording")')
+    if (await page.locator('.popover.more .track button:has-text("Apple Music")').count()) throw new Error('Apple Music offered where it cannot play')
+    await page.click('.top button[aria-haspopup="dialog"]')
+    // The singer has said no to the music library: the panel says what to do.
+    await page.evaluate(() => (window.__store.appleMusic = 'denied'))
+    await openMine()
+    await page.click('.popover.more .track button:has-text("Choose a song from Apple Music")')
+    await page.waitForSelector('.popover.more .track [role=alert] >> text=Allow Media & Apple Music')
+    // Allowed: the song is chosen and shown with what it needs.
+    await page.evaluate(() => (window.__store.appleMusic = true))
+    await page.click('.popover.more .track button:has-text("Choose a song from Apple Music")')
+    await page.waitForFunction(() => window.__store.track?.apple?.store_id === '1440818588')
+    await more()
+    await page.waitForSelector('.popover.more .track >> text=Apple Music: Uptown Funk – Mark Ronson')
+    await page.waitForSelector('.popover.more .track >> text=not through the mixer')
+    // No page turns on a song the app cannot hear, and no file buttons.
+    if (await page.locator('.popover.more .track button:has-text("Turn to page")').count()) throw new Error('turn markers offered for an Apple Music song')
+    if (await page.locator('.popover.more .track button:has-text("Replace recording")').count()) throw new Error('file buttons shown for an Apple Music song')
+    // Bars are marked the same way as for a file.
+    await page.click('.popover.more .track button:has-text("Follow the recording")')
+    await page.waitForSelector('.popover.more .track button.tap:has-text("Bar 1 starts now")')
+    await page.waitForTimeout(400)
+    await page.click('.popover.more .track button.tap')
+    await page.waitForSelector('.popover.more .track >> text=1 bars marked')
+    await shot('17c-apple-music')
+    await page.click('.popover.more .track button:has-text("Done")')
+    await page.waitForFunction(() => (window.__store.track?.anchors ?? []).length === 1)
+    await more()
+    await page.waitForSelector('.popover.more .track >> text=The score follows the recording (1 bars marked).')
+    // Removing the song leaves the score without a recording.
+    await page.click('.popover.more .track button:has-text("Remove the song")')
+    await page.waitForFunction(() => window.__store.track === null)
+    await more()
+    await page.waitForSelector('.popover.more .track button:has-text("Add recording")')
+    await page.click('.top button[aria-haspopup="dialog"]')
+    if (await page.locator('.transport .play[aria-label="Pause"]').count()) await page.click('.transport .play')
+    await page.evaluate(() => (window.__store.appleMusic = false))
+    await page.click('.top button[aria-label="Library"]')
+  })
+
   await step('data_02 choose a sync folder and sync', async () => {
     if (await page.locator('.top button[aria-label="Library"]').count()) await page.click('.top button[aria-label="Library"]')
     const before = await page.evaluate(() => window.__store.syncs ?? 0)

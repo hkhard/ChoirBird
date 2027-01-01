@@ -82,6 +82,8 @@ targets:
         LSSupportsOpeningDocumentsInPlace: false
         # LIB-12 scan to PDF (Swedish in sv.lproj/InfoPlist.strings).
         NSCameraUsageDescription: ChoirBird uses the camera to scan sheet music into a PDF. The pictures stay on this device.
+        # PERF-04 a song from Apple Music as the recording (Swedish in sv.lproj/InfoPlist.strings).
+        NSAppleMusicUsageDescription: ChoirBird plays a song you choose from Apple Music together with your score. It reads nothing else from your music library.
         CFBundleLocalizations: [en, sv]
         UISupportsDocumentBrowser: false
         CFBundleDocumentTypes:

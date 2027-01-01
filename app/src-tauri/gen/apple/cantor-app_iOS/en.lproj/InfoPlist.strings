@@ -1,2 +1,4 @@
 /* LIB-12: shown when ChoirBird first asks for the camera. */
 "NSCameraUsageDescription" = "ChoirBird uses the camera to scan sheet music into a PDF. The pictures stay on this device.";
+/* PERF-04: shown when ChoirBird first asks for Apple Music. */
+"NSAppleMusicUsageDescription" = "ChoirBird plays a song you choose from Apple Music together with your score. It reads nothing else from your music library.";
