@@ -104,6 +104,9 @@ Status 2026-12-13:
   behind after an uninstall; no answers on what was virtualized). Decision
   by the product owner the same day: remove the capability. Resubmit with
   the new package and the new certification notes.
+- ConductorBird, 2027-01-01: **published in the Microsoft Store** (package
+  1.2.12.0 without `unvirtualizedResources`, CI run 52947590121, commit
+  `97e2bb1`; reported by the product owner).
 - ChoirBird, 2026-12-31: the product owner uploaded package 1.2.12.0
   (x64 + arm64, CI run 52404077998, tag `v1.2.12`) in Partner Center and
   sent it in. **Waiting for Microsoft's certification.**
