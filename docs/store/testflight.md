@@ -80,6 +80,22 @@ Mozart's Lacrymosa is included so you can try it straight away.
 
 ChoirBird is free software (GNU AGPL-3.0). The source is linked in About ChoirBird › Licence.
 
+## What to Test (build 1.2.14)
+
+Svenska:
+• Nytt: en inspelning ställs in med ett tryck. Välj "Ange var musiken börjar", tryck när första noten hörs, och flytta sedan stämmorna lite tidigare eller senare tills de börjar samtidigt.
+• Nytt: om stämmorna glider ifrån långsamt väljer du "Kontrollera längre fram i låten", eller skriver inspelningens tempo i slag per minut. Följer noterna sedan hela vägen?
+• Nytt: knapparna som används medan musiken spelas ligger i en liten ruta över noterna. Dra den i rubriken om den är i vägen. Går den lätt att flytta med fingret?
+• Nytt, och inte provat mellan riktiga enheter: när dirigenten delar ett set följer låten från Apple Music med, med start och tempo. Du får frågan "Använd låten" under de tre punkterna, vid Inspelning. Stämmer starten och tempot hos dig?
+• Berätta vad som var svårt, gick fel eller saknas (skärmbild i TestFlight).
+
+English:
+• New: a recording is set up with one tap. Choose "Set where the music starts", tap when the first note sounds, then move the parts a little earlier or later until they begin together.
+• New: if the parts slowly drift away, choose "Check later in the song", or type the tempo of the recording in beats a minute. Does the score then follow all the way?
+• New: the buttons used while the music plays sit in a small panel over the score. Drag it by its heading if it is in the way. Is it easy to move with a finger?
+• New, and not yet tried between real devices: when the conductor shares a set, the song from Apple Music comes along with its start and tempo. You are asked "Use the song" under the three dots, at Recording. Are the start and the tempo right for you?
+• Tell us what was hard, went wrong or is missing (screenshot in TestFlight).
+
 ## What to Test (build 1.2.13)
 
 Svenska:
