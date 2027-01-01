@@ -80,6 +80,22 @@ Mozart's Lacrymosa is included so you can try it straight away.
 
 ChoirBird is free software (GNU AGPL-3.0). The source is linked in About ChoirBird › Licence.
 
+## What to Test (build 1.2.13)
+
+Svenska:
+• Nytt: noterna kan följa en riktig inspelning. Lägg till en inspelning som fil under de tre punkterna, vid Inspelning, och välj "Följ inspelningen: markera takter". Tryck på knappen när takten börjar.
+• Nytt: efter att du markerat en takt kan du välja "Hitta resten av takterna automatiskt". Appen lyssnar då själv. Hamnar markören rätt när du spelar? Säg gärna vilken musik det var.
+• Nytt, och inte provat på en riktig enhet: "Välj en låt från Apple Music" (kräver abonnemang). Hörs låten tillsammans med stämmorna? Börjar och stannar den med Spela-knappen? Följer den tempot?
+• Nytt: "Visa på den här sidan": 1, 2 eller 3 system åt gången, och valet sparas per sida.
+• Berätta vad som var svårt, gick fel eller saknas (skärmbild i TestFlight).
+
+English:
+• New: the score can follow a real recording. Add a recording as a file under the three dots, at Recording, and choose "Follow the recording: mark bars". Tap the button when the bar begins.
+• New: after marking one bar you can choose "Find the rest of the bars automatically". The app then listens by itself. Does the cursor land right when you play? Please say what music it was.
+• New, and not yet tried on a real device: "Choose a song from Apple Music" (needs a subscription). Do you hear the song together with the parts? Does it start and stop with the Play button? Does it follow the tempo?
+• New: "Show on this page": 1, 2 or 3 systems at a time, and the choice is kept per page.
+• Tell us what was hard, went wrong or is missing (screenshot in TestFlight).
+
 ## What to Test (build 1.2.12)
 
 Svenska:
