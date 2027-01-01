@@ -270,7 +270,12 @@ select {
   right: 8px;
   padding: 10px;
   border-radius: var(--radius-l);
-  background: var(--glass-bg-strong);
+  /* Opaque: a popover sits inside the glass top bar, and a blur inside a
+     blur does not reach the page behind, so the music showed through the
+     text sharp and made it hard to read. */
+  background: var(--surface);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 
 .body {
