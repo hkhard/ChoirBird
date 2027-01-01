@@ -11,6 +11,8 @@ tools/**/.venv/
 
 # Tauri app build output and bundled private scores
 app/src-tauri/target/
+# Swift package build output (the Mac's MusicKit bridge).
+app/src-tauri/swift/**/.build/
 app/src-tauri/gen/schemas/
 app/src-tauri/resources/scores/
 app/ui/dist/

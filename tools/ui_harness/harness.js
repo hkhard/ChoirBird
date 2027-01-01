@@ -3282,6 +3282,60 @@ const H = Number(process.env.H || 1133)
     await page.click('.top button[aria-label="Library"]')
   })
 
+  await step('perf_04 on the Mac a song from Apple Music is found by searching: not set up, nothing found, chosen, another chosen', async () => {
+    const T = '.popover.more .track '
+    await page.evaluate(() => {
+      window.__store.track = null
+      window.__store.appleMusic = 'search'
+      window.__store.appleSetUp = false
+    })
+    if (await page.locator('.top button[aria-label="Library"]').count()) await page.click('.top button[aria-label="Library"]')
+    await page.click('[role=tab] >> text=All scores')
+    await page.locator('ul.scores > li', { hasText: 'Min egen' }).locator('button.open').click()
+    await page.waitForSelector('.pdfhost canvas')
+    await page.click('.top button[aria-haspopup="dialog"]')
+    await page.waitForSelector(T)
+    // No system picker: a search field opens instead.
+    await page.click(T + 'button:has-text("Choose a song from Apple Music")')
+    const field = page.locator(T + 'input[type=search]')
+    await field.waitFor()
+    const go = page.locator(T + 'form.search button[type=submit]')
+    if (!(await go.isDisabled())) throw new Error('search offered without a word')
+    // MusicKit is not turned on for the app: it says so.
+    await field.fill('uptown')
+    await go.click()
+    await page.waitForSelector(T + '[role=alert] >> text=Apple Music is not turned on for this app yet')
+    await page.evaluate(() => (window.__store.appleSetUp = true))
+    // Nothing found.
+    await field.fill('nothing here')
+    await field.press('Enter')
+    await page.waitForSelector(T + '>> text=No songs were found.')
+    // Found: title, artist, album and length, to tell recordings apart.
+    await field.fill('uptown funk')
+    await field.press('Enter')
+    await page.waitForSelector(T + 'ul.songs li >> nth=1')
+    const first = await page.locator(T + 'ul.songs li button').first().innerText()
+    if (!/Uptown Funk/.test(first) || !/Mark Ronson · Uptown Special · 4:30/.test(first)) throw new Error('song row: ' + first)
+    await shot('17g-apple-music-search')
+    await page.locator(T + 'ul.songs li button').first().click()
+    await page.waitForFunction(() => window.__store.track?.apple?.store_id === '1440818588' && window.__store.track.apple.album === 'Uptown Special')
+    if (!(await page.locator('.popover.more').count())) await page.click('.top button[aria-haspopup="dialog"]')
+    await page.waitForSelector(T + '>> text=Apple Music: Uptown Funk – Mark Ronson')
+    if (await page.locator(T + 'input[type=search]').count()) throw new Error('the search stays open after a song is chosen')
+    // Another song replaces it.
+    await page.click(T + 'button:has-text("Choose another song")')
+    await page.locator(T + 'input[type=search]').fill('uptown')
+    await page.locator(T + 'input[type=search]').press('Enter')
+    await page.locator(T + 'ul.songs li button').nth(1).click()
+    await page.waitForFunction(() => window.__store.track?.apple?.store_id === '1440818999')
+    if (!(await page.locator('.popover.more').count())) await page.click('.top button[aria-haspopup="dialog"]')
+    await page.click(T + 'button:has-text("Remove the song")')
+    await page.waitForFunction(() => window.__store.track === null)
+    if (await page.locator('.popover.more').count()) await page.click('.top button[aria-haspopup="dialog"]')
+    await page.evaluate(() => (window.__store.appleMusic = false))
+    await page.click('.top button[aria-label="Library"]')
+  })
+
   await step('data_02 choose a sync folder and sync', async () => {
     if (await page.locator('.top button[aria-label="Library"]').count()) await page.click('.top button[aria-label="Library"]')
     const before = await page.evaluate(() => window.__store.syncs ?? 0)

@@ -29,6 +29,9 @@ pub struct Song {
     pub title: String,
     #[serde(default)]
     pub artist: String,
+    /// The album, to tell recordings of the same piece apart when choosing.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub album: String,
     #[serde(default)]
     pub duration_sec: f64,
 }
@@ -218,9 +221,122 @@ pub struct Current {
     pub offset_sec: f64,
 }
 
+/// What both Apple players share: the song of the open score, and the step
+/// that keeps the player and the engine together.
+#[cfg(any(target_os = "ios", target_os = "macos"))]
+mod live {
+    use super::{Act, Current, Eng, Follower, Ply};
+    use crate::remote::SharedEngine;
+    use std::sync::Mutex;
+
+    /// The song of the open score (None: no Apple Music song).
+    static CURRENT: Mutex<Option<Current>> = Mutex::new(None);
+
+    pub fn has_current() -> bool {
+        crate::guard::lock(&CURRENT).is_some()
+    }
+
+    pub fn set_current(c: Option<Current>) {
+        *crate::guard::lock(&CURRENT) = c;
+    }
+
+    /// The singer set another start in the recording.
+    pub fn set_offset(offset_sec: f64) {
+        if let Some(c) = crate::guard::lock(&CURRENT).as_mut() {
+            c.offset_sec = offset_sec;
+        }
+    }
+
+    /// Play was pressed. With a song for this score the engine waits from
+    /// the first sample, so that not even a tenth of a second of the parts
+    /// is heard before the song. The follower lets it go (`Act::Hold`).
+    /// Not with a count-in: the clicks come first, and the follower holds
+    /// the engine when they are done.
+    pub fn on_play<S: cantor_audio::Synth>(engine: &mut cantor_audio::Engine<S>) {
+        if has_current() && !engine.count_in() {
+            engine.set_hold(true);
+        }
+    }
+
+    /// A player of Apple Music songs: MediaPlayer on iPhone and iPad,
+    /// MusicKit on the Mac.
+    pub trait Player {
+        /// Put the song with this catalogue id in the player.
+        fn load(&self, store_id: &str);
+        fn state(&self) -> Ply;
+        fn play_at(&self, second: f64);
+        fn pause(&self);
+        fn seek(&self, second: f64);
+        fn rate(&self, rate: f64);
+    }
+
+    pub struct Live {
+        /// The store id the player's queue holds.
+        loaded: Option<String>,
+        follower: Follower,
+    }
+
+    impl Live {
+        pub const fn new() -> Self {
+            Live {
+                loaded: None,
+                follower: Follower::new(),
+            }
+        }
+    }
+
+    /// One step: load the song if it changed, read both sides, and do what
+    /// the follower says.
+    pub fn tick<P: Player>(live: &mut Live, p: &P, engines: &SharedEngine, dt: f64) {
+        let current = crate::guard::lock(&CURRENT).clone();
+        let Some(cur) = current else {
+            if live.loaded.take().is_some() {
+                p.pause();
+                live.follower = Follower::default();
+                // An engine that waited for the song goes on without it.
+                if let Some(engine) = crate::guard::lock(engines).clone() {
+                    crate::guard::lock(&engine).set_hold(false);
+                }
+            }
+            return;
+        };
+        if live.loaded.as_deref() != Some(cur.song.store_id.as_str()) {
+            p.load(&cur.song.store_id);
+            live.loaded = Some(cur.song.store_id.clone());
+            live.follower = Follower::default();
+        }
+        let Some(engine) = crate::guard::lock(engines).clone() else {
+            return;
+        };
+        let eng = {
+            let e = crate::guard::lock(&engine);
+            Eng {
+                playing: e.is_playing(),
+                position: e.position(),
+                tempo: e.tempo_scale(),
+                counting: e.counting_in(),
+                held: e.is_held(),
+            }
+        };
+        let acts = live
+            .follower
+            .step(dt, eng, p.state(), cur.offset_sec, cur.song.duration_sec);
+        for act in acts {
+            match act {
+                Act::PlayAt(t) => p.play_at(t),
+                Act::Pause => p.pause(),
+                Act::SeekPlayer(t) => p.seek(t),
+                Act::SeekEngine(s) => crate::guard::lock(&engine).seek(s),
+                Act::Rate(r) => p.rate(r),
+                Act::Hold(on) => crate::guard::lock(&engine).set_hold(on),
+            }
+        }
+    }
+}
+
 #[cfg(target_os = "ios")]
 mod imp {
-    use super::{Act, Current, Eng, Follower, Ply, Song};
+    use super::{live, Ply, Song};
     use crate::remote::SharedEngine;
     use objc2::rc::Retained;
     use objc2::runtime::{AnyClass, AnyObject, NSObject, NSObjectProtocol};
@@ -233,7 +349,6 @@ mod imp {
     use objc2_ui_kit::{UIApplication, UIViewController};
     use std::cell::RefCell;
     use std::sync::mpsc::Sender;
-    use std::sync::Mutex;
     use tauri::Manager;
 
     /// What the picker answers: the song, nothing (cancelled), or why not.
@@ -269,6 +384,7 @@ mod imp {
                         store_id: item.playbackStoreID().to_string(),
                         title: item.title().map(|s| s.to_string()).unwrap_or_default(),
                         artist: item.artist().map(|s| s.to_string()).unwrap_or_default(),
+                        album: String::new(),
                         duration_sec: item.playbackDuration(),
                     })
                 };
@@ -341,118 +457,57 @@ mod imp {
         Ok(())
     }
 
-    /// The song of the open score (None: no Apple Music song).
-    static CURRENT: Mutex<Option<Current>> = Mutex::new(None);
-
-    pub fn set_current(c: Option<Current>) {
-        *crate::guard::lock(&CURRENT) = c;
-    }
-
-    /// The singer typed another start in the recording.
-    pub fn set_offset(offset_sec: f64) {
-        if let Some(c) = crate::guard::lock(&CURRENT).as_mut() {
-            c.offset_sec = offset_sec;
-        }
-    }
-
-    struct Live {
-        /// The store id the player's queue holds.
-        loaded: Option<String>,
-        follower: Follower,
-    }
-
     thread_local! {
-        static LIVE: RefCell<Live> = const {
-            RefCell::new(Live { loaded: None, follower: Follower::new() })
-        };
+        static LIVE: RefCell<live::Live> = const { RefCell::new(live::Live::new()) };
     }
 
     fn player() -> Retained<MPMusicPlayerController> {
         unsafe { Retained::into_super(MPMusicPlayerController::applicationQueuePlayer()) }
     }
 
-    /// One step on the main thread: load the song if it changed, read both
-    /// sides, and do what the follower says.
-    fn tick(engines: &SharedEngine, dt: f64) {
-        let current = crate::guard::lock(&CURRENT).clone();
-        LIVE.with(|live| {
-            let mut live = live.borrow_mut();
-            let Some(cur) = current else {
-                if live.loaded.take().is_some() {
-                    unsafe { player().pause() };
-                    live.follower = Follower::default();
-                    // An engine that waited for the song goes on without it.
-                    if let Some(engine) = crate::guard::lock(engines).clone() {
-                        crate::guard::lock(&engine).set_hold(false);
-                    }
-                }
-                return;
-            };
+    /// The system's application queue player (main thread only).
+    struct System;
+
+    impl live::Player for System {
+        fn load(&self, store_id: &str) {
             let p = player();
-            if live.loaded.as_deref() != Some(cur.song.store_id.as_str()) {
-                unsafe {
-                    let ids =
-                        NSArray::from_retained_slice(&[NSString::from_str(&cur.song.store_id)]);
-                    p.setQueueWithStoreIDs(&ids);
-                    p.prepareToPlay();
-                }
-                live.loaded = Some(cur.song.store_id.clone());
-                live.follower = Follower::default();
+            unsafe {
+                let ids = NSArray::from_retained_slice(&[NSString::from_str(store_id)]);
+                p.setQueueWithStoreIDs(&ids);
+                p.prepareToPlay();
             }
-            let Some(engine) = crate::guard::lock(engines).clone() else {
-                return;
-            };
-            let eng = {
-                let e = crate::guard::lock(&engine);
-                Eng {
-                    playing: e.is_playing(),
-                    position: e.position(),
-                    tempo: e.tempo_scale(),
-                    counting: e.counting_in(),
-                    held: e.is_held(),
-                }
-            };
-            let ply = unsafe {
+        }
+        fn state(&self) -> Ply {
+            let p = player();
+            unsafe {
                 Ply {
                     playing: p.playbackState() == MPMusicPlaybackState::Playing,
                     time: p.currentPlaybackTime(),
                     rate: p.currentPlaybackRate() as f64,
                 }
-            };
-            let acts = live
-                .follower
-                .step(dt, eng, ply, cur.offset_sec, cur.song.duration_sec);
-            for act in acts {
-                unsafe {
-                    match act {
-                        Act::PlayAt(t) => {
-                            p.setCurrentPlaybackTime(t);
-                            p.play();
-                        }
-                        Act::Pause => p.pause(),
-                        Act::SeekPlayer(t) => p.setCurrentPlaybackTime(t),
-                        Act::SeekEngine(s) => crate::guard::lock(&engine).seek(s),
-                        Act::Rate(r) => p.setCurrentPlaybackRate(r as f32),
-                        Act::Hold(on) => crate::guard::lock(&engine).set_hold(on),
-                    }
-                }
             }
-        });
-    }
-
-    /// Play was pressed. With a song for this score the engine waits from
-    /// the first sample, so that not even a tenth of a second of the parts
-    /// is heard before the song. The follower lets it go (`Act::Hold`).
-    /// Not with a count-in: the clicks come first, and the follower holds
-    /// the engine when they are done.
-    pub fn on_play<S: cantor_audio::Synth>(engine: &mut cantor_audio::Engine<S>) {
-        if crate::guard::lock(&CURRENT).is_some() && !engine.count_in() {
-            engine.set_hold(true);
+        }
+        fn play_at(&self, second: f64) {
+            let p = player();
+            unsafe {
+                p.setCurrentPlaybackTime(second);
+                p.play();
+            }
+        }
+        fn pause(&self) {
+            unsafe { player().pause() }
+        }
+        fn seek(&self, second: f64) {
+            unsafe { player().setCurrentPlaybackTime(second) }
+        }
+        fn rate(&self, rate: f64) {
+            unsafe { player().setCurrentPlaybackRate(rate as f32) }
         }
     }
 
     /// Start the thread that keeps the player in step (once, at launch). It
-    /// does nothing while no score has an Apple Music song.
+    /// does nothing while no score has an Apple Music song. The player is
+    /// used on the main thread.
     pub fn start(app: tauri::AppHandle) {
         std::thread::spawn(move || {
             // Ten times a second: the start is as exact as this step.
@@ -460,7 +515,7 @@ mod imp {
             let mut idle = true;
             loop {
                 std::thread::sleep(step);
-                let has = crate::guard::lock(&CURRENT).is_some();
+                let has = live::has_current();
                 // One more step after the song is gone, to pause the player.
                 if !has && idle {
                     continue;
@@ -469,23 +524,154 @@ mod imp {
                 let handle = app.clone();
                 let _ = app.run_on_main_thread(move || {
                     let engines = handle.state::<SharedEngine>();
-                    tick(&engines, step.as_secs_f64());
+                    LIVE.with(|l| {
+                        live::tick(&mut l.borrow_mut(), &System, &engines, step.as_secs_f64())
+                    });
                 });
             }
         });
     }
 }
 
+/// The Mac: MusicKit's player through the Swift bridge (swift/MusicBridge).
+#[cfg(target_os = "macos")]
+mod imp {
+    use super::{live, Ply, Song};
+    use crate::remote::SharedEngine;
+    use std::ffi::{c_char, CStr, CString};
+    use tauri::Manager;
+
+    extern "C" {
+        fn cb_music_available() -> bool;
+        fn cb_music_authorize() -> i32;
+        fn cb_music_search(term: *const c_char) -> *mut c_char;
+        fn cb_music_free(p: *mut c_char);
+        fn cb_music_load(id: *const c_char) -> i32;
+        fn cb_music_state(playing: *mut bool, time: *mut f64, rate: *mut f64);
+        fn cb_music_play_at(second: f64);
+        fn cb_music_pause();
+        fn cb_music_seek(second: f64);
+        fn cb_music_rate(rate: f64);
+    }
+
+    /// MusicKit's player exists on this macOS (14 and later).
+    pub fn available() -> bool {
+        unsafe { cb_music_available() }
+    }
+
+    /// Ask for access to Apple Music (the system asks the first time).
+    /// Waits for the answer: not for the main thread.
+    pub fn authorize() -> bool {
+        unsafe { cb_music_authorize() == 1 }
+    }
+
+    /// Songs in the Apple Music catalogue that match `term`. Waits for the
+    /// answer: not for the main thread.
+    pub fn search(term: &str) -> Result<Vec<Song>, String> {
+        let term = CString::new(term).map_err(|e| e.to_string())?;
+        let answer = unsafe {
+            let p = cb_music_search(term.as_ptr());
+            if p.is_null() {
+                return Err("no answer".into());
+            }
+            let s = CStr::from_ptr(p).to_string_lossy().into_owned();
+            cb_music_free(p);
+            s
+        };
+        super::parse_search(&answer)
+    }
+
+    /// MusicKit's application player. The bridge moves every call to the
+    /// main thread itself, so this is used from the stepping thread.
+    struct Kit;
+
+    impl live::Player for Kit {
+        fn load(&self, store_id: &str) {
+            if let Ok(id) = CString::new(store_id) {
+                unsafe { cb_music_load(id.as_ptr()) };
+            }
+        }
+        fn state(&self) -> Ply {
+            let (mut playing, mut time, mut rate) = (false, 0.0f64, 1.0f64);
+            unsafe { cb_music_state(&mut playing, &mut time, &mut rate) };
+            Ply {
+                playing,
+                time,
+                rate,
+            }
+        }
+        fn play_at(&self, second: f64) {
+            unsafe { cb_music_play_at(second) }
+        }
+        fn pause(&self) {
+            unsafe { cb_music_pause() }
+        }
+        fn seek(&self, second: f64) {
+            unsafe { cb_music_seek(second) }
+        }
+        fn rate(&self, rate: f64) {
+            unsafe { cb_music_rate(rate) }
+        }
+    }
+
+    /// Start the thread that keeps the player in step (once, at launch). It
+    /// does nothing while no score has an Apple Music song.
+    pub fn start(app: tauri::AppHandle) {
+        if !available() {
+            return;
+        }
+        std::thread::spawn(move || {
+            let step = std::time::Duration::from_millis(100);
+            let mut state = live::Live::new();
+            let mut idle = true;
+            loop {
+                std::thread::sleep(step);
+                let has = live::has_current();
+                if !has && idle {
+                    continue;
+                }
+                idle = !has;
+                let engines = app.state::<SharedEngine>();
+                live::tick(&mut state, &Kit, &engines, step.as_secs_f64());
+            }
+        });
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub use imp::{authorize, available, search, start};
 #[cfg(target_os = "ios")]
-pub use imp::{authorize, on_play, present, set_current, set_offset, start, Picked};
+pub use imp::{authorize, present, start, Picked};
+#[cfg(any(target_os = "ios", target_os = "macos"))]
+pub use live::{on_play, set_current, set_offset};
 
 /// Other platforms have no Apple Music player: nothing to keep in step.
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "macos")))]
 pub fn set_current(_c: Option<Current>) {}
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "macos")))]
 pub fn set_offset(_offset_sec: f64) {}
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "macos")))]
 pub fn on_play<S: cantor_audio::Synth>(_engine: &mut cantor_audio::Engine<S>) {}
+
+/// What a catalogue search answers (the Swift bridge's JSON): the songs, or
+/// why not. A song without a catalogue id cannot be played and is left out.
+pub fn parse_search(json: &str) -> Result<Vec<Song>, String> {
+    #[derive(Deserialize)]
+    struct Answer {
+        ok: Option<Vec<Song>>,
+        err: Option<String>,
+    }
+    let a: Answer = serde_json::from_str(json).map_err(|e| e.to_string())?;
+    match (a.ok, a.err) {
+        (Some(songs), _) => Ok(songs
+            .into_iter()
+            .filter(|s| !s.store_id.is_empty())
+            .collect()),
+        (None, Some(e)) if e.contains("developerToken") => Err("apple-music-not-set-up".into()),
+        (None, Some(e)) => Err(e),
+        (None, None) => Err("no answer".into()),
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -773,5 +959,32 @@ mod tests {
         assert_eq!(s.title, "");
         let back: Song = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
         assert_eq!(back, s);
+    }
+
+    #[test]
+    fn perf_04_apple_music_search_answers_are_read() {
+        let songs = parse_search(
+            r#"{"ok":[{"store_id":"1440818588","title":"Lacrimosa","artist":"Choir","album":"Requiem","duration_sec":188.5},
+                     {"store_id":"","title":"No id","artist":"","album":"","duration_sec":0}]}"#,
+        )
+        .unwrap();
+        assert_eq!(songs.len(), 1);
+        assert_eq!(songs[0].title, "Lacrimosa");
+        assert_eq!(songs[0].album, "Requiem");
+        assert_eq!(songs[0].duration_sec, 188.5);
+        // MusicKit is not turned on for the app id: a message the UI knows.
+        assert_eq!(
+            parse_search(r#"{"err":".developerTokenRequestFailed"}"#),
+            Err("apple-music-not-set-up".to_string())
+        );
+        assert_eq!(
+            parse_search(r#"{"err":"offline"}"#),
+            Err("offline".to_string())
+        );
+        assert!(parse_search("nonsense").is_err());
+        // A song stored before albums were kept still reads, and a song
+        // without an album is written without the field.
+        let old: Song = serde_json::from_str(r#"{"store_id":"1"}"#).unwrap();
+        assert!(!serde_json::to_string(&old).unwrap().contains("album"));
     }
 }

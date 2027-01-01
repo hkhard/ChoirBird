@@ -111,7 +111,7 @@ export interface TrackInfo {
   /** PERF-04: bar marks `(played bar index, track second)`; with them the score follows the recording. */
   anchors?: [number, number][]
   /** PERF-04: a song from Apple Music is the recording (iPhone and iPad). */
-  apple?: { store_id: string; title: string; artist: string; duration_sec: number } | null
+  apple?: { store_id: string; title: string; artist: string; album?: string; duration_sec: number } | null
 }
 
 export interface Strip {
@@ -559,6 +559,11 @@ export const api = {
   /** The system's song picker; null when cancelled. */
   appleMusicPick: (file: string) => invoke<TrackInfo['apple']>('apple_music_pick', { file }),
   appleMusicRemove: (file: string) => invoke<void>('apple_music_remove', { file }),
+  /** How a song is chosen here: the system's picker (iPhone, iPad), our own search (Mac), or not at all. */
+  appleMusicMode: () => invoke<'picker' | 'search' | null>('apple_music_mode'),
+  /** The Mac: songs in the Apple Music catalogue that match. */
+  appleMusicSearch: (term: string) => invoke<NonNullable<TrackInfo['apple']>[]>('apple_music_search', { term }),
+  appleMusicChoose: (file: string, song: NonNullable<TrackInfo['apple']>) => invoke<void>('apple_music_choose', { file, song }),
   /** PERF-04: find the later bars in the recording by listening, from one known bar. Saves nothing. */
   findTrackBars: (file: string, visit: number, trackSec: number) =>
     invoke<{ anchors: [number, number][]; confidence: number }>('find_track_bars', { file, visit, trackSec }),

@@ -7,8 +7,8 @@
 
 #[cfg(any(target_os = "ios", target_os = "macos"))]
 mod apple_convert;
-// The follower is tested everywhere; only iPhone and iPad use it.
-#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+// The follower is tested everywhere; iPhone, iPad and the Mac use it.
+#[cfg_attr(not(any(target_os = "ios", target_os = "macos")), allow(dead_code))]
 mod apple_music;
 // The copy logic is tested everywhere; only Android uses it.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
@@ -997,7 +997,77 @@ fn save_track_info(
 /// PERF-04: can a song from Apple Music be the recording here?
 #[tauri::command]
 fn apple_music_available() -> bool {
-    cfg!(target_os = "ios")
+    #[cfg(target_os = "macos")]
+    {
+        apple_music::available()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        cfg!(target_os = "ios")
+    }
+}
+
+/// PERF-04: how a song is chosen here: `picker` (the system's, iPhone and
+/// iPad), `search` (our own, the Mac has no picker), or not at all.
+#[tauri::command]
+fn apple_music_mode() -> Option<&'static str> {
+    if !apple_music_available() {
+        None
+    } else if cfg!(target_os = "macos") {
+        Some("search")
+    } else {
+        Some("picker")
+    }
+}
+
+/// PERF-04: the song becomes the score's recording. The bar marks and the
+/// start of an earlier recording go.
+fn choose_song(paths: &Paths, file: &str, song: &apple_music::Song) -> Result<(), String> {
+    let e = paths.entry(file)?;
+    let mut info = load_track_info(paths, file, &e);
+    info.apple = Some(song.clone());
+    info.anchors.clear();
+    info.offset_sec = 0.0;
+    info.duration_sec = song.duration_sec;
+    save_track_info(paths, file, &e, &info)
+}
+
+/// PERF-04, the Mac: songs in the Apple Music catalogue that match `term`
+/// (the Mac has no system song picker). The system asks for access the
+/// first time. Errors the UI knows: `apple-music-denied`,
+/// `apple-music-not-set-up`.
+#[tauri::command]
+async fn apple_music_search(term: String) -> Result<Vec<apple_music::Song>, String> {
+    #[cfg(target_os = "macos")]
+    {
+        tauri::async_runtime::spawn_blocking(move || {
+            if !apple_music::authorize() {
+                return Err("apple-music-denied".to_string());
+            }
+            apple_music::search(term.trim())
+        })
+        .await
+        .map_err(|e| e.to_string())?
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = term;
+        Err("apple-music-unsupported".into())
+    }
+}
+
+/// PERF-04, the Mac: a song found by `apple_music_search` becomes the
+/// score's recording.
+#[tauri::command]
+fn apple_music_choose(
+    file: String,
+    song: apple_music::Song,
+    paths: State<'_, Paths>,
+) -> Result<(), String> {
+    if !apple_music_available() || song.store_id.is_empty() {
+        return Err("apple-music-unsupported".into());
+    }
+    choose_song(&paths, &file, &song)
 }
 
 /// PERF-04: let the singer choose a song from Apple Music as the score's
@@ -1031,14 +1101,7 @@ async fn apple_music_pick(
         let Some(song) = picked? else {
             return Ok(None);
         };
-        let paths = app.state::<Paths>();
-        let e = paths.entry(&file)?;
-        let mut info = load_track_info(&paths, &file, &e);
-        info.apple = Some(song.clone());
-        info.anchors.clear();
-        info.offset_sec = 0.0;
-        info.duration_sec = song.duration_sec;
-        save_track_info(&paths, &file, &e, &info)?;
+        choose_song(&app.state::<Paths>(), &file, &song)?;
         Ok(Some(song))
     }
     #[cfg(not(target_os = "ios"))]
@@ -4209,7 +4272,7 @@ pub fn run() {
             remote::install(slot.clone());
             app.manage(slot);
             // PERF-04: keeps a song from Apple Music in step with the score.
-            #[cfg(target_os = "ios")]
+            #[cfg(any(target_os = "ios", target_os = "macos"))]
             apple_music::start(app.handle().clone());
             app.manage(UiLang::default());
             // COND-05: `choirbird://join?…` from the clearinghouse join page.
@@ -4541,6 +4604,9 @@ pub fn run() {
             score_first_note,
             apple_music_available,
             apple_music_pick,
+            apple_music_search,
+            apple_music_mode,
+            apple_music_choose,
             apple_music_remove,
             sync_now,
             choose_sync_folder,

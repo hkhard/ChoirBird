@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- PERF-04: merged into the app's Info.plist by Tauri. The Mac asks with
+	     this text before a song from Apple Music can be the recording of a
+	     score (MusicKit). The iPhone and iPad text is in gen/apple/project.yml
+	     and its InfoPlist.strings. -->
+	<key>NSAppleMusicUsageDescription</key>
+	<string>The app plays a song you choose from Apple Music together with your score. It reads nothing else from your music library.</string>
+</dict>
+</plist>

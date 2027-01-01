@@ -795,6 +795,19 @@ exports.setup = async function setup(page, dir) {
         },
         // PERF-04: Apple Music (the harness turns it on with store.appleMusic).
         apple_music_available: () => !!store.appleMusic,
+        // 'search': the Mac, which has no system picker.
+        apple_music_mode: () => (store.appleMusic === 'search' ? 'search' : store.appleMusic ? 'picker' : null),
+        apple_music_search: ({ term }) => {
+          if (store.appleSetUp === false) throw 'apple-music-not-set-up'
+          if (/nothing/i.test(term)) return []
+          return [
+            { store_id: '1440818588', title: 'Uptown Funk', artist: 'Mark Ronson', album: 'Uptown Special', duration_sec: 270 },
+            { store_id: '1440818999', title: 'Uptown Funk (Live)', artist: 'Mark Ronson', album: 'Live', duration_sec: 301 },
+          ]
+        },
+        apple_music_choose: ({ song }) => {
+          store.track = { offset_sec: 0, markers: [], anchors: [], duration_sec: song.duration_sec, fired: new Set(), apple: song }
+        },
         apple_music_pick: () => {
           if (store.appleMusic === 'denied') throw 'apple-music-denied'
           const apple = { store_id: '1440818588', title: 'Uptown Funk', artist: 'Mark Ronson', duration_sec: 270 }

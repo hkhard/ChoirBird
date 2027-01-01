@@ -24,24 +24,66 @@
   let input: HTMLInputElement | undefined = $state()
   let busy = $state(false)
   let msg = $state('')
-  // A song from Apple Music can be the recording (iPhone and iPad).
-  let appleOk = $state(false)
+  // A song from Apple Music can be the recording. iPhone and iPad have the
+  // system's song picker; the Mac has none, so the app searches itself.
+  let appleMode: 'picker' | 'search' | null = $state(null)
+  const appleOk = $derived(appleMode !== null)
   onMount(() => {
-    api.appleMusicAvailable().then((ok) => (appleOk = ok), () => {})
+    api.appleMusicMode().then((m) => (appleMode = m), () => {})
   })
   const apple = $derived(track?.apple ?? null)
+  type Song = NonNullable<TrackInfo['apple']>
+  let searching = $state(false)
+  let term = $state('')
+  let found: Song[] | null = $state(null)
+  const appleError = (why: string) =>
+    why.includes('apple-music-denied')
+      ? t('trk.appleDenied')
+      : why.includes('not-apple-music')
+        ? t('trk.appleNotCatalogue')
+        : why.includes('apple-music-not-set-up')
+          ? t('trk.appleNotSetUp')
+          : why
 
   async function pickApple() {
-    busy = true
     msg = ''
+    if (appleMode === 'search') {
+      searching = true
+      found = null
+      return
+    }
+    busy = true
     try {
       if (await api.appleMusicPick(file)) onchanged()
     } catch (err) {
-      const why = String(err)
-      msg = why.includes('apple-music-denied') ? t('trk.appleDenied') : why.includes('not-apple-music') ? t('trk.appleNotCatalogue') : why
+      msg = appleError(String(err))
     }
     busy = false
   }
+  async function searchApple(e: Event) {
+    e.preventDefault()
+    if (!term.trim() || busy) return
+    busy = true
+    msg = ''
+    try {
+      found = await api.appleMusicSearch(term)
+    } catch (err) {
+      found = null
+      msg = appleError(String(err))
+    }
+    busy = false
+  }
+  async function chooseApple(song: Song) {
+    msg = ''
+    try {
+      await api.appleMusicChoose(file, song)
+      searching = false
+      onchanged()
+    } catch (err) {
+      msg = appleError(String(err))
+    }
+  }
+  const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`
   async function removeApple() {
     await api.appleMusicRemove(file)
     onchanged()
@@ -331,6 +373,30 @@
       <p class="hint">{t('trk.appleAddHint')}</p>
     {/if}
   {/if}
+  {#if searching}
+    <form class="row search" onsubmit={searchApple}>
+      <!-- svelte-ignore a11y_autofocus -->
+      <input type="search" bind:value={term} aria-label={t('trk.appleSearch')} placeholder={t('trk.appleSearch')} autofocus />
+      <button type="submit" disabled={busy || !term.trim()}>{busy ? t('trk.appleSearching') : t('trk.appleSearchGo')}</button>
+    </form>
+    {#if found}
+      {#if found.length}
+        <ul class="songs" aria-label={t('trk.appleResults')}>
+          {#each found as song (song.store_id)}
+            <li>
+              <button onclick={() => chooseApple(song)}>
+                <strong>{song.title}</strong>
+                <span>{[song.artist, song.album, song.duration_sec ? clock(song.duration_sec) : ''].filter(Boolean).join(' · ')}</span>
+              </button>
+            </li>
+          {/each}
+        </ul>
+      {:else}
+        <p class="hint" aria-live="polite">{t('trk.appleNone')}</p>
+      {/if}
+    {/if}
+    <button onclick={() => (searching = false)}>{t('common.cancel')}</button>
+  {/if}
   <input bind:this={input} type="file" accept={pickerAccept("audio/*,.m4a,.mp3,.wav,.flac,.aif,.aiff")} style="display:none" onchange={pick} aria-label={t('trk.add')} />
   {#if msg}<p class="hint" role="alert">{msg}</p>{/if}
 </div>
@@ -366,6 +432,35 @@
   }
   .track .adv[open] summary::before {
     content: '▾';
+  }
+  .track .search input {
+    flex: 1;
+    min-width: 0;
+    font-size: 1rem;
+    min-height: 2.75rem;
+  }
+  .songs {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    max-height: 18rem;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+  }
+  .songs button {
+    width: 100%;
+    min-height: 2.75rem;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    text-align: left;
+    gap: 0.1rem;
+  }
+  .songs span {
+    font-size: 0.875rem;
+    color: var(--ink-muted);
   }
   .markers {
     list-style: none;
