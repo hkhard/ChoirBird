@@ -3,7 +3,7 @@
   // the score (offset) and page turns on the track timeline.
   import { api, type TrackInfo } from './api'
   import { t, pickerAccept } from './i18n.svelte'
-  import { onMount, onDestroy, tick } from 'svelte'
+  import { onMount, onDestroy } from 'svelte'
 
   interface Props {
     file: string
@@ -22,8 +22,12 @@
     onstart?: () => void | Promise<void>
     onstop?: () => void | Promise<void>
     onchanged: () => void
+    /** PERF-04: a song from Apple Music that came with a set from the conductor, not yet taken. */
+    offer?: Song | null
+    /** The controls that are used while the music plays float over the score: the menu steps aside. */
+    onlive?: (on: boolean) => void
   }
-  let { file, track, page, position, bars = 0, measures = [], onplayfrom, onstart, onstop, onchanged }: Props = $props()
+  let { file, track, page, position, bars = 0, measures = [], onplayfrom, onstart, onstop, onchanged, offer = null, onlive }: Props = $props()
 
   let input: HTMLInputElement | undefined = $state()
   let busy = $state(false)
@@ -90,6 +94,19 @@
     }
   }
   const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`
+  // The conductor's song: yes (the system asks for access to Apple Music
+  // where needed) or no.
+  async function takeOffer(useIt: boolean) {
+    busy = true
+    msg = ''
+    try {
+      await api.appleMusicAccept(file, useIt)
+      onchanged()
+    } catch (err) {
+      msg = appleError(String(err))
+    }
+    busy = false
+  }
   async function removeApple() {
     await api.appleMusicRemove(file)
     onchanged()
@@ -166,13 +183,76 @@
   // one tap says "the first note is now". Then both play together and the
   // parts can be moved a little, by ear.
   let starting: 'listen' | 'check' | 'late' | null = $state(null)
-  // The panel sits at the bottom of a scrolling menu: when its buttons
-  // change they must not end up below the edge (they did, in a small window).
-  let root: HTMLDivElement | undefined = $state()
+  // The controls used while the music plays (tapping, moving the parts)
+  // sit in a small panel that floats over the score and can be moved: in
+  // the menu they hid the very notes one has to watch.
+  const live = $derived(tapping || starting !== null)
   $effect(() => {
-    if (!starting) return
-    tick().then(() => root?.querySelector('.nudge, .tap')?.scrollIntoView({ block: 'center' }))
+    onlive?.(live)
   })
+  const POS = 'cantor.trackfloat'
+  let at = (() => {
+    try {
+      const p = JSON.parse(localStorage.getItem(POS) ?? '')
+      if (Number.isFinite(p?.x) && Number.isFinite(p?.y)) return { x: p.x as number, y: p.y as number }
+    } catch {}
+    return { x: 0, y: 0 }
+  })()
+  /** Out of the menu, into the page: a fixed box inside the glass bar would be held by it. */
+  function float(node: HTMLElement) {
+    document.body.appendChild(node)
+    place(node, at.x, at.y)
+    // A place saved in a bigger window may be outside this one.
+    const r = node.getBoundingClientRect()
+    if (r.left < 0 || r.top < 0 || r.right > innerWidth || r.bottom > innerHeight) {
+      at = { x: 0, y: 0 }
+      place(node, 0, 0)
+    }
+    return { destroy: () => node.remove() }
+  }
+  const place = (node: HTMLElement, x: number, y: number) => (node.style.transform = `translate(${x}px, ${y}px)`)
+  // Dragging: everything is read once when the drag starts; moving is one
+  // transform per pointer event.
+  let drag: { id: number; px: number; py: number; x: number; y: number; minX: number; maxX: number; minY: number; maxY: number } | null = null
+  function grab(e: PointerEvent) {
+    const grip = e.currentTarget as HTMLElement
+    const box = grip.parentElement as HTMLElement
+    const r = box.getBoundingClientRect()
+    drag = { id: e.pointerId, px: e.clientX, py: e.clientY, x: at.x, y: at.y, minX: at.x - r.left, maxX: at.x + innerWidth - r.right, minY: at.y - r.top, maxY: at.y + innerHeight - r.bottom }
+    grip.setPointerCapture(e.pointerId)
+  }
+  function moveTo(box: HTMLElement, x: number, y: number) {
+    at = { x, y }
+    place(box, x, y)
+  }
+  function dragged(e: PointerEvent) {
+    if (!drag || e.pointerId !== drag.id) return
+    const x = Math.max(drag.minX, Math.min(drag.maxX, drag.x + e.clientX - drag.px))
+    const y = Math.max(drag.minY, Math.min(drag.maxY, drag.y + e.clientY - drag.py))
+    moveTo((e.currentTarget as HTMLElement).parentElement as HTMLElement, x, y)
+  }
+  function dropped(e: PointerEvent) {
+    if (!drag || e.pointerId !== drag.id) return
+    drag = null
+    try {
+      localStorage.setItem(POS, JSON.stringify(at))
+    } catch {}
+  }
+  /** The arrow keys move it too. */
+  function nudgeBox(e: KeyboardEvent) {
+    const by = { ArrowLeft: [-24, 0], ArrowRight: [24, 0], ArrowUp: [0, -24], ArrowDown: [0, 24] }[e.key]
+    if (!by) return
+    e.preventDefault()
+    const box = (e.currentTarget as HTMLElement).parentElement as HTMLElement
+    const r = box.getBoundingClientRect()
+    const x = Math.max(at.x - r.left, Math.min(at.x + innerWidth - r.right, at.x + by[0]))
+    const y = Math.max(at.y - r.top, Math.min(at.y + innerHeight - r.bottom, at.y + by[1]))
+    moveTo(box, x, y)
+    try {
+      localStorage.setItem(POS, JSON.stringify(at))
+    } catch {}
+  }
+  const liveTitle = $derived(tapping ? t('trk.floatTap') : starting === 'listen' ? t('trk.floatListen') : starting === 'late' ? t('trk.floatLate') : t('trk.floatCheck'))
   let before = 0
   const STEP = 0.05
   const round = (s: number) => Math.round(s * 100) / 100
@@ -356,58 +436,68 @@
   {/if}
 {/snippet}
 
-<div class="col track" bind:this={root}>
+{#if live}
+  <div class="trackfloat" role="group" aria-label={liveTitle} use:float>
+    <button class="grip" aria-label={t('trk.floatMove', { what: liveTitle })} onpointerdown={grab} onpointermove={dragged} onpointerup={dropped} onpointercancel={dropped} onkeydown={nudgeBox}>
+      <span class="dots" aria-hidden="true">⋮⋮</span>
+      <span>{liveTitle}</span>
+    </button>
+    {#if tapping}
+      <button class="tap" onclick={tap} disabled={next > bars}>{next > bars ? t('trk.tapEnd') : t('trk.tap', { n: next })}</button>
+      <label class="frow between"
+        >{t('trk.tapNext')}
+        <input type="number" min="1" max={bars} step="1" value={next} onchange={(e) => (next = Math.max(1, Math.min(bars, Math.round(Number((e.target as HTMLInputElement).value)) || 1)))} />
+      </label>
+      <p class="info" aria-live="polite">{t('trk.tapped', { n: taps.length })}</p>
+      {#if !apple}
+        <button onclick={findRest} disabled={!taps.length || finding}>{finding ? t('trk.autoBusy') : t('trk.auto')}</button>
+      {/if}
+      <div class="frow">
+        <button onclick={() => endTaps(true)} disabled={!taps.length || finding}>{t('trk.tapDone')}</button>
+        <button onclick={() => endTaps(false)}>{t('common.cancel')}</button>
+      </div>
+    {:else if starting === 'listen'}
+      <button class="tap" onclick={markStart}>{t('trk.startTap')}</button>
+      <div class="frow">
+        {#if !apple}<button onclick={guessStart} disabled={busy}>{t('trk.startGuess')}</button>{/if}
+        <button onclick={() => endStart(false)}>{t('common.cancel')}</button>
+      </div>
+    {:else if starting === 'check'}
+      <p class="info" aria-live="polite"><strong>{t('trk.startAt', { s: offset.toFixed(2) })}</strong></p>
+      <div class="frow">
+        <button class="nudge" onclick={() => nudge(-STEP)}>{t('trk.partsEarlier')}</button>
+        <button class="nudge" onclick={() => nudge(STEP)}>{t('trk.partsLater')}</button>
+      </div>
+      <div class="frow">
+        <button onclick={() => onstart?.()}>{t('trk.startAgain')}</button>
+        <button onclick={() => endStart(true)}>{t('trk.tapDone')}</button>
+      </div>
+    {:else if starting === 'late'}
+      {#if liveBpm}<p class="info" aria-live="polite"><strong>{t('trk.tempoIs', { bpm: liveBpm.toFixed(1) })}</strong></p>{/if}
+      <div class="frow">
+        <button class="nudge" onclick={() => nudge(-STEP)}>{t('trk.partsEarlier')}</button>
+        <button class="nudge" onclick={() => nudge(STEP)}>{t('trk.partsLater')}</button>
+      </div>
+      <div class="frow">
+        <button onclick={() => onplayfrom?.(measures[lateBar][0])}>{t('trk.lateAgain')}</button>
+      </div>
+      <div class="frow">
+        <button onclick={() => endLate(true)}>{t('trk.tapDone')}</button>
+        <button onclick={() => endLate(false)}>{t('common.cancel')}</button>
+      </div>
+    {/if}
+    {#if msg}<p class="why" role="alert">{msg}</p>{/if}
+  </div>
+{/if}
+
+<div class="col track">
   <span>{t('trk.title')}</span>
   {#if track}
     {#if apple}
       <p class="hint apple"><strong>{t('trk.appleSong', { title: apple.title || apple.store_id, artist: apple.artist })}</strong><br />{t('trk.appleHint')}</p>
     {/if}
-    {#if tapping}
-      <p class="hint">{t('trk.tapHint')}</p>
-      <button class="tap" onclick={tap} disabled={next > bars}>{next > bars ? t('trk.tapEnd') : t('trk.tap', { n: next })}</button>
-      <label class="row"
-        >{t('trk.tapNext')}
-        <input type="number" min="1" max={bars} step="1" value={next} onchange={(e) => (next = Math.max(1, Math.min(bars, Math.round(Number((e.target as HTMLInputElement).value)) || 1)))} />
-      </label>
-      <p class="hint" aria-live="polite">{t('trk.tapped', { n: taps.length })}</p>
-      {#if !apple}
-        <p class="hint">{t('trk.autoHint')}</p>
-        <button onclick={findRest} disabled={!taps.length || finding}>{finding ? t('trk.autoBusy') : t('trk.auto')}</button>
-      {/if}
-      <div class="row">
-        <button onclick={() => endTaps(true)} disabled={!taps.length || finding}>{t('trk.tapDone')}</button>
-        <button onclick={() => endTaps(false)}>{t('common.cancel')}</button>
-      </div>
-    {:else if starting === 'listen'}
-      <p class="hint">{t('trk.startListenHint')}</p>
-      <button class="tap" onclick={markStart}>{t('trk.startTap')}</button>
-      <div class="row">
-        {#if !apple}<button onclick={guessStart} disabled={busy}>{t('trk.startGuess')}</button>{/if}
-        <button onclick={() => endStart(false)}>{t('common.cancel')}</button>
-      </div>
-    {:else if starting === 'check'}
-      <p class="hint">{t('trk.startCheckHint')}</p>
-      <p class="hint" aria-live="polite"><strong>{t('trk.startAt', { s: offset.toFixed(2) })}</strong></p>
-      <div class="row">
-        <button class="nudge" onclick={() => nudge(-STEP)}>{t('trk.partsEarlier')}</button>
-        <button class="nudge" onclick={() => nudge(STEP)}>{t('trk.partsLater')}</button>
-      </div>
-      <div class="row">
-        <button onclick={() => onstart?.()}>{t('trk.startAgain')}</button>
-        <button onclick={() => endStart(true)}>{t('trk.tapDone')}</button>
-      </div>
-    {:else if starting === 'late'}
-      <p class="hint">{t('trk.lateHint')}</p>
-      {#if liveBpm}<p class="hint" aria-live="polite"><strong>{t('trk.tempoIs', { bpm: liveBpm.toFixed(1) })}</strong></p>{/if}
-      <div class="row">
-        <button class="nudge" onclick={() => nudge(-STEP)}>{t('trk.partsEarlier')}</button>
-        <button class="nudge" onclick={() => nudge(STEP)}>{t('trk.partsLater')}</button>
-      </div>
-      <div class="row">
-        <button onclick={() => onplayfrom?.(measures[lateBar][0])}>{t('trk.lateAgain')}</button>
-        <button onclick={() => endLate(true)}>{t('trk.tapDone')}</button>
-        <button onclick={() => endLate(false)}>{t('common.cancel')}</button>
-      </div>
+    {#if live}
+      <!-- The controls are in the floating panel. -->
     {:else}
     {#if fitted}
       <p class="hint synced">{t('trk.fitted')}</p>
@@ -423,6 +513,7 @@
       <button onclick={startListen}>{t('trk.startSet')}</button>
       <button onclick={adjustStart}>{t('trk.startAdjust')}</button>
     </div>
+    <p class="hint">{t('trk.startListenHint')}</p>
     <label class="row"
       >{t('trk.offset')}
       <input
@@ -439,6 +530,7 @@
       <p class="hint">{t('trk.lateWhy')}</p>
       {@render tempoField()}
       <button onclick={startLate}>{t('trk.lateSet')}</button>
+      <p class="hint">{t('trk.lateHint')}</p>
     {/if}
     {/if}
     {#if bars > 0}
@@ -484,6 +576,13 @@
     {/if}
     {/if}
   {:else}
+    {#if offer && !searching}
+      <p class="hint apple"><strong>{t('trk.offerSong', { title: offer.title || offer.store_id, artist: offer.artist })}</strong><br />{t('trk.offerHint')}</p>
+      <div class="row">
+        <button class="take" onclick={() => takeOffer(true)} disabled={busy}>{t('trk.offerUse')}</button>
+        <button onclick={() => takeOffer(false)} disabled={busy}>{t('trk.offerNo')}</button>
+      </div>
+    {/if}
     <p class="hint">{t('trk.hint')}</p>
     <button onclick={() => input?.click()} disabled={busy}>{busy ? t('lib.importing') : t('trk.add')}</button>
     {#if appleOk && bars > 0}
@@ -519,7 +618,7 @@
     <button onclick={() => (searching = false)}>{t('common.cancel')}</button>
   {/if}
   <input bind:this={input} type="file" accept={pickerAccept("audio/*,.m4a,.mp3,.wav,.flac,.aif,.aiff")} style="display:none" onchange={pick} aria-label={t('trk.add')} />
-  {#if msg && !searching}<p class="why" role="alert">{msg}</p>{/if}
+  {#if msg && !searching && !live}<p class="why" role="alert">{msg}</p>{/if}
 </div>
 
 <style>
@@ -527,7 +626,73 @@
     width: 6em;
     font-size: 1rem;
   }
-  .track .tap {
+  .trackfloat {
+    position: fixed;
+    right: 1rem;
+    bottom: calc(var(--sai-bottom, 0px) + 6.5rem);
+    z-index: 45;
+    width: min(20rem, calc(100vw - 2rem));
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    padding: 0.25rem 0.75rem 0.75rem;
+    background: var(--surface);
+    color: var(--ink);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-l, 1rem);
+    box-shadow: var(--glass-shadow);
+    will-change: transform;
+  }
+  .trackfloat .grip {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    width: 100%;
+    min-height: 2.75rem;
+    padding: 0;
+    background: none;
+    border: 0;
+    color: inherit;
+    font-weight: 600;
+    font-size: 0.9375rem;
+    text-align: left;
+    cursor: grab;
+    touch-action: none;
+  }
+  .trackfloat .grip:active {
+    cursor: grabbing;
+  }
+  .trackfloat .dots {
+    color: var(--ink-muted);
+    letter-spacing: -0.2em;
+  }
+  .trackfloat .frow {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+  .trackfloat .frow > button {
+    flex: 1;
+    min-height: 2.75rem;
+  }
+  .trackfloat .between {
+    align-items: center;
+    justify-content: space-between;
+    font-size: 0.875rem;
+  }
+  .trackfloat .info {
+    margin: 0;
+    font-size: 0.875rem;
+  }
+  .trackfloat input[type='number'] {
+    width: 5em;
+    font-size: 1rem;
+    min-height: 2.75rem;
+  }
+  .trackfloat > button:not(.grip):not(.tap) {
+    min-height: 2.75rem;
+  }
+  .tap {
     min-height: 4.5rem;
     font-size: 1.125rem;
     font-weight: 600;
@@ -535,10 +700,14 @@
     color: var(--accent-ink);
     touch-action: manipulation;
   }
-  .track .nudge {
+  .nudge {
     flex: 1;
     min-height: 2.75rem;
     touch-action: manipulation;
+  }
+  .track .take {
+    background: var(--accent);
+    color: var(--accent-ink);
   }
   .track .adv summary {
     cursor: pointer;

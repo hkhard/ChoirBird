@@ -119,6 +119,28 @@ const SCREENS = [
     await p.locator('ul.scores > li', { hasText: 'Min egen' }).locator('button.open').click()
     await p.waitForSelector('.transport.silent')
   }],
+  // PERF-04: the controls for lining the parts up with a recording float
+  // over the score (here: does the start match?).
+  ['reader-recording-check', async (p) => {
+    await p.evaluate(() => (window.__store.track = { offset_sec: 1, markers: [], anchors: [], duration_sec: 30, fired: new Set() }))
+    await p.locator('ul.scores > li', { hasText: 'Min egen' }).locator('button.open').click()
+    await p.waitForSelector('.pdfhost canvas')
+    await p.click('.top button[aria-haspopup="dialog"]')
+    await p.locator('.popover.more .track .row button').nth(1).click()
+    await p.waitForSelector('.trackfloat .nudge')
+  }],
+  // PERF-04: a song the conductor chose, offered to the singer.
+  ['reader-recording-offer', async (p) => {
+    await p.evaluate(() => {
+      window.__store.track = null
+      window.__store.appleMusic = true
+      window.__store.offeredSong = { store_id: '1440818588', title: 'Uptown Funk', artist: 'Mark Ronson', album: '', duration_sec: 270 }
+    })
+    await p.locator('ul.scores > li', { hasText: 'Min egen' }).locator('button.open').click()
+    await p.waitForSelector('.pdfhost canvas')
+    await p.click('.top button[aria-haspopup="dialog"]')
+    await p.waitForSelector('.popover.more .track .take')
+  }],
   ['performance', async (p) => {
     await p.locator('ul.scores > li').first().locator('button.open').click()
     await p.waitForSelector('.pdfhost canvas')

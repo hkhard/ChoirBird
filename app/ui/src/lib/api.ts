@@ -90,6 +90,8 @@ export interface Opened {
   has_transposing: boolean
   /** PERF-04: the score's backing track, if any. */
   track: TrackInfo | null
+  /** PERF-04: a song from Apple Music that came with a set and waits for the singer's yes. */
+  offered_song?: NonNullable<TrackInfo['apple']> | null
 }
 
 export interface Status {
@@ -573,6 +575,8 @@ export const api = {
   findTrackStart: (file: string) => invoke<number>('find_track_start', { file }),
   /** Seconds of rests before the first note of the score. */
   scoreFirstNote: (file: string) => invoke<number>('score_first_note', { file }),
+  /** PERF-04: yes or no to the song that came with a set from the conductor. */
+  appleMusicAccept: (file: string, useIt: boolean) => invoke<void>('apple_music_accept', { file, useIt }),
   /** PERF-04: the printed tempo (quarter notes a minute) and where each played bar starts at it. */
   scoreBars: (file: string) => invoke<{ bpm: number; starts: number[] }>('score_bars', { file }),
   /** PERF-04: the two bar marks that make the score run at this tempo. Saves nothing. */

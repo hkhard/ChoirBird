@@ -61,6 +61,11 @@ pub struct BundleScore {
     /// SET-04: practice tracks, `(part label, file name, bytes)`, e.g.
     /// `("Tenor 1", "Que - Tenor 1.m4a", ..)`.
     pub practice: Vec<(String, String, Vec<u8>)>,
+    /// PERF-04: the score's recording settings as JSON (the song, where the
+    /// music starts in it, bar marks). Carried in the manifest, not as a
+    /// file: an older reader refuses a file kind it does not know, but skips
+    /// a manifest field.
+    pub recording: Option<String>,
 }
 
 /// A practice track that landed in the library.
@@ -82,6 +87,9 @@ pub struct ImportedBundle {
     pub version: u32,
     /// Practice tracks per new score id.
     pub practice: Vec<(String, Vec<PracticeTrack>)>,
+    /// PERF-04: recording settings (JSON) per new score id. The caller
+    /// decides what to do with them; nothing is written here.
+    pub recordings: Vec<(String, String)>,
 }
 
 /// Directory (inside the library) that holds practice tracks of received
@@ -118,6 +126,9 @@ struct ScoreEntry {
     /// it got earlier under the same key (from the same choir) in place.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     key: Option<String>,
+    /// PERF-04: the recording settings (see `BundleScore::recording`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    recording: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -231,6 +242,10 @@ pub fn export_bundle(setlist: &Setlist, files: &[BundleScore]) -> Result<Vec<u8>
                     .filter(|i| !i.is_empty()),
                 practice,
                 key: Some(s.id.clone()),
+                recording: s
+                    .recording
+                    .as_deref()
+                    .and_then(|r| serde_json::from_str(r).ok()),
             },
         ));
     }
@@ -448,6 +463,7 @@ pub fn import_bundle_with(
     let mut ids = Vec::new();
     let mut practice = Vec::new();
     let mut score_instructions = std::collections::BTreeMap::new();
+    let mut recordings = Vec::new();
     // COND-22: the previous version of this set, for scores received before
     // keys were sent.
     let before: Vec<String> = origin
@@ -546,6 +562,9 @@ pub fn import_bundle_with(
         if let Some(ins) = &s.instructions {
             score_instructions.insert(id.clone(), ins.clone());
         }
+        if let Some(r) = &s.recording {
+            recordings.push((id.clone(), r.to_string()));
+        }
         if !pr.is_empty() {
             let pdir = dir.join(PRACTICE_DIR).join(safe_id(&id));
             std::fs::create_dir_all(&pdir).map_err(|e| e.to_string())?;
@@ -623,6 +642,7 @@ pub fn import_bundle_with(
         content_hash: hash_of(&m),
         version: m.version,
         practice,
+        recordings,
     })
 }
 
@@ -860,6 +880,44 @@ mod tests {
     use crate::store::PartHint;
 
     #[test]
+    fn perf_04_a_set_carries_the_recording_settings_where_an_older_reader_skips_them() {
+        let (sl, mut sc) = director_set();
+        let plain = export_bundle(&sl, &sc).unwrap();
+        let rec = r#"{"offset_sec":0.35,"anchors":[[0,0.35],[96,200.7]],"apple":{"store_id":"1","title":"Uptown Funk"}}"#;
+        sc[0].recording = Some(rec.into());
+        // Settings that are not JSON are left out rather than sent broken.
+        sc[1].recording = Some("not json".into());
+        let b = export_bundle(&sl, &sc).unwrap();
+        // No new file in the zip: a reader from before this field refuses a
+        // file kind it does not know, but reads past a manifest field.
+        let names = |bytes: &[u8]| {
+            let mut zr = zip::ZipArchive::new(Cursor::new(bytes.to_vec())).unwrap();
+            let mut n: Vec<String> = (0..zr.len())
+                .map(|i| zr.by_index(i).unwrap().name().unwrap().to_string())
+                .collect();
+            n.sort();
+            n
+        };
+        assert_eq!(names(&b), names(&plain));
+        let (dir, ann) = (tmp("lib"), tmp("ann"));
+        let mut store = Store::open(&dir);
+        let imp = import_bundle(&dir, &mut store, &ann, &b).unwrap();
+        assert_eq!(imp.recordings.len(), 1);
+        assert_eq!(imp.recordings[0].0, imp.score_ids[0]);
+        let got: serde_json::Value = serde_json::from_str(&imp.recordings[0].1).unwrap();
+        assert_eq!(got, serde_json::from_str::<serde_json::Value>(rec).unwrap());
+        // The library crate writes nothing itself.
+        assert!(!std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .any(|e| e.file_name().to_string_lossy().ends_with(".track.json")));
+        // A set without any comes in as before.
+        let (dir, ann) = (tmp("lib"), tmp("ann"));
+        let imp = import_bundle(&dir, &mut Store::open(&dir), &ann, &plain).unwrap();
+        assert!(imp.recordings.is_empty());
+    }
+
+    #[test]
     fn set_04_round_trip_keeps_instructions_hints_notes_and_tracks() {
         let (sl, sc) = director_set();
         let b = export_bundle(&sl, &sc).unwrap();
@@ -938,6 +996,7 @@ mod tests {
                     settings: store.settings(id).cloned(),
                     instructions: store.instructions(id).cloned(),
                     practice,
+                    recording: None,
                 }
             })
             .collect();
