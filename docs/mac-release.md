@@ -150,5 +150,15 @@ npx cf d1 query 2a608421-06f6-4109-96ff-53476e824cdb \
   (en and se, site commit `202dab6`, 2026-12-29). It points at the 1.2.12
   file and a small script moves it to whatever
   `downloads/conductorbird/latest.json` names, so it follows the next
-  release by itself. The ChoirBird page still says the Mac version is
-  coming soon, since ChoirBird for Mac has not been released.
+  release by itself.
+- **ChoirBird for Mac, first release (1.2.12, 2027-01-01):** built from a
+  worktree at the tag `v1.2.12` (HEAD of `main` was past the tag) with only
+  the public demo score bundled (`tools/bundle_demo_scores.sh`), notarized
+  and stapled, pushed to `downloads/choirbird/` (site commit `07a11f7`,
+  170574401 bytes). `cf` was still not logged in, so the `releases` row was
+  written with `wrangler` as above. Checked: the update server answers 200
+  with 1.2.12 to version 0.0.1 and 204 to 1.2.12. The ChoirBird page (en
+  and se) has the same "Download for Mac" button, following
+  `downloads/choirbird/latest.json` (site commit `f7525be`, cache prefix
+  g12, checked on the plain addresses). Not verified: the download opened
+  on another Mac, and an installed copy updating itself.
