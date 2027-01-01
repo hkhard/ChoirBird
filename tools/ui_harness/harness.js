@@ -3192,6 +3192,11 @@ const H = Number(process.env.H || 1133)
     await page.click(T + 'button:has-text("Parts later")')
     await page.click(T + 'button:has-text("Parts later")')
     await page.waitForFunction(() => Math.abs(window.__store.track.offset_sec - 1.8) < 1e-9)
+    // The tempo this gives is shown while the parts are moved (matching by
+    // ear can land a whole beat off; a round number is a good sign).
+    const lateBar = await page.evaluate(() => Math.floor(window.__boxes.length * 0.75))
+    const live = ((120 * lateBar * 2) / (lateBar * 2 + 0.1)).toFixed(1)
+    await page.waitForSelector(T + `strong:has-text("The tempo of the recording becomes ${live} beats a minute")`)
     await shot('17h-track-later-check')
     await page.click(T + 'button:has-text("Done")')
     // Two points: the start as it was, and the later bar 0.1 s further on.
@@ -3202,6 +3207,17 @@ const H = Number(process.env.H || 1133)
     if (!(await page.locator('.popover.more').count())) await page.click('.top button[aria-haspopup="dialog"]')
     await page.waitForSelector(T + '>> text=The score follows the tempo of the recording.')
     if (await page.locator(T + 'details.adv[open]').count()) throw new Error('bar marking opens for a fitted tempo')
+    // The tempo of the recording can be typed instead: the start stays.
+    const tempo = page.locator(T + 'label.row input[type=number][min="20"]')
+    if ((await tempo.inputValue()) !== live) throw new Error('tempo shown: ' + (await tempo.inputValue()))
+    await tempo.fill('115')
+    await tempo.press('Tab')
+    await page.waitForFunction((k) => {
+      const a = window.__store.track.anchors
+      return a.length === 2 && Math.abs(a[0][1] - 1.7) < 1e-9 && a[1][0] === k && Math.abs(a[1][1] - (1.7 + (k * 2 * 120) / 115)) < 1e-9
+    }, lateBar)
+    if (!(await page.locator('.popover.more').count())) await page.click('.top button[aria-haspopup="dialog"]')
+    await page.waitForFunction((sel) => document.querySelector(sel)?.value === '115.0', T + 'label.row input[type=number][step="0.1"][min="20"]')
     await page.click(T + 'button:has-text("Use the tempo in the score again")')
     await page.waitForFunction(() => !window.__store.track.anchors.length && Math.abs(window.__store.track.offset_sec - 1.7) < 1e-9)
     if (!(await page.locator('.popover.more').count())) await page.click('.top button[aria-haspopup="dialog"]')

@@ -3,7 +3,7 @@
   // the score (offset) and page turns on the track timeline.
   import { api, type TrackInfo } from './api'
   import { t, pickerAccept } from './i18n.svelte'
-  import { onMount, onDestroy } from 'svelte'
+  import { onMount, onDestroy, tick } from 'svelte'
 
   interface Props {
     file: string
@@ -166,6 +166,13 @@
   // one tap says "the first note is now". Then both play together and the
   // parts can be moved a little, by ear.
   let starting: 'listen' | 'check' | 'late' | null = $state(null)
+  // The panel sits at the bottom of a scrolling menu: when its buttons
+  // change they must not end up below the edge (they did, in a small window).
+  let root: HTMLDivElement | undefined = $state()
+  $effect(() => {
+    if (!starting) return
+    tick().then(() => root?.querySelector('.nudge, .tap')?.scrollIntoView({ block: 'center' }))
+  })
   let before = 0
   const STEP = 0.05
   const round = (s: number) => Math.round(s * 100) / 100
@@ -216,6 +223,42 @@
   /** The marks are a fitted tempo (the start and the later bar), not tapped bars. */
   const fitted = $derived(lateBar > 0 && anchors.length === 2 && anchors[0][0] === 0 && anchors[1][0] === lateBar)
   let lateBase = 0
+  // The tempo of the recording as a number. Matching by ear can land a
+  // whole beat off in music with a steady groove (it did: Uptown Funk came
+  // out as 115.6 for 115), so the tempo is shown while the parts are moved,
+  // and it can be typed.
+  let printed: { bpm: number; starts: number[] } | null = $state(null)
+  onMount(() => {
+    api.scoreBars(file).then((p) => (printed = p), () => {})
+  })
+  /** Seconds of the recording from bar 1 to the later bar, as saved. */
+  const span = $derived(
+    !printed || !lateBar || printed.starts.length <= lateBar
+      ? 0
+      : fitted
+        ? anchors[1][1] - anchors[0][1]
+        : printed.starts[lateBar] - printed.starts[0],
+  )
+  const bpmOver = (sec: number) => (printed && sec > 0 ? (printed.bpm * (printed.starts[lateBar] - printed.starts[0])) / sec : 0)
+  const recBpm = $derived(bpmOver(span))
+  /** While the parts are moved in the later check. */
+  const liveBpm = $derived(bpmOver(span + (offset - lateBase)))
+  async function typeTempo(bpm: number) {
+    if (!printed || !(bpm > 0)) return
+    msg = ''
+    if (Math.abs(bpm - printed.bpm) < 0.05) {
+      if (fitted) await clearAnchors()
+      return
+    }
+    try {
+      const marks = await api.trackTempoMarks(file, fitted ? anchors[0][1] : offset, bpm)
+      anchors = marks
+      await save(marks)
+      onchanged()
+    } catch (err) {
+      msg = String(err)
+    }
+  }
   async function startLate() {
     msg = ''
     lateBase = offset
@@ -304,7 +347,16 @@
   }
 </script>
 
-<div class="col track">
+{#snippet tempoField()}
+  {#if recBpm}
+    <label class="row"
+      >{t('trk.tempoType')}
+      <input type="number" min="20" max="400" step="0.1" value={recBpm.toFixed(1)} onchange={(e) => typeTempo(Number((e.target as HTMLInputElement).value))} />
+    </label>
+  {/if}
+{/snippet}
+
+<div class="col track" bind:this={root}>
   <span>{t('trk.title')}</span>
   {#if track}
     {#if apple}
@@ -346,6 +398,7 @@
       </div>
     {:else if starting === 'late'}
       <p class="hint">{t('trk.lateHint')}</p>
+      {#if liveBpm}<p class="hint" aria-live="polite"><strong>{t('trk.tempoIs', { bpm: liveBpm.toFixed(1) })}</strong></p>{/if}
       <div class="row">
         <button class="nudge" onclick={() => nudge(-STEP)}>{t('trk.partsEarlier')}</button>
         <button class="nudge" onclick={() => nudge(STEP)}>{t('trk.partsLater')}</button>
@@ -358,6 +411,7 @@
     {:else}
     {#if fitted}
       <p class="hint synced">{t('trk.fitted')}</p>
+      {@render tempoField()}
       <div class="row">
         {#if lateBar}<button onclick={startLate}>{t('trk.lateSet')}</button>{/if}
         <button onclick={clearAnchors}>{t('trk.fitClear')}</button>
@@ -383,6 +437,7 @@
     </label>
     {#if lateBar}
       <p class="hint">{t('trk.lateWhy')}</p>
+      {@render tempoField()}
       <button onclick={startLate}>{t('trk.lateSet')}</button>
     {/if}
     {/if}

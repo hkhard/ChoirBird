@@ -573,6 +573,10 @@ export const api = {
   findTrackStart: (file: string) => invoke<number>('find_track_start', { file }),
   /** Seconds of rests before the first note of the score. */
   scoreFirstNote: (file: string) => invoke<number>('score_first_note', { file }),
+  /** PERF-04: the printed tempo (quarter notes a minute) and where each played bar starts at it. */
+  scoreBars: (file: string) => invoke<{ bpm: number; starts: number[] }>('score_bars', { file }),
+  /** PERF-04: the two bar marks that make the score run at this tempo. Saves nothing. */
+  trackTempoMarks: (file: string, startSec: number, bpm: number) => invoke<[number, number][]>('track_tempo_marks', { file, startSec, bpm }),
   setTrackInfo: (file: string, offsetSec: number, markers: [number, number][], anchors?: [number, number][]) =>
     invoke<void>('set_track_info', { file, offsetSec, markers, anchors: anchors ?? null }),
   /** DATA-02: folder sync (iCloud Drive, OneDrive, Google Drive …). */

@@ -835,6 +835,13 @@ exports.setup = async function setup(page, dir) {
           return 1.7
         },
         score_first_note: () => 0,
+        // Two seconds a bar, as `measures` above: 120 beats a minute in 4/4.
+        score_bars: () => ({ bpm: 120, starts: boxes.map((_, i) => i * 2) }),
+        track_tempo_marks: ({ startSec, bpm }) => {
+          const late = Math.floor((boxes.length * 3) / 4)
+          if (!(bpm > 0) || boxes.length < 8) throw 'no-tempo'
+          return [[0, startSec], [late, startSec + (late * 2 * 120) / bpm]]
+        },
         set_track_info: ({ offsetSec, markers, anchors }) => {
           store.track = { ...store.track, offset_sec: offsetSec, markers, anchors: anchors ?? store.track.anchors ?? [], fired: new Set() }
         },

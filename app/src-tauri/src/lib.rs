@@ -3960,6 +3960,81 @@ fn first_note_sec(score: &std::path::Path) -> f64 {
         .unwrap_or(0.0)
 }
 
+/// The printed tempo of a score and where each played bar starts at it
+/// (seconds from the start of the score, with no recording followed).
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub(crate) struct PrintedBars {
+    /// Quarter notes per minute at the start of the score.
+    bpm: f64,
+    starts: Vec<f64>,
+}
+
+fn printed_bars(score: &std::path::Path) -> Option<PrintedBars> {
+    let tm = std::fs::read(score)
+        .ok()
+        .and_then(|b| cantor_score::parse_score_file(&b).ok())
+        .map(|s| cantor_timeline::build_timemap(&s))?;
+    Some(PrintedBars {
+        bpm: tm
+            .tempos
+            .first()
+            .map_or(cantor_timeline::DEFAULT_TEMPO, |t| t.1),
+        starts: tm
+            .measure_starts
+            .iter()
+            .map(|&t| tm.seconds_at(t))
+            .collect(),
+    })
+}
+
+/// The fewest bars a tempo is fitted over.
+const FIT_BARS: usize = 8;
+
+/// PERF-04: the two bar marks that make the score run at `bpm` (the tempo
+/// of the recording, in the unit of the printed tempo) when its music
+/// starts `start_sec` into the recording: bar 1, and the bar three quarters
+/// in. A score with tempo changes keeps their proportions
+/// (`Timemap::following`). `None`: no such tempo, or too few bars.
+fn tempo_marks(bars: &PrintedBars, start_sec: f64, bpm: f64) -> Option<Vec<(usize, f64)>> {
+    if !(bpm.is_finite() && bpm > 0.0 && start_sec.is_finite()) || bars.starts.len() < FIT_BARS {
+        return None;
+    }
+    let late = bars.starts.len() * 3 / 4;
+    let span = (bars.starts[late] - bars.starts[0]) * bars.bpm / bpm;
+    Some(vec![
+        (0, start_sec + bars.starts[0]),
+        (late, start_sec + bars.starts[0] + span),
+    ])
+}
+
+/// PERF-04: the printed tempo and bar times of a score, for the panel that
+/// shows and sets the tempo of the recording.
+#[tauri::command]
+fn score_bars(file: String, paths: State<'_, Paths>) -> Result<PrintedBars, String> {
+    let e = paths.entry(&file)?;
+    e.score_file
+        .as_ref()
+        .and_then(|s| printed_bars(&e.dir.join(s)))
+        .ok_or_else(|| "no-score".to_string())
+}
+
+/// PERF-04: the bar marks for a recording whose tempo the singer typed
+/// (`tempo_marks`). Saves nothing. `no-tempo`: not a tempo, or too few bars.
+#[tauri::command]
+fn track_tempo_marks(
+    file: String,
+    start_sec: f64,
+    bpm: f64,
+    paths: State<'_, Paths>,
+) -> Result<Vec<(usize, f64)>, String> {
+    let e = paths.entry(&file)?;
+    e.score_file
+        .as_ref()
+        .and_then(|s| printed_bars(&e.dir.join(s)))
+        .and_then(|bars| tempo_marks(&bars, start_sec, bpm))
+        .ok_or_else(|| "no-tempo".to_string())
+}
+
 /// PERF-04: the singer taps when the first note sounds; the start of the
 /// score is this much before it.
 #[tauri::command]
@@ -4614,6 +4689,8 @@ pub fn run() {
             find_track_start,
             set_parts_silent,
             score_first_note,
+            score_bars,
+            track_tempo_marks,
             apple_music_available,
             apple_music_pick,
             apple_music_search,
@@ -5539,6 +5616,56 @@ mod nfr_14 {
         let msix = include_str!("../../../tools/msix/pack.ps1");
         assert!(!msix.contains("GITHUB_RUN_NUMBER"));
         assert!(msix.contains("$($v[0]).$($v[1]).$($v[2]).0"));
+    }
+
+    #[test]
+    fn perf_04_a_typed_tempo_of_the_recording_becomes_two_bar_marks() {
+        use crate::{follow_recording, printed_bars, tempo_marks, TrackInfo};
+        let path = format!(
+            "{}/../../fixtures/scores/mozart-lacrymosa/mozart-lacrymosa-from-requiem-satb-with-piano.mxl",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let bars = printed_bars(std::path::Path::new(&path)).unwrap();
+        let tm = cantor_timeline::build_timemap(
+            &cantor_score::parse_score_file(&std::fs::read(&path).unwrap()).unwrap(),
+        );
+        // The printed tempo and where each played bar starts at it.
+        assert!((bars.bpm - tm.tempos[0].1).abs() < 1e-9);
+        assert_eq!(bars.starts.len(), tm.measure_starts.len());
+        assert_eq!(bars.starts[0], 0.0);
+        assert!(bars.starts.windows(2).all(|w| w[1] > w[0]));
+        // A recording 2 % slower than printed, whose music starts at 1.5 s.
+        let typed = bars.bpm * 0.98;
+        let marks = tempo_marks(&bars, 1.5, typed).unwrap();
+        assert_eq!(marks.len(), 2);
+        assert_eq!(marks[0], (0, 1.5));
+        assert_eq!(marks[1].0, bars.starts.len() * 3 / 4);
+        // The score then runs at the typed tempo all the way through.
+        let info = TrackInfo {
+            anchors: marks,
+            ..Default::default()
+        };
+        let (bent, info) = follow_recording(tm.clone(), &info);
+        assert!((info.offset_sec - 1.5).abs() < 1e-6);
+        assert!(
+            (bent.tempos[0].1 - typed).abs() < 0.01,
+            "{}",
+            bent.tempos[0].1
+        );
+        let last = tm.measure_starts.len() - 1;
+        let (was, now) = (
+            tm.seconds_at(tm.measure_starts[last]),
+            bent.seconds_at(bent.measure_starts[last]),
+        );
+        assert!((now - was / 0.98).abs() < 0.02, "{now} {was}");
+        // Nonsense is refused: no tempo, and a score too short to fit.
+        assert!(tempo_marks(&bars, 0.0, 0.0).is_none());
+        assert!(tempo_marks(&bars, 0.0, f64::NAN).is_none());
+        let short = crate::PrintedBars {
+            bpm: 100.0,
+            starts: vec![0.0, 2.4, 4.8],
+        };
+        assert!(tempo_marks(&short, 0.0, 90.0).is_none());
     }
 
     #[test]
