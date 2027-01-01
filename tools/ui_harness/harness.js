@@ -3179,6 +3179,33 @@ const H = Number(process.env.H || 1133)
     await page.waitForFunction(() => window.__store.track.offset_sec === 1.7 && window.__store.partsSilent === false)
     await page.waitForSelector(T + 'strong:has-text("The music starts 1.70 s into the recording")')
     await page.click(T + 'button:has-text("Done")')
+    // The recording keeps a slightly different tempo: the parts drift. A
+    // check later in the song, moved by ear, gives the recording's tempo.
+    await page.click(T + 'button:has-text("Check later in the song")')
+    await page.waitForSelector('.transport .play[aria-label="Pause"]')
+    await page.waitForSelector(T + 'button:has-text("Play from here again")')
+    // Cancel changes nothing.
+    await page.click(T + 'button:has-text("Parts later")')
+    await page.click(T + 'button:has-text("Cancel")')
+    await page.waitForFunction(() => window.__store.track.offset_sec === 1.7 && !window.__store.track.anchors.length)
+    await page.click(T + 'button:has-text("Check later in the song")')
+    await page.click(T + 'button:has-text("Parts later")')
+    await page.click(T + 'button:has-text("Parts later")')
+    await page.waitForFunction(() => Math.abs(window.__store.track.offset_sec - 1.8) < 1e-9)
+    await shot('17h-track-later-check')
+    await page.click(T + 'button:has-text("Done")')
+    // Two points: the start as it was, and the later bar 0.1 s further on.
+    await page.waitForFunction(() => {
+      const { anchors: a, offset_sec } = window.__store.track
+      return a.length === 2 && a[0][0] === 0 && Math.abs(a[0][1] - 1.7) < 1e-9 && a[1][0] >= 4 && Math.abs(a[1][1] - (a[1][0] * 2 + 1.8)) < 1e-9 && Math.abs(offset_sec - 1.7) < 1e-9
+    })
+    if (!(await page.locator('.popover.more').count())) await page.click('.top button[aria-haspopup="dialog"]')
+    await page.waitForSelector(T + '>> text=The score follows the tempo of the recording.')
+    if (await page.locator(T + 'details.adv[open]').count()) throw new Error('bar marking opens for a fitted tempo')
+    await page.click(T + 'button:has-text("Use the tempo in the score again")')
+    await page.waitForFunction(() => !window.__store.track.anchors.length && Math.abs(window.__store.track.offset_sec - 1.7) < 1e-9)
+    if (!(await page.locator('.popover.more').count())) await page.click('.top button[aria-haspopup="dialog"]')
+    await page.waitForSelector(T + 'button:has-text("Set where the music starts")')
     // Closing the panel while the recording plays alone brings the parts back.
     await page.click(T + 'button:has-text("Set where the music starts")')
     await page.waitForFunction(() => window.__store.partsSilent === true)

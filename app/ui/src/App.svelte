@@ -1819,6 +1819,13 @@
               page={currentPage()}
               {position}
               bars={opened.measures.length}
+              measures={opened.measures}
+              onplayfrom={async (sec) => {
+                if (playing) await toggle()
+                await api.seek(sec)
+                position = sec
+                await toggle()
+              }}
               onstart={async () => {
                 if (playing) await toggle()
                 await toStart()

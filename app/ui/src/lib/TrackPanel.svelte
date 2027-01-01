@@ -14,12 +14,16 @@
     position: number
     /** Bars in the played order (0: nothing to mark). */
     bars?: number
+    /** Where each played bar starts, in score seconds (in the played order). */
+    measures?: [number, number][]
+    /** Play from this score second (for the check later in the song). */
+    onplayfrom?: (sec: number) => void | Promise<void>
     /** Play from the very start, and stop (for marking bars). */
     onstart?: () => void | Promise<void>
     onstop?: () => void | Promise<void>
     onchanged: () => void
   }
-  let { file, track, page, position, bars = 0, onstart, onstop, onchanged }: Props = $props()
+  let { file, track, page, position, bars = 0, measures = [], onplayfrom, onstart, onstop, onchanged }: Props = $props()
 
   let input: HTMLInputElement | undefined = $state()
   let busy = $state(false)
@@ -161,7 +165,7 @@
   // Where the music starts in the recording: the recording plays alone and
   // one tap says "the first note is now". Then both play together and the
   // parts can be moved a little, by ear.
-  let starting: 'listen' | 'check' | null = $state(null)
+  let starting: 'listen' | 'check' | 'late' | null = $state(null)
   let before = 0
   const STEP = 0.05
   const round = (s: number) => Math.round(s * 100) / 100
@@ -200,7 +204,41 @@
   async function nudge(by: number) {
     offset = round(offset + by)
     await save()
-    await onstart?.()
+    if (starting === 'late') await onplayfrom?.(measures[lateBar][0])
+    else await onstart?.()
+  }
+  // The recording's tempo: a recording that is a little slower or faster
+  // than the score drifts away from the parts. They are matched by ear once
+  // more, three quarters into the song; the start and that bar then give
+  // the recording's tempo, and the whole score follows it. (A song from
+  // Apple Music cannot be listened to by the app, so the ear decides.)
+  const lateBar = $derived(measures.length >= 8 ? Math.floor(measures.length * 0.75) : 0)
+  /** The marks are a fitted tempo (the start and the later bar), not tapped bars. */
+  const fitted = $derived(lateBar > 0 && anchors.length === 2 && anchors[0][0] === 0 && anchors[1][0] === lateBar)
+  let lateBase = 0
+  async function startLate() {
+    msg = ''
+    lateBase = offset
+    starting = 'late'
+    await onplayfrom?.(measures[lateBar][0])
+  }
+  async function endLate(keep: boolean) {
+    await onstop?.()
+    const moved = offset - lateBase
+    offset = lateBase
+    starting = null
+    if (!keep || Math.abs(moved) < 1e-9) {
+      await save()
+      return
+    }
+    const fit: [number, number][] = [
+      [0, round(measures[0][0] + lateBase)],
+      [lateBar, round(measures[lateBar][0] + lateBase + moved)],
+    ]
+    anchors = fit
+    await save(fit)
+    // The score clock changes: open the score again.
+    onchanged()
   }
   async function adjustStart() {
     msg = ''
@@ -224,6 +262,8 @@
       api.setPartsSilent(false).catch(() => {})
       api.setTrackInfo(file, before, $state.snapshot(markers) as [number, number][]).catch(() => {})
     }
+    // Closed in the middle of the later check: the start stays as it was.
+    if (starting === 'late') api.setTrackInfo(file, lateBase, $state.snapshot(markers) as [number, number][]).catch(() => {})
   })
 
   async function pick(e: Event) {
@@ -304,8 +344,25 @@
         <button onclick={() => onstart?.()}>{t('trk.startAgain')}</button>
         <button onclick={() => endStart(true)}>{t('trk.tapDone')}</button>
       </div>
+    {:else if starting === 'late'}
+      <p class="hint">{t('trk.lateHint')}</p>
+      <div class="row">
+        <button class="nudge" onclick={() => nudge(-STEP)}>{t('trk.partsEarlier')}</button>
+        <button class="nudge" onclick={() => nudge(STEP)}>{t('trk.partsLater')}</button>
+      </div>
+      <div class="row">
+        <button onclick={() => onplayfrom?.(measures[lateBar][0])}>{t('trk.lateAgain')}</button>
+        <button onclick={() => endLate(true)}>{t('trk.tapDone')}</button>
+        <button onclick={() => endLate(false)}>{t('common.cancel')}</button>
+      </div>
     {:else}
-    {#if anchors.length}
+    {#if fitted}
+      <p class="hint synced">{t('trk.fitted')}</p>
+      <div class="row">
+        {#if lateBar}<button onclick={startLate}>{t('trk.lateSet')}</button>{/if}
+        <button onclick={clearAnchors}>{t('trk.fitClear')}</button>
+      </div>
+    {:else if anchors.length}
       <p class="hint synced">{t('trk.synced', { n: anchors.length })}</p>
     {:else}
     <div class="row">
@@ -324,9 +381,13 @@
         }}
       />
     </label>
+    {#if lateBar}
+      <p class="hint">{t('trk.lateWhy')}</p>
+      <button onclick={startLate}>{t('trk.lateSet')}</button>
+    {/if}
     {/if}
     {#if bars > 0}
-      <details class="adv" open={anchors.length > 0}>
+      <details class="adv" open={anchors.length > 0 && !fitted}>
         <summary>{t('trk.tempoDiffers')}</summary>
         <p class="hint">{t('trk.tempoHint')}</p>
         <div class="row">
