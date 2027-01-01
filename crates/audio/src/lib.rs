@@ -115,6 +115,11 @@ pub struct Engine<S: Synth> {
     next_beat: usize,
     metronome: bool,
     count_in: bool,
+    /// PERF-04: the music clock waits for a player outside the engine (a
+    /// song the system plays) while the engine still says it plays.
+    hold: bool,
+    /// PERF-04: the synth is silenced, so only the recording is heard.
+    parts_silent: bool,
     /// Count-in clicks still to play before the music: (frame since origin, accent).
     pre_roll: Vec<(u64, bool)>,
     /// Frames of count-in before the music clock starts.
@@ -195,6 +200,8 @@ impl<S: Synth> Engine<S> {
             next_beat: 0,
             metronome: false,
             count_in: false,
+            hold: false,
+            parts_silent: false,
             pre_roll: Vec::new(),
             pre_frames: 0,
             loop_range: None,
@@ -272,6 +279,38 @@ impl<S: Synth> Engine<S> {
 
     pub fn count_in(&self) -> bool {
         self.count_in
+    }
+
+    /// The count-in is sounding: the music has not begun.
+    pub fn counting_in(&self) -> bool {
+        self.playing && self.frame < self.pre_frames
+    }
+
+    /// PERF-04: make the music clock wait (or go on) while the engine says
+    /// it plays: for a song the system plays beside the engine, which takes
+    /// a moment to start. Nothing sounds and nothing moves while held.
+    pub fn set_hold(&mut self, on: bool) {
+        if on && !self.hold {
+            self.release_all();
+        }
+        self.hold = on;
+    }
+
+    pub fn is_held(&self) -> bool {
+        self.hold
+    }
+
+    /// PERF-04: silence the parts and the click, so that the recording is
+    /// heard alone (to say where the music starts in it).
+    pub fn set_parts_silent(&mut self, on: bool) {
+        if on && !self.parts_silent {
+            self.release_all();
+        }
+        self.parts_silent = on;
+    }
+
+    pub fn parts_silent(&self) -> bool {
+        self.parts_silent
     }
 
     /// Loop written measures `a..=b` (0-based), or `None` to play through
@@ -460,9 +499,11 @@ impl<S: Synth> Engine<S> {
         let frames = left.len();
         let mut done = 0;
         while done < frames {
+            // The clock runs: playing, and not waiting for an outside player.
+            let running = self.playing && !self.hold;
             // Frames until the next thing is due (note, click, loop end).
             let mut run = frames - done;
-            if self.playing {
+            if running {
                 if let Some(due) = self.next_due() {
                     run = run.min(due.saturating_sub(self.frame) as usize);
                 }
@@ -473,7 +514,11 @@ impl<S: Synth> Engine<S> {
             if run > 0 {
                 self.synth
                     .render(&mut left[done..done + run], &mut right[done..done + run]);
-                if self.playing && self.frame >= self.pre_frames {
+                if self.parts_silent {
+                    left[done..done + run].fill(0.0);
+                    right[done..done + run].fill(0.0);
+                }
+                if running && self.frame >= self.pre_frames {
                     if let Some(b) = &mut self.backing {
                         let g = self.mixer.effective_gain(b.channel);
                         let pan = self.mixer.pan(b.channel);
@@ -486,7 +531,7 @@ impl<S: Synth> Engine<S> {
                     }
                 }
                 self.out_frames += run as u64;
-                if self.playing {
+                if running {
                     self.frame += run as u64;
                 }
                 done += run;
@@ -501,7 +546,7 @@ impl<S: Synth> Engine<S> {
                     true
                 }
             });
-            if self.playing {
+            if running {
                 self.fire_due();
                 if self.loop_range.is_none()
                     && self.next >= self.events.len()

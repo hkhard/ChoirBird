@@ -3835,8 +3835,65 @@ fn play(player: State<'_, Shared>) -> Result<(), String> {
         if e.finished() {
             e.seek(0.0);
         }
+        // With a song from Apple Music the parts wait for it to sound.
+        apple_music::on_play(e);
         e.play()
     })
+}
+
+/// PERF-04: silence the parts and the click (or bring them back), so that
+/// the recording is heard alone while the singer says where the music
+/// starts in it.
+#[tauri::command]
+fn set_parts_silent(on: bool, player: State<'_, Shared>) -> Result<(), String> {
+    with_engine(&player, |e| e.set_parts_silent(on))
+}
+
+/// PERF-04: a guess at the start in the recording (the recording's second
+/// at score second 0): its first sound is taken to be the first note of
+/// the score. Saves nothing; the singer checks it by ear. Fails with
+/// `no-sound` for a silent recording.
+#[tauri::command]
+async fn find_track_start(file: String, app: tauri::AppHandle) -> Result<f64, String> {
+    let (score_path, track_path) = {
+        let paths = app.state::<Paths>();
+        let e = paths.entry(&file)?;
+        let track = e.track_file.clone().ok_or("no recording")?;
+        (
+            e.score_file.clone().map(|s| e.dir.join(s)),
+            paths.track_dir(&file, &e).join(track),
+        )
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        let clip = cantor_audio::decode_file(&track_path, 22_050)?;
+        let first = cantor_audio::beat::first_sound(&clip).ok_or("no-sound")?;
+        let first_note = score_path.map(|p| first_note_sec(&p)).unwrap_or(0.0);
+        Ok(((first - first_note) * 100.0).round() / 100.0)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Seconds of rests before the first note of a score file (0 when it
+/// cannot be read or has no notes).
+fn first_note_sec(score: &std::path::Path) -> f64 {
+    std::fs::read(score)
+        .ok()
+        .and_then(|b| cantor_score::parse_score_file(&b).ok())
+        .map(|s| cantor_timeline::build_timemap(&s))
+        .and_then(|tm| tm.notes.iter().map(|n| n.sec_on).min_by(f64::total_cmp))
+        .unwrap_or(0.0)
+}
+
+/// PERF-04: the singer taps when the first note sounds; the start of the
+/// score is this much before it.
+#[tauri::command]
+fn score_first_note(file: String, paths: State<'_, Paths>) -> Result<f64, String> {
+    let e = paths.entry(&file)?;
+    Ok(e.score_file
+        .as_ref()
+        .map(|s| first_note_sec(&e.dir.join(s)))
+        .unwrap_or(0.0))
 }
 
 #[tauri::command]
@@ -4479,6 +4536,9 @@ pub fn run() {
             remove_track,
             set_track_info,
             find_track_bars,
+            find_track_start,
+            set_parts_silent,
+            score_first_note,
             apple_music_available,
             apple_music_pick,
             apple_music_remove,

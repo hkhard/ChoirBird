@@ -562,6 +562,12 @@ export const api = {
   /** PERF-04: find the later bars in the recording by listening, from one known bar. Saves nothing. */
   findTrackBars: (file: string, visit: number, trackSec: number) =>
     invoke<{ anchors: [number, number][]; confidence: number }>('find_track_bars', { file, visit, trackSec }),
+  /** PERF-04: the parts and the click silent (or back), so the recording is heard alone. */
+  setPartsSilent: (on: boolean) => invoke<void>('set_parts_silent', { on }),
+  /** PERF-04: a guess at the start in the recording, from its first sound. Saves nothing. */
+  findTrackStart: (file: string) => invoke<number>('find_track_start', { file }),
+  /** Seconds of rests before the first note of the score. */
+  scoreFirstNote: (file: string) => invoke<number>('score_first_note', { file }),
   setTrackInfo: (file: string, offsetSec: number, markers: [number, number][], anchors?: [number, number][]) =>
     invoke<void>('set_track_info', { file, offsetSec, markers, anchors: anchors ?? null }),
   /** DATA-02: folder sync (iCloud Drive, OneDrive, Google Drive …). */

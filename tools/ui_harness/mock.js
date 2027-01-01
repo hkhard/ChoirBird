@@ -812,6 +812,15 @@ exports.setup = async function setup(page, dir) {
           for (let v = visit; v < 8; v++) anchors.push([v, trackSec + (v - visit) * 2])
           return { anchors, confidence: 5 }
         },
+        // PERF-04: the recording alone, and a guess at its start.
+        set_parts_silent: ({ on }) => {
+          store.partsSilent = on
+        },
+        find_track_start: () => {
+          if (store.noSound) throw 'no-sound'
+          return 1.7
+        },
+        score_first_note: () => 0,
         set_track_info: ({ offsetSec, markers, anchors }) => {
           store.track = { ...store.track, offset_sec: offsetSec, markers, anchors: anchors ?? store.track.anchors ?? [], fired: new Set() }
         },

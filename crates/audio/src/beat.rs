@@ -352,3 +352,33 @@ pub fn follow_beats(env: &[f32], moments: &[(f64, f32)], start_sec: f64) -> Opti
         confidence: contrast,
     })
 }
+
+/// PERF-04: the second where the music begins in a recording: the first
+/// 10 ms frame that is louder than a tenth (20 dB under) of the recording's
+/// loudest frame, which the silence or hiss before the music is not. `None`
+/// for a silent recording. A spoken introduction or applause is sound too:
+/// the singer checks the result by ear.
+pub fn first_sound(clip: &AudioClip) -> Option<f64> {
+    let sr = clip.sample_rate as f64;
+    let step = (sr / ENVELOPE_HZ).round() as usize;
+    if step == 0 || clip.frames() < step {
+        return None;
+    }
+    let rms: Vec<f64> = (0..clip.frames() / step)
+        .map(|f| {
+            let sum: f64 = (f * step..(f + 1) * step)
+                .map(|i| {
+                    let x = 0.5 * (clip.left[i] + clip.right[i]) as f64;
+                    x * x
+                })
+                .sum();
+            (sum / step as f64).sqrt()
+        })
+        .collect();
+    let peak = rms.iter().cloned().fold(0.0, f64::max);
+    if peak < 1e-5 {
+        return None;
+    }
+    let first = rms.iter().position(|r| *r > peak * 0.1)?;
+    Some(first as f64 * step as f64 / sr)
+}

@@ -225,3 +225,32 @@ fn perf_04_a_played_score_is_followed_at_another_tempo() {
     assert!(mean < 0.05, "beats {mean} s off on average");
     assert!(w < 0.15, "worst beat {w} s off");
 }
+
+#[test]
+fn perf_04_the_first_sound_of_a_recording_is_found() {
+    use cantor_audio::beat::first_sound;
+    let sr = 22_050u32;
+    // 1.7 s of faint hiss (40 dB under the music), then a note.
+    let mut seed = 7u32;
+    let mut buf: Vec<f32> = (0..sr as usize * 4)
+        .map(|_| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            ((seed >> 8) as f32 / (1u32 << 24) as f32 - 0.5) * 0.008
+        })
+        .collect();
+    let at = (1.7 * sr as f64) as usize;
+    for (i, s) in buf[at..].iter_mut().enumerate() {
+        *s += 0.4 * (std::f32::consts::TAU * 220.0 * i as f32 / sr as f32).sin();
+    }
+    let found = first_sound(&AudioClip::mono(sr, buf)).expect("a sound");
+    assert!((found - 1.7).abs() < 0.03, "found at {found}");
+    // Sound from the first sample: second 0. Silence: nothing.
+    let tone: Vec<f32> = (0..sr as usize)
+        .map(|i| 0.4 * (std::f32::consts::TAU * 220.0 * i as f32 / sr as f32).sin())
+        .collect();
+    assert_eq!(first_sound(&AudioClip::mono(sr, tone)), Some(0.0));
+    assert_eq!(
+        first_sound(&AudioClip::mono(sr, vec![0.0; sr as usize])),
+        None
+    );
+}

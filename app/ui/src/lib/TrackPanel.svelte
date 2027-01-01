@@ -3,7 +3,7 @@
   // the score (offset) and page turns on the track timeline.
   import { api, type TrackInfo } from './api'
   import { t, pickerAccept } from './i18n.svelte'
-  import { onMount } from 'svelte'
+  import { onMount, onDestroy } from 'svelte'
 
   interface Props {
     file: string
@@ -114,6 +114,74 @@
     finding = false
   }
 
+  // Where the music starts in the recording: the recording plays alone and
+  // one tap says "the first note is now". Then both play together and the
+  // parts can be moved a little, by ear.
+  let starting: 'listen' | 'check' | null = $state(null)
+  let before = 0
+  const STEP = 0.05
+  const round = (s: number) => Math.round(s * 100) / 100
+  async function startListen() {
+    before = offset
+    msg = ''
+    offset = 0
+    await save()
+    await api.setPartsSilent(true)
+    starting = 'listen'
+    await onstart?.()
+  }
+  async function check(at: number) {
+    await onstop?.()
+    await api.setPartsSilent(false)
+    offset = round(at)
+    await save()
+    starting = 'check'
+    await onstart?.()
+  }
+  async function markStart() {
+    // The recording's second right now, less the rests the score begins with.
+    const [st, lead] = await Promise.all([api.status(), api.scoreFirstNote(file).catch(() => 0)])
+    await check((st.track_position ?? st.position) - lead)
+  }
+  async function guessStart() {
+    busy = true
+    msg = ''
+    try {
+      await check(await api.findTrackStart(file))
+    } catch (err) {
+      msg = String(err).includes('no-sound') ? t('trk.startNone') : String(err)
+    }
+    busy = false
+  }
+  async function nudge(by: number) {
+    offset = round(offset + by)
+    await save()
+    await onstart?.()
+  }
+  async function adjustStart() {
+    msg = ''
+    starting = 'check'
+    await onstart?.()
+  }
+  async function endStart(keep: boolean) {
+    await onstop?.()
+    if (starting === 'listen') {
+      await api.setPartsSilent(false)
+      if (!keep) {
+        offset = before
+        await save()
+      }
+    }
+    starting = null
+  }
+  // The panel is closed while the recording plays alone: the parts come back.
+  onDestroy(() => {
+    if (starting === 'listen') {
+      api.setPartsSilent(false).catch(() => {})
+      api.setTrackInfo(file, before, $state.snapshot(markers) as [number, number][]).catch(() => {})
+    }
+  })
+
   async function pick(e: Event) {
     const el = e.target as HTMLInputElement
     const f = el.files?.[0]
@@ -170,15 +238,36 @@
         <p class="hint">{t('trk.autoHint')}</p>
         <button onclick={findRest} disabled={!taps.length || finding}>{finding ? t('trk.autoBusy') : t('trk.auto')}</button>
       {/if}
-      {#if msg}<p class="hint" role="alert">{msg}</p>{/if}
       <div class="row">
         <button onclick={() => endTaps(true)} disabled={!taps.length || finding}>{t('trk.tapDone')}</button>
         <button onclick={() => endTaps(false)}>{t('common.cancel')}</button>
+      </div>
+    {:else if starting === 'listen'}
+      <p class="hint">{t('trk.startListenHint')}</p>
+      <button class="tap" onclick={markStart}>{t('trk.startTap')}</button>
+      <div class="row">
+        {#if !apple}<button onclick={guessStart} disabled={busy}>{t('trk.startGuess')}</button>{/if}
+        <button onclick={() => endStart(false)}>{t('common.cancel')}</button>
+      </div>
+    {:else if starting === 'check'}
+      <p class="hint">{t('trk.startCheckHint')}</p>
+      <p class="hint" aria-live="polite"><strong>{t('trk.startAt', { s: offset.toFixed(2) })}</strong></p>
+      <div class="row">
+        <button class="nudge" onclick={() => nudge(-STEP)}>{t('trk.partsEarlier')}</button>
+        <button class="nudge" onclick={() => nudge(STEP)}>{t('trk.partsLater')}</button>
+      </div>
+      <div class="row">
+        <button onclick={() => onstart?.()}>{t('trk.startAgain')}</button>
+        <button onclick={() => endStart(true)}>{t('trk.tapDone')}</button>
       </div>
     {:else}
     {#if anchors.length}
       <p class="hint synced">{t('trk.synced', { n: anchors.length })}</p>
     {:else}
+    <div class="row">
+      <button onclick={startListen}>{t('trk.startSet')}</button>
+      <button onclick={adjustStart}>{t('trk.startAdjust')}</button>
+    </div>
     <label class="row"
       >{t('trk.offset')}
       <input
@@ -193,10 +282,14 @@
     </label>
     {/if}
     {#if bars > 0}
-      <div class="row">
-        <button onclick={startTaps}>{t(anchors.length ? 'trk.tapAgain' : 'trk.tapStart')}</button>
-        {#if anchors.length}<button onclick={clearAnchors}>{t('trk.tapClear')}</button>{/if}
-      </div>
+      <details class="adv" open={anchors.length > 0}>
+        <summary>{t('trk.tempoDiffers')}</summary>
+        <p class="hint">{t('trk.tempoHint')}</p>
+        <div class="row">
+          <button onclick={startTaps}>{t(anchors.length ? 'trk.tapAgain' : 'trk.tapStart')}</button>
+          {#if anchors.length}<button onclick={clearAnchors}>{t('trk.tapClear')}</button>{/if}
+        </div>
+      </details>
     {/if}
     {#if !apple}
     <div class="row">
@@ -254,6 +347,25 @@
     background: var(--accent);
     color: var(--accent-ink);
     touch-action: manipulation;
+  }
+  .track .nudge {
+    flex: 1;
+    min-height: 2.75rem;
+    touch-action: manipulation;
+  }
+  .track .adv summary {
+    cursor: pointer;
+    min-height: 2.75rem;
+    display: flex;
+    align-items: center;
+    font-size: 0.875rem;
+  }
+  .track .adv summary::before {
+    content: '▸';
+    margin-right: 0.4em;
+  }
+  .track .adv[open] summary::before {
+    content: '▾';
   }
   .markers {
     list-style: none;

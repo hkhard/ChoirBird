@@ -3094,6 +3094,7 @@ const H = Number(process.env.H || 1133)
     await page.click('.top button[aria-haspopup="dialog"]')
     await page.waitForSelector('.popover.more .track')
     // Marking starts the recording from the beginning.
+    if (await page.locator('.popover.more .track details.adv:not([open])').count()) await page.click('.popover.more .track details.adv summary')
     await page.click('.popover.more .track button:has-text("Follow the recording")')
     await page.waitForSelector('.popover.more .track button.tap:has-text("Bar 1 starts now")')
     await page.waitForTimeout(400)
@@ -3124,6 +3125,64 @@ const H = Number(process.env.H || 1133)
     await page.click('.top button[aria-label="Library"]')
   })
 
+  await step('perf_04 one tap says where the music starts in the recording, and the parts are moved earlier or later by ear', async () => {
+    if (await page.locator('.top button[aria-label="Library"]').count()) await page.click('.top button[aria-label="Library"]')
+    await page.click('[role=tab] >> text=All scores')
+    await page.locator('ul.scores > li', { hasText: 'Min egen' }).locator('button.open').click()
+    await page.waitForSelector('.pdfhost canvas')
+    await page.click('.top button[aria-haspopup="dialog"]')
+    await page.waitForSelector('.popover.more .track')
+    const T = '.popover.more .track '
+    // Marking bars is not the first thing offered any more.
+    if (await page.locator(T + 'button:has-text("Follow the recording")').isVisible()) throw new Error('bar marking is not tucked away')
+    const before = await page.evaluate(() => window.__store.track.offset_sec)
+    // The recording plays alone from its beginning.
+    await page.click(T + 'button:has-text("Set where the music starts")')
+    await page.waitForSelector(T + 'button.tap:has-text("The music starts now")')
+    await page.waitForFunction(() => window.__store.partsSilent === true && window.__store.track.offset_sec === 0)
+    await page.waitForSelector('.transport .play[aria-label="Pause"]')
+    // Cancel puts everything back.
+    await page.click(T + 'button:has-text("Cancel")')
+    await page.waitForFunction((b) => window.__store.partsSilent === false && window.__store.track.offset_sec === b, before)
+    await page.waitForSelector('.transport .play[aria-label="Play"]')
+    // Again, and tap when the music starts.
+    await page.click(T + 'button:has-text("Set where the music starts")')
+    await page.waitForSelector(T + 'button.tap')
+    await page.waitForTimeout(700)
+    await shot('17e-track-start-listen')
+    await page.click(T + 'button.tap')
+    // The parts are back, the start is saved, and both play from the start.
+    await page.waitForSelector(T + 'button:has-text("Parts earlier")')
+    await page.waitForFunction(() => window.__store.partsSilent === false && window.__store.track.offset_sec > 0)
+    const set = await page.evaluate(() => window.__store.track.offset_sec)
+    await page.waitForSelector(T + `strong:has-text("The music starts ${set.toFixed(2)} s into the recording")`)
+    await page.waitForSelector('.transport .play[aria-label="Pause"]')
+    // Parts later: the recording is 0.05 s further on at the start of the score.
+    await page.click(T + 'button:has-text("Parts later")')
+    await page.waitForFunction((s) => Math.abs(window.__store.track.offset_sec - (s + 0.05)) < 1e-9, set)
+    await page.click(T + 'button:has-text("Parts earlier")')
+    await page.click(T + 'button:has-text("Parts earlier")')
+    await page.waitForFunction((s) => Math.abs(window.__store.track.offset_sec - (s - 0.05)) < 1e-9, set)
+    await shot('17f-track-start-check')
+    await page.click(T + 'button:has-text("Done")')
+    await page.waitForSelector('.transport .play[aria-label="Play"]')
+    // The first sound of a file can be found instead of tapped.
+    await page.click(T + 'button:has-text("Set where the music starts")')
+    await page.click(T + 'button:has-text("Find the first sound automatically")')
+    await page.waitForFunction(() => window.__store.track.offset_sec === 1.7 && window.__store.partsSilent === false)
+    await page.waitForSelector(T + 'strong:has-text("The music starts 1.70 s into the recording")')
+    await page.click(T + 'button:has-text("Done")')
+    // Closing the panel while the recording plays alone brings the parts back.
+    await page.click(T + 'button:has-text("Set where the music starts")')
+    await page.waitForFunction(() => window.__store.partsSilent === true)
+    await page.click('.top button[aria-haspopup="dialog"]')
+    await page.waitForFunction(() => window.__store.partsSilent === false && window.__store.track.offset_sec === 1.7)
+    if (await page.locator('.transport .play[aria-label="Pause"]').count()) await page.click('.transport .play')
+    // Back to no start, for the steps after this one.
+    await page.evaluate(() => (window.__store.track.offset_sec = 0))
+    await page.click('.top button[aria-label="Library"]')
+  })
+
   await step('perf_04 the later bars are found by listening after one tap, and a recording without a beat says so', async () => {
     if (await page.locator('.top button[aria-label="Library"]').count()) await page.click('.top button[aria-label="Library"]')
     await page.click('[role=tab] >> text=All scores')
@@ -3131,6 +3190,7 @@ const H = Number(process.env.H || 1133)
     await page.waitForSelector('.pdfhost canvas')
     await page.click('.top button[aria-haspopup="dialog"]')
     await page.waitForSelector('.popover.more .track')
+    if (await page.locator('.popover.more .track details.adv:not([open])').count()) await page.click('.popover.more .track details.adv summary')
     await page.click('.popover.more .track button:has-text("Follow the recording")')
     await page.waitForSelector('.popover.more .track button.tap:has-text("Bar 1 starts now")')
     // Nothing to listen from before a bar is marked.
@@ -3200,6 +3260,7 @@ const H = Number(process.env.H || 1133)
     if (await page.locator('.popover.more .track button:has-text("Turn to page")').count()) throw new Error('turn markers offered for an Apple Music song')
     if (await page.locator('.popover.more .track button:has-text("Replace recording")').count()) throw new Error('file buttons shown for an Apple Music song')
     // Bars are marked the same way as for a file.
+    if (await page.locator('.popover.more .track details.adv:not([open])').count()) await page.click('.popover.more .track details.adv summary')
     await page.click('.popover.more .track button:has-text("Follow the recording")')
     await page.waitForSelector('.popover.more .track button.tap:has-text("Bar 1 starts now")')
     await page.waitForTimeout(400)

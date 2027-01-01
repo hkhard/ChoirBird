@@ -449,3 +449,67 @@ fn perf_04_export_includes_backing_track() {
     assert!(peak > 0.4, "{peak}");
     assert!(e.take_fired_markers().is_empty());
 }
+
+// ------------------------------------------------- waiting for a player
+
+#[test]
+fn perf_04_a_held_engine_says_it_plays_but_waits() {
+    // For a song the system plays (Apple Music): the score waits until the
+    // song is really sounding, then goes on from where it was.
+    let mut e = track_only(AudioClip::mono(SR, vec![0.5; SR as usize * 2]));
+    e.seek(0.5);
+    e.set_hold(true);
+    e.play();
+    assert!(e.is_playing() && e.is_held());
+    let (l, _) = render_secs(&mut e, 0.3, 256);
+    assert!((e.position() - 0.5).abs() < 1e-9, "the clock stands still");
+    assert!(l.iter().all(|s| *s == 0.0), "and nothing sounds");
+    e.set_hold(false);
+    let (l, _) = render_secs(&mut e, 0.25, 256);
+    assert!((e.position() - 0.75).abs() < 1e-3);
+    assert!((l[10] - 0.5).abs() < 1e-6, "the track sounds again");
+    // The count-in is known from outside, so the song can wait for it.
+    e.pause();
+    e.set_count_in(true);
+    e.play();
+    assert!(e.counting_in());
+    render_secs(&mut e, 0.6, 256);
+    assert!(!e.counting_in());
+}
+
+/// A synth that always sounds.
+struct Tone;
+impl Synth for Tone {
+    fn message(&mut self, _: u8, _: u8, _: u8, _: u8) {}
+    fn render(&mut self, l: &mut [f32], r: &mut [f32]) {
+        l.fill(0.25);
+        r.fill(0.25);
+    }
+}
+
+#[test]
+fn perf_04_the_recording_can_be_heard_alone() {
+    // To say where the music starts in a recording, it plays without the
+    // parts and the click.
+    let mut e = Engine::new(Tone, &Timemap::default(), &ChannelPlan::default(), SR);
+    e.set_backing_track(BackingTrack::new(AudioClip::mono(
+        SR,
+        vec![0.5; SR as usize],
+    )));
+    e.play();
+    let (mut l, mut r) = (vec![0.0; 256], vec![0.0; 256]);
+    e.render(&mut l, &mut r);
+    assert!(l[100] > 0.5, "parts and track together: {}", l[100]);
+    e.set_parts_silent(true);
+    e.render(&mut l, &mut r);
+    let only = l[100];
+    e.set_parts_silent(false);
+    e.render(&mut l, &mut r);
+    assert!(l[100] > only + 0.2, "the parts are back");
+    // The track alone is the track at its mixer gain, nothing of the synth.
+    let mut alone = track_only(AudioClip::mono(SR, vec![0.5; SR as usize]));
+    alone.play();
+    let (mut al, mut ar) = (vec![0.0; 256], vec![0.0; 256]);
+    alone.render(&mut al, &mut ar);
+    assert!((only - al[100]).abs() < 1e-6, "{only} against {}", al[100]);
+}
