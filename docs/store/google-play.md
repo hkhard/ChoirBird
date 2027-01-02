@@ -255,6 +255,14 @@ The very first release of a new app may have to be created in the Play
 Console by hand (Google requires the app's first AAB there); after that the
 API works for every update.
 
+Status 2027-01-02 (read back with `play_upload.rb status`): **1.2.14 (438)**,
+tag `android-v1.2.14`, completed on Internal testing and on Closed testing
+(alpha). Production is empty. Not tried on a device: nobody has installed
+this build yet, and the recording features (PERF-04) have never run on
+Android hardware. Building: the shell's `ANDROID_HOME` pointed at a folder
+that does not exist, so the build was run with `ANDROID_HOME` and `NDK_HOME`
+set to the Homebrew paths that `tools/android.sh` defaults to.
+
 Status 2026-12-28 (read back with `play_upload.rb status`): **1.2.11 (406)**,
 tag `android-v1.2.11`, completed on Internal testing and on Closed testing
 (alpha). Production is empty.

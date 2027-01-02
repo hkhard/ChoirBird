@@ -121,6 +121,8 @@ recording, no tempo change we can rely on, and the measured start lag
 
 Build phase A, then measure phase B. Leave phase C until A and B are in
 use and someone has read the MusicKit terms. Do not build for Spotify.
+(Looked at again 2027-01-02, with an Android path that needs no Spotify
+agreement: `docs/spikes/spotify.md`.)
 
 For the singer this means: buy or otherwise own the track as a file, add
 it as the score's backing track, tap along once. Then it plays through the
