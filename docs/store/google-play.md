@@ -257,7 +257,11 @@ API works for every update.
 
 Status 2027-01-02 (read back with `play_upload.rb status`): **1.2.14 (438)**,
 tag `android-v1.2.14`, completed on Internal testing and on Closed testing
-(alpha). Production is empty. Not tried on a device: nobody has installed
+(alpha). Production is empty, and Google refuses it: a draft of 438 on the
+production track, tried inside an edit that was then discarded, answers
+400 `FAILED_PRECONDITION` ("Precondition check failed"). That fits an
+account without production access; the Console will say which step is
+missing (Dashboard › Apply for production access). Not tried on a device: nobody has installed
 this build yet, and the recording features (PERF-04) have never run on
 Android hardware. Building: the shell's `ANDROID_HOME` pointed at a folder
 that does not exist, so the build was run with `ANDROID_HOME` and `NDK_HOME`
