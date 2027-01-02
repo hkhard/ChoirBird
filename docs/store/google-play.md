@@ -97,9 +97,10 @@ For Android phones and tablets (Android 8 and later), in English and Swedish.
 **Release notes** (500):
 
 ```
-• New: change what a part plays as. In the Mixer, tap the instrument under the part's name.
-• Fixed: exported practice tracks use the instrument you chose.
-• Fixed: ChoirBird could be closed by the device while reading the notes in a long scan. Reading now uses much less memory.
+• New: the score can follow a real recording. Add a recording as a file under the three dots, at Recording. Tap when the first note sounds, or mark the bars by tapping along.
+• New: "Find the rest of the bars automatically" listens to the recording for you.
+• New: if the parts drift, check later in the song or type the tempo of the recording.
+• New: "Show on this page": 1, 2 or 3 systems at a time, kept per page.
 ```
 
 ### Swedish (sv-SE)
@@ -169,9 +170,10 @@ För Android-telefoner och surfplattor (Android 8 och senare), på svenska och e
 **Release notes** (500):
 
 ```
-• Nytt: byt instrument på en stämma. Tryck på instrumentet under stämmans namn i Mixern.
-• Rättat: exporterade övningsspår använder instrumentet du valt.
-• Rättat: ChoirBird kunde stängas av enheten medan noterna i en lång skanning lästes in. Inläsningen använder nu mycket mindre minne.
+• Nytt: noterna kan följa en riktig inspelning. Lägg till en inspelning som fil under de tre punkterna, vid Inspelning. Tryck när första noten hörs, eller markera takterna i takt med musiken.
+• Nytt: "Hitta resten av takterna automatiskt" lyssnar på inspelningen åt dig.
+• Nytt: om stämmorna glider ifrån kontrollerar du längre fram i låten eller skriver inspelningens tempo.
+• Nytt: "Visa på den här sidan": 1, 2 eller 3 system åt gången, sparat per sida.
 ```
 
 ## App content (Policy › App content)
